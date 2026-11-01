@@ -77,9 +77,14 @@ defaults:
 projects:
   collie:
     path: /home/kas/Projects/Collie
+  no-git:
+    path: /home/kas/Projects/no-git
+    worktree: false
 ```
 
 Project paths must be absolute. If omitted, `max_parallel_runs` defaults to `2`, the harness to `pi`, and the executor to `herdr`.
+
+The optional `worktree` setting controls where a run executes: runs get their own git worktree from the project's committed `HEAD` unless it is disabled. When the setting is not declared (the default), projects that are git repositories use worktrees and projects without git run directly in their path; Collie never resets or checks out an existing worktree, so manual changes by the developer are never overwritten.
 
 ## Workflow example
 

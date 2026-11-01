@@ -48,6 +48,37 @@ projects:
 	}
 }
 
+func TestLoadWorktreeModes(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+projects:
+  default:
+    path: /home/kas/Projects/default
+  disabled:
+    path: /home/kas/Projects/disabled
+    worktree: false
+  forced:
+    path: /home/kas/Projects/forced
+    worktree: true
+`)
+
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+
+	modes := map[string]domain.WorktreeMode{
+		"default":  domain.WorktreeAuto,
+		"disabled": domain.WorktreeNever,
+		"forced":   domain.WorktreeAlways,
+	}
+	for name, want := range modes {
+		if got := config.Projects[name].WorktreeMode(); got != want {
+			t.Errorf("project %q worktree mode = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestLoadAppliesDefaults(t *testing.T) {
 	path := writeConfig(t, `
 version: 1

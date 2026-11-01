@@ -21,7 +21,8 @@ type fileDefaults struct {
 }
 
 type fileProject struct {
-	Path string `yaml:"path"`
+	Path     string `yaml:"path"`
+	Worktree *bool  `yaml:"worktree"`
 }
 
 type fileConfig struct {
@@ -49,8 +50,9 @@ func (raw fileConfig) domainConfig() domain.Config {
 	projects := make(map[string]domain.Project, len(raw.Projects))
 	for name, project := range raw.Projects {
 		projects[name] = domain.Project{
-			Name: name,
-			Path: filepath.Clean(project.Path),
+			Name:     name,
+			Path:     filepath.Clean(project.Path),
+			Worktree: project.Worktree,
 		}
 	}
 

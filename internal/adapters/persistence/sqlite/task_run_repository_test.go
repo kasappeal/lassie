@@ -63,6 +63,12 @@ func TestTaskRunRepositoryRoundTrip(t *testing.T) {
 	if stored.Task.Input != "Fix the validation error" {
 		t.Errorf("task input = %q, want original input", stored.Task.Input)
 	}
+	if stored.Project != "demo" {
+		t.Errorf("project = %q, want demo", stored.Project)
+	}
+	if stored.BaseCommit != "abc123def" {
+		t.Errorf("base commit = %q, want abc123def", stored.BaseCommit)
+	}
 	if !stored.CreatedAt.Equal(run.CreatedAt) || !stored.Task.CreatedAt.Equal(run.Task.CreatedAt) {
 		t.Error("stored timestamps do not match original timestamps")
 	}
@@ -142,6 +148,8 @@ func newTestTaskRun(id string) domain.TaskRun {
 			Input:     "Fix the validation error",
 			CreatedAt: createdAt,
 		},
+		Project:    "demo",
+		BaseCommit: "abc123def",
 		Workflow: domain.WorkflowSnapshot{
 			Version: 1,
 			Name:    "quick-fix",

@@ -36,9 +36,9 @@ func (s *Store) CreateTaskRun(ctx context.Context, run domain.TaskRun, event dom
 		return fmt.Errorf("insert task: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO task_runs
-		(id, task_id, workflow_snapshot, status, current_step, created_at, completed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		run.ID, run.Task.ID, snapshot, run.Status, run.CurrentStep,
+		(id, task_id, workflow_snapshot, project, base_commit, status, current_step, created_at, completed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		run.ID, run.Task.ID, snapshot, run.Project, run.BaseCommit, run.Status, run.CurrentStep,
 		run.CreatedAt.UnixNano(), nullableUnixNano(run.CompletedAt),
 	); err != nil {
 		return fmt.Errorf("insert task run: %w", err)
@@ -63,12 +63,12 @@ func (s *Store) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, erro
 	var completedAt sql.NullInt64
 
 	err := s.db.QueryRowContext(ctx, `SELECT
-		r.id, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
+		r.id, r.project, r.base_commit, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
 		t.id, t.input, t.created_at
 		FROM task_runs r
 		JOIN tasks t ON t.id = r.task_id
 		WHERE r.id = ?`, id).Scan(
-		&run.ID, &snapshot, &run.Status, &run.CurrentStep, &createdAt, &completedAt,
+		&run.ID, &run.Project, &run.BaseCommit, &snapshot, &run.Status, &run.CurrentStep, &createdAt, &completedAt,
 		&run.Task.ID, &run.Task.Input, &taskCreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {

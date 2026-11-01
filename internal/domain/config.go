@@ -29,8 +29,31 @@ type Defaults struct {
 }
 
 type Project struct {
-	Name string
-	Path string
+	Name     string
+	Path     string
+	Worktree *bool
+}
+
+// WorktreeMode is the resolved worktree setting of a project. WorktreeAuto
+// (the zero value) means the setting was not declared: worktrees apply to git
+// repositories and git-less projects run directly in their path.
+type WorktreeMode int
+
+const (
+	WorktreeAuto WorktreeMode = iota
+	WorktreeAlways
+	WorktreeNever
+)
+
+func (p Project) WorktreeMode() WorktreeMode {
+	switch {
+	case p.Worktree == nil:
+		return WorktreeAuto
+	case *p.Worktree:
+		return WorktreeAlways
+	default:
+		return WorktreeNever
+	}
 }
 
 func (c Config) Validate() error {
