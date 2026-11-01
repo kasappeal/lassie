@@ -15,14 +15,14 @@ import (
 	"github.com/kasappeal/Collie/internal/adapters/git"
 )
 
-// TestInspectWithRealGit verifies Inspector against a real Git binary,
+// TestInspectWithRealGit verifies Client against a real Git binary,
 // validating the canned outputs the unit tests assume.
 func TestInspectWithRealGit(t *testing.T) {
 	t.Run("records branch and committed head", func(t *testing.T) {
 		repo := initRepo(t)
 		sha := commitAll(t, repo, "initial commit")
 
-		info, err := git.NewInspector().Inspect(context.Background(), repo)
+		info, err := git.NewClient().Inspect(context.Background(), repo)
 		if err != nil {
 			t.Fatalf("Inspect() unexpected error: %v", err)
 		}
@@ -44,7 +44,7 @@ func TestInspectWithRealGit(t *testing.T) {
 			t.Fatalf("write uncommitted change: %v", err)
 		}
 
-		info, err := git.NewInspector().Inspect(context.Background(), repo)
+		info, err := git.NewClient().Inspect(context.Background(), repo)
 		if err != nil {
 			t.Fatalf("Inspect() unexpected error: %v", err)
 		}
@@ -58,7 +58,7 @@ func TestInspectWithRealGit(t *testing.T) {
 		sha := commitAll(t, repo, "initial commit")
 		run(t, repo, "checkout", "--detach", sha)
 
-		info, err := git.NewInspector().Inspect(context.Background(), repo)
+		info, err := git.NewClient().Inspect(context.Background(), repo)
 		if err != nil {
 			t.Fatalf("Inspect() unexpected error: %v", err)
 		}
@@ -73,7 +73,7 @@ func TestInspectWithRealGit(t *testing.T) {
 	t.Run("rejects repository without commits", func(t *testing.T) {
 		repo := initRepo(t)
 
-		if _, err := git.NewInspector().Inspect(context.Background(), repo); err == nil {
+		if _, err := git.NewClient().Inspect(context.Background(), repo); err == nil {
 			t.Fatal("Inspect() error = nil, want error for unborn head")
 		}
 	})
@@ -85,7 +85,7 @@ func TestInspectWithRealGit(t *testing.T) {
 			t.Fatalf("create subdirectory: %v", err)
 		}
 
-		if _, err := git.NewInspector().Inspect(context.Background(), subdirectory); err == nil {
+		if _, err := git.NewClient().Inspect(context.Background(), subdirectory); err == nil {
 			t.Fatal("Inspect() error = nil, want error for non-root path")
 		} else if !strings.Contains(err.Error(), "repository root") {
 			t.Errorf("Inspect() error = %v, want message about the repository root", err)
@@ -95,7 +95,7 @@ func TestInspectWithRealGit(t *testing.T) {
 	t.Run("rejects path outside a repository", func(t *testing.T) {
 		path := t.TempDir()
 
-		_, err := git.NewInspector().Inspect(context.Background(), path)
+		_, err := git.NewClient().Inspect(context.Background(), path)
 		if !errors.Is(err, git.ErrNotARepository) {
 			t.Fatalf("Inspect() error = %v, want ErrNotARepository", err)
 		}
@@ -105,7 +105,7 @@ func TestInspectWithRealGit(t *testing.T) {
 		path := t.TempDir()
 		run(t, path, "init", "--bare")
 
-		_, err := git.NewInspector().Inspect(context.Background(), path)
+		_, err := git.NewClient().Inspect(context.Background(), path)
 		if !errors.Is(err, git.ErrNotARepository) {
 			t.Fatalf("Inspect() error = %v, want ErrNotARepository", err)
 		}
@@ -114,7 +114,7 @@ func TestInspectWithRealGit(t *testing.T) {
 	t.Run("rejects missing directory", func(t *testing.T) {
 		missing := filepath.Join(t.TempDir(), "missing")
 
-		_, err := git.NewInspector().Inspect(context.Background(), missing)
+		_, err := git.NewClient().Inspect(context.Background(), missing)
 		if !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("Inspect() error = %v, want fs.ErrNotExist", err)
 		}

@@ -14,6 +14,7 @@ var ErrTaskRunNotFound = errors.New("task run not found")
 // registered project.
 type Git interface {
 	Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error)
+	GetWorktree(ctx context.Context, runID, worktreesDir string) (domain.WorktreeInfo, error)
 	CreateWorktree(ctx context.Context, projectPath, baseCommit, runID, worktreesDir string) (domain.WorktreeInfo, error)
 }
 

@@ -45,30 +45,30 @@ func (execRunner) Output(ctx context.Context, dir string, args ...string) (strin
 	return string(bytes.TrimSpace(output)), nil
 }
 
-type Inspector struct {
+type Client struct {
 	runner CommandRunner
 }
 
-// NewInspector returns an Inspector backed by the Git binary. Tests pass a
+// NewClient returns a Client backed by the Git binary. Tests pass a
 // custom runner to provide canned Git answers.
-func NewInspector(runner ...CommandRunner) Inspector {
+func NewClient(runner ...CommandRunner) Client {
 	var injected CommandRunner
 	if len(runner) > 0 {
 		injected = runner[0]
 	}
-	return Inspector{runner: injected}
+	return Client{runner: injected}
 }
 
-var _ app.Git = NewInspector()
+var _ app.Git = NewClient()
 
-func (i Inspector) runnerOrDefault() CommandRunner {
+func (i Client) runnerOrDefault() CommandRunner {
 	if i.runner == nil {
 		return execRunner{}
 	}
 	return i.runner
 }
 
-func (i Inspector) Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error) {
+func (i Client) Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error) {
 	runner := i.runnerOrDefault()
 
 	entry, err := os.Stat(projectPath)

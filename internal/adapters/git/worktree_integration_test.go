@@ -23,7 +23,7 @@ func TestCreateWorktreeWithRealGit(t *testing.T) {
 		sha := commitAll(t, repo, "initial commit")
 		worktrees := t.TempDir()
 
-		info, err := git.NewInspector().CreateWorktree(ctx, repo, sha, "run-1", worktrees)
+		info, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", worktrees)
 		if err != nil {
 			t.Fatalf("CreateWorktree() unexpected error: %v", err)
 		}
@@ -53,7 +53,7 @@ func TestCreateWorktreeWithRealGit(t *testing.T) {
 		repo := initRepo(t)
 		sha := commitAll(t, repo, "initial commit")
 
-		info, err := git.NewInspector().CreateWorktree(ctx, repo, sha, "run-1", t.TempDir())
+		info, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", t.TempDir())
 		if err != nil {
 			t.Fatalf("CreateWorktree() unexpected error: %v", err)
 		}
@@ -75,28 +75,101 @@ func TestCreateWorktreeWithRealGit(t *testing.T) {
 		sha := commitAll(t, repo, "initial commit")
 		worktrees := t.TempDir()
 
-		if _, err := git.NewInspector().CreateWorktree(ctx, repo, sha, "run-1", worktrees); err != nil {
+		if _, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", worktrees); err != nil {
 			t.Fatalf("CreateWorktree() unexpected error: %v", err)
 		}
-		_, err := git.NewInspector().CreateWorktree(ctx, repo, sha, "run-1", worktrees)
+		_, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", worktrees)
 		if !errors.Is(err, git.ErrWorktreeExists) {
 			t.Fatalf("CreateWorktree() error = %v, want ErrWorktreeExists", err)
 		}
 	})
 
-	t.Run("fails when the branch already exists", func(t *testing.T) {
+	t.Run("fails when the branch is checked out by another worktree", func(t *testing.T) {
 		repo := initRepo(t)
 		sha := commitAll(t, repo, "initial commit")
 
-		if _, err := git.NewInspector().CreateWorktree(ctx, repo, sha, "run-1", t.TempDir()); err != nil {
+		if _, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", t.TempDir()); err != nil {
 			t.Fatalf("CreateWorktree() unexpected error: %v", err)
 		}
-		_, err := git.NewInspector().CreateWorktree(ctx, repo, sha, "run-1", t.TempDir())
+		_, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", t.TempDir())
 		if err == nil {
-			t.Fatal("CreateWorktree() error = nil, want error for existing branch")
+			t.Fatal("CreateWorktree() error = nil, want error because the branch is checked out")
 		}
-		if !strings.Contains(err.Error(), "already exists") {
-			t.Errorf("CreateWorktree() error = %v, want git message about an existing branch", err)
+		if !strings.Contains(err.Error(), "used by worktree") {
+			t.Errorf("CreateWorktree() error = %v, want git message about a checked out branch", err)
+		}
+	})
+
+	t.Run("reuses an existing worktree with progress after a restart", func(t *testing.T) {
+		repo := initRepo(t)
+		sha := commitAll(t, repo, "initial commit")
+		worktrees := t.TempDir()
+
+		info, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", worktrees)
+		if err != nil {
+			t.Fatalf("CreateWorktree() unexpected error: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(info.Path, "progress.txt"), []byte("work in progress"), 0o600); err != nil {
+			t.Fatalf("write progress file: %v", err)
+		}
+		run(t, info.Path, "add", "-A")
+		run(t, info.Path, "commit", "-m", "progress")
+		advancedSHA := run(t, info.Path, "rev-parse", "HEAD")
+		if advancedSHA == sha {
+			t.Fatal("the progress commit did not advance head")
+		}
+
+		reconnected, err := git.NewClient().GetWorktree(ctx, "run-1", worktrees)
+		if err != nil {
+			t.Fatalf("GetWorktree() unexpected error: %v", err)
+		}
+		if reconnected.Path != info.Path {
+			t.Errorf("Path = %q, want %q", reconnected.Path, info.Path)
+		}
+		if reconnected.Branch != "collie/run-1" {
+			t.Errorf("Branch = %q, want %q", reconnected.Branch, "collie/run-1")
+		}
+		if reconnected.CommitSHA != advancedSHA {
+			t.Errorf("CommitSHA = %q, want %q", reconnected.CommitSHA, advancedSHA)
+		}
+	})
+
+	t.Run("recovers a leftover branch from an interrupted attempt", func(t *testing.T) {
+		repo := initRepo(t)
+		sha := commitAll(t, repo, "initial commit")
+		run(t, repo, "branch", "collie/run-1", sha)
+
+		worktrees := t.TempDir()
+		info, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", worktrees)
+		if err != nil {
+			t.Fatalf("CreateWorktree() unexpected error: %v", err)
+		}
+		if run(t, info.Path, "rev-parse", "--abbrev-ref", "HEAD") != "collie/run-1" {
+			t.Errorf("worktree branch = %q, want %q", run(t, info.Path, "rev-parse", "--abbrev-ref", "HEAD"), "collie/run-1")
+		}
+	})
+
+	t.Run("reports a worktree whose branch no longer matches", func(t *testing.T) {
+		repo := initRepo(t)
+		sha := commitAll(t, repo, "initial commit")
+		worktrees := t.TempDir()
+
+		info, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", worktrees)
+		if err != nil {
+			t.Fatalf("CreateWorktree() unexpected error: %v", err)
+		}
+		run(t, info.Path, "checkout", "--detach")
+
+		_, err = git.NewClient().GetWorktree(ctx, "run-1", worktrees)
+		if !errors.Is(err, git.ErrWorktreeInvalid) {
+			t.Fatalf("GetWorktree() error = %v, want ErrWorktreeInvalid", err)
+		}
+	})
+
+	t.Run("reports a missing worktree", func(t *testing.T) {
+		_, err := git.NewClient().GetWorktree(ctx, "run-1", t.TempDir())
+		if !errors.Is(err, git.ErrWorktreeNotFound) {
+			t.Fatalf("GetWorktree() error = %v, want ErrWorktreeNotFound", err)
 		}
 	})
 }

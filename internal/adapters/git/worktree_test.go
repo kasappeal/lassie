@@ -17,7 +17,7 @@ func TestCreateWorktree(t *testing.T) {
 		worktrees := t.TempDir()
 		runner := &fakeRunner{responses: []response{{output: "prepared worktree"}}}
 
-		info, err := git.NewInspector(runner).CreateWorktree(
+		info, err := git.NewClient(runner).CreateWorktree(
 			context.Background(), project, "abc123def", "run-1", worktrees,
 		)
 		if err != nil {
@@ -53,7 +53,7 @@ func TestCreateWorktree(t *testing.T) {
 			t.Run(runID, func(t *testing.T) {
 				runner := &fakeRunner{}
 
-				_, err := git.NewInspector(runner).CreateWorktree(
+				_, err := git.NewClient(runner).CreateWorktree(
 					context.Background(), t.TempDir(), "abc123def", runID, t.TempDir(),
 				)
 				if err == nil {
@@ -69,7 +69,7 @@ func TestCreateWorktree(t *testing.T) {
 	t.Run("rejects an empty base commit", func(t *testing.T) {
 		runner := &fakeRunner{}
 
-		_, err := git.NewInspector(runner).CreateWorktree(
+		_, err := git.NewClient(runner).CreateWorktree(
 			context.Background(), t.TempDir(), "", "run-1", t.TempDir(),
 		)
 		if err == nil {
@@ -87,7 +87,7 @@ func TestCreateWorktree(t *testing.T) {
 			t.Fatalf("create worktree path: %v", err)
 		}
 
-		_, err := git.NewInspector().CreateWorktree(
+		_, err := git.NewClient().CreateWorktree(
 			context.Background(), t.TempDir(), "abc123def", "run-1", worktrees,
 		)
 		if !errors.Is(err, git.ErrWorktreeExists) {
@@ -98,7 +98,7 @@ func TestCreateWorktree(t *testing.T) {
 	t.Run("passes through unrelated runner errors", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{{err: boomError}}}
 
-		_, err := git.NewInspector(runner).CreateWorktree(
+		_, err := git.NewClient(runner).CreateWorktree(
 			context.Background(), t.TempDir(), "abc123def", "run-1", t.TempDir(),
 		)
 		if !errors.Is(err, boomError) {

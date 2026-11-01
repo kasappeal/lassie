@@ -22,7 +22,7 @@ func TestInspect(t *testing.T) {
 			{output: "main"},
 		}}
 
-		info, err := git.NewInspector(runner).Inspect(context.Background(), repo)
+		info, err := git.NewClient(runner).Inspect(context.Background(), repo)
 		if err != nil {
 			t.Fatalf("Inspect() unexpected error: %v", err)
 		}
@@ -65,7 +65,7 @@ func TestInspect(t *testing.T) {
 			{output: "HEAD"},
 		}}
 
-		info, err := git.NewInspector(runner).Inspect(context.Background(), repo)
+		info, err := git.NewClient(runner).Inspect(context.Background(), repo)
 		if err != nil {
 			t.Fatalf("Inspect() unexpected error: %v", err)
 		}
@@ -82,7 +82,7 @@ func TestInspect(t *testing.T) {
 			{err: fmt.Errorf("git rev-parse --is-inside-work-tree: fatal: not a git repository (or any of the parent directories): .git")},
 		}}
 
-		_, err := git.NewInspector(runner).Inspect(context.Background(), t.TempDir())
+		_, err := git.NewClient(runner).Inspect(context.Background(), t.TempDir())
 		if !errors.Is(err, git.ErrNotARepository) {
 			t.Fatalf("Inspect() error = %v, want ErrNotARepository", err)
 		}
@@ -91,7 +91,7 @@ func TestInspect(t *testing.T) {
 	t.Run("treats a non-working-tree answer as a bare repository", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{{output: "false"}}}
 
-		_, err := git.NewInspector(runner).Inspect(context.Background(), t.TempDir())
+		_, err := git.NewClient(runner).Inspect(context.Background(), t.TempDir())
 		if !errors.Is(err, git.ErrNotARepository) {
 			t.Fatalf("Inspect() error = %v, want ErrNotARepository", err)
 		}
@@ -108,7 +108,7 @@ func TestInspect(t *testing.T) {
 			{output: repo},
 		}}
 
-		_, err := git.NewInspector(runner).Inspect(context.Background(), subdirectory)
+		_, err := git.NewClient(runner).Inspect(context.Background(), subdirectory)
 		if err == nil {
 			t.Fatal("Inspect() error = nil, want error for non-root path")
 		} else if !strings.Contains(err.Error(), "repository root") {
@@ -123,7 +123,7 @@ func TestInspect(t *testing.T) {
 			{output: ""},
 		}}
 
-		_, err := git.NewInspector(runner).Inspect(context.Background(), t.TempDir())
+		_, err := git.NewClient(runner).Inspect(context.Background(), t.TempDir())
 		if err == nil {
 			t.Fatal("Inspect() error = nil, want error for empty commit")
 		}
@@ -132,7 +132,7 @@ func TestInspect(t *testing.T) {
 	t.Run("passes through unrelated runner errors", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{{err: boomError}}}
 
-		_, err := git.NewInspector(runner).Inspect(context.Background(), t.TempDir())
+		_, err := git.NewClient(runner).Inspect(context.Background(), t.TempDir())
 		if !errors.Is(err, boomError) {
 			t.Fatalf("Inspect() error = %v, want boomError", err)
 		}
