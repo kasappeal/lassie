@@ -1,0 +1,133 @@
+# Collie
+
+Collie is a developer-focused, self-hosted software factory control plane. Its goal is to let each developer define workflows while keeping their preferred agent harness and interactive tools.
+
+The project is in early development. The background service, CLI, API, git worktrees, and Herdr/pi execution are not implemented yet.
+
+## Development setup
+
+Install a Go version compatible with `go.mod`. No additional development tools are required.
+
+Download the module dependencies:
+
+```bash
+go mod download
+```
+
+## Run tests
+
+Run all tests:
+
+```bash
+go test ./...
+```
+
+Show individual test names and output:
+
+```bash
+go test ./... -v
+```
+
+Run tests without using Go's test cache:
+
+```bash
+go test ./... -count=1
+```
+
+Run one package:
+
+```bash
+go test ./internal/adapters/config
+```
+
+Run the Milestone 1 integration test:
+
+```bash
+go test ./internal/app -run TestMilestoneOneWorkflowToPersistentRun -v
+```
+
+Run Go's static checks:
+
+```bash
+go vet ./...
+```
+
+Tests that use `t.TempDir()` store their files in unique temporary directories. Go removes those directories automatically after each test, so no manual cleanup is required.
+
+## Make shortcuts
+
+These targets are optional shortcuts for the plain Go commands:
+
+```bash
+make test   # go test ./...
+make check  # go vet ./... && go test ./...
+```
+
+## Configuration example
+
+The configuration adapter supports global configuration like this:
+
+```yaml
+version: 1
+
+limits:
+  max_parallel_runs: 2
+
+defaults:
+  harness: pi
+  executor: herdr
+
+projects:
+  collie:
+    path: /home/kas/Projects/Collie
+```
+
+Project paths must be absolute. If omitted, `max_parallel_runs` defaults to `2`, the harness to `pi`, and the executor to `herdr`.
+
+## Workflow example
+
+```yaml
+version: 1
+name: planned-change
+
+steps:
+  - id: plan
+    type: agent
+    prompt_file: prompts/plan.md
+    model: opencode-go/kimi-k3.1-pro
+
+  - id: approve-plan
+    type: approval
+    title: Approve implementation plan
+    message: "{{ steps.plan.summary }}"
+
+  - id: implement
+    type: agent
+    prompt: |
+      Implement this task:
+      {{ task.input }}
+
+      Approved plan:
+      {{ steps.plan.summary }}
+```
+
+A `prompt_file` is relative to its workflow file. Agent steps must define exactly one of `prompt` or `prompt_file`.
+
+A snapshot resolves prompt files when a task run is created. Editing source files afterward affects new runs, not existing snapshots.
+
+## Project layout
+
+```text
+cmd/collie/                       Executable and dependency wiring (planned)
+internal/
+├── domain/                       Core entities and lifecycle rules
+├── app/                          Use cases, ports, and integration tests
+└── adapters/
+    ├── config/                   Global YAML configuration
+    ├── workflow/                 YAML workflows and prompt snapshots
+    └── persistence/sqlite/       SQLite repositories and migrations
+```
+
+Dependencies point inward. Domain code does not depend on adapters or external libraries.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture, Go conventions, and verification requirements.
