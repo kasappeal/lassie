@@ -10,8 +10,11 @@ import (
 
 var ErrTaskRunNotFound = errors.New("task run not found")
 
-type GitInspector interface {
+// Git operates on the source repository and the Collie-owned worktrees of a
+// registered project.
+type Git interface {
 	Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error)
+	CreateWorktree(ctx context.Context, projectPath, baseCommit, runID, worktreesDir string) (domain.WorktreeInfo, error)
 }
 
 type TaskRunRepository interface {

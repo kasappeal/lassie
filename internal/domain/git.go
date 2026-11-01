@@ -7,3 +7,10 @@ type GitInfo struct {
 	Branch    string
 	Detached  bool
 }
+
+// WorktreeInfo describes the isolated checkout a task run works in.
+type WorktreeInfo struct {
+	Path      string
+	Branch    string
+	CommitSHA string
+}

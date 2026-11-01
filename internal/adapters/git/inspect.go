@@ -59,13 +59,17 @@ func NewInspector(runner ...CommandRunner) Inspector {
 	return Inspector{runner: injected}
 }
 
-var _ app.GitInspector = NewInspector()
+var _ app.Git = NewInspector()
+
+func (i Inspector) runnerOrDefault() CommandRunner {
+	if i.runner == nil {
+		return execRunner{}
+	}
+	return i.runner
+}
 
 func (i Inspector) Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error) {
-	runner := i.runner
-	if runner == nil {
-		runner = execRunner{}
-	}
+	runner := i.runnerOrDefault()
 
 	entry, err := os.Stat(projectPath)
 	if err != nil {
