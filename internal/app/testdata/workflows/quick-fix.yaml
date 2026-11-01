@@ -1,0 +1,8 @@
+version: 1
+name: quick-fix
+description: Implement and verify a focused change.
+steps:
+  - id: implement
+    type: agent
+    harness: pi
+    prompt_file: prompts/implement.md
