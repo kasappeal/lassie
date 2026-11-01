@@ -10,6 +10,10 @@ import (
 
 var ErrTaskRunNotFound = errors.New("task run not found")
 
+type GitInspector interface {
+	Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error)
+}
+
 type TaskRunRepository interface {
 	CreateTaskRun(context.Context, domain.TaskRun, domain.Event) error
 	GetTaskRun(context.Context, string) (domain.TaskRun, error)

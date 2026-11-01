@@ -1,8 +1,12 @@
-.PHONY: test check
+.PHONY: test unit-tests integration-tests check
 
-test:
+unit-tests:
 	go test ./...
+
+integration-tests:
+	go test -tags integration ./...
+
+test: unit-tests integration-tests
 
 check:
-	go vet ./...
-	go test ./...
+	go vet ./... && go test ./...

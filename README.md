@@ -16,40 +16,35 @@ go mod download
 
 ## Run tests
 
-Run all tests:
+The test suite is split in two groups.
+
+**Unit tests** are the default. They have no external software requirements beyond Go and the module dependencies. Adapters keep their external interaction behind a small interface, so unit tests provide canned responses instead of invoking the real tool:
 
 ```bash
 go test ./...
 ```
 
-Show individual test names and output:
+**Integration tests** are guarded by the `//go:build integration` tag and talk to real external software. The git adapter tests, for example, run real `git` commands in temporary repositories, so they require `git` on the `PATH`:
 
 ```bash
-go test ./... -v
+go test -tags integration ./...
 ```
 
-Run tests without using Go's test cache:
+Run both groups:
 
 ```bash
-go test ./... -count=1
+go test ./... && go test -tags integration ./...
 ```
 
-Run one package:
+Other useful variations:
 
 ```bash
-go test ./internal/adapters/config
-```
-
-Run the Milestone 1 integration test:
-
-```bash
-go test ./internal/app -run TestMilestoneOneWorkflowToPersistentRun -v
-```
-
-Run Go's static checks:
-
-```bash
-go vet ./...
+go test ./... -v                                            # individual test names and output
+go test ./... -count=1                                     # bypass the test cache
+go test ./internal/adapters/config                        # one package
+go test ./internal/app -run TestMilestoneOneWorkflowToPersistentRun -v   # one test
+go vet ./...                                              # static checks
+go vet -tags integration ./...                            # static checks including integration files
 ```
 
 Tests that use `t.TempDir()` store their files in unique temporary directories. Go removes those directories automatically after each test, so no manual cleanup is required.
@@ -59,8 +54,10 @@ Tests that use `t.TempDir()` store their files in unique temporary directories. 
 These targets are optional shortcuts for the plain Go commands:
 
 ```bash
-make test   # go test ./...
-make check  # go vet ./... && go test ./...
+make unit-tests        # go test ./...
+make integration-tests # go test -tags integration ./...
+make test              # unit-tests then integration-tests
+make check             # go vet ./... && go test ./...
 ```
 
 ## Configuration example
