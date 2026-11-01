@@ -1,0 +1,116 @@
+package workflowyaml
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kasappeal/Collie/internal/domain"
+)
+
+func TestLoad(t *testing.T) {
+	path := writeWorkflow(t, `
+version: 1
+name: planned-change
+description: Plan, approve, implement, and test a change.
+steps:
+  - id: plan
+    type: agent
+    harness: pi
+    model: opencode-go/kimi-k3.1-pro
+    prompt: |
+      Plan this task for {{ project.name }}:
+      {{ task.input }}
+  - id: approve-plan
+    type: approval
+    title: Approve plan
+    message: "{{ steps.plan.summary }}"
+  - id: implement
+    type: agent
+    prompt: |
+      Implement this plan:
+      {{ steps.plan.summary }}
+  - id: test
+    type: command
+    run: go test ./...
+`)
+
+	workflow, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+
+	if workflow.Name != "planned-change" {
+		t.Errorf("Name = %q, want planned-change", workflow.Name)
+	}
+	if len(workflow.Steps) != 4 {
+		t.Fatalf("len(Steps) = %d, want 4", len(workflow.Steps))
+	}
+	plan := workflow.Steps[0]
+	if plan.Type != domain.StepTypeAgent || plan.Harness != "pi" {
+		t.Errorf("plan step = %+v, want pi agent step", plan)
+	}
+	if plan.Model != "opencode-go/kimi-k3.1-pro" {
+		t.Errorf("Model = %q, want configured model", plan.Model)
+	}
+	if workflow.Steps[1].Type != domain.StepTypeApproval {
+		t.Errorf("approval type = %q, want approval", workflow.Steps[1].Type)
+	}
+	if workflow.Steps[3].Run != "go test ./..." {
+		t.Errorf("command = %q, want go test ./...", workflow.Steps[3].Run)
+	}
+}
+
+func TestLoadRejectsInvalidWorkflow(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{name: "malformed YAML", content: "version: ["},
+		{name: "unknown field", content: "version: 1\nname: test\nunknown: true\nsteps: []\n"},
+		{name: "unsupported version", content: "version: 2\nname: test\nsteps: []\n"},
+		{name: "missing name", content: "version: 1\nsteps:\n  - id: build\n    type: agent\n    prompt: Build\n"},
+		{name: "missing steps", content: "version: 1\nname: test\nsteps: []\n"},
+		{name: "missing step id", content: "version: 1\nname: test\nsteps:\n  - type: agent\n    prompt: Build\n"},
+		{name: "duplicate step id", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: Build\n  - id: build\n    type: agent\n    prompt: Again\n"},
+		{name: "unsupported type", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: unknown\n"},
+		{name: "unsupported harness", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    harness: other\n    prompt: Build\n"},
+		{name: "missing agent prompt", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n"},
+		{name: "missing approval title", content: "version: 1\nname: test\nsteps:\n  - id: approve\n    type: approval\n"},
+		{name: "approval with model", content: "version: 1\nname: test\nsteps:\n  - id: approve\n    type: approval\n    title: Approve\n    model: test\n"},
+		{name: "missing command", content: "version: 1\nname: test\nsteps:\n  - id: test\n    type: command\n"},
+		{name: "command with harness", content: "version: 1\nname: test\nsteps:\n  - id: test\n    type: command\n    run: go test ./...\n    harness: pi\n"},
+		{name: "unknown variable", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ task.unknown }}\"\n"},
+		{name: "later step reference", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ steps.review.summary }}\"\n  - id: review\n    type: agent\n    prompt: Review\n"},
+		{name: "self reference", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ steps.build.summary }}\"\n"},
+		{name: "malformed variable", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ task.input\"\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeWorkflow(t, tt.content)
+			if _, err := Load(path); err == nil {
+				t.Fatal("Load() error = nil, want validation or decoding error")
+			}
+		})
+	}
+}
+
+func TestLoadMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.yaml")
+	_, err := Load(path)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Load() error = %v, want os.ErrNotExist", err)
+	}
+}
+
+func writeWorkflow(t *testing.T, content string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "workflow.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write test workflow: %v", err)
+	}
+	return path
+}
