@@ -1,5 +1,5 @@
-// Package configyaml loads Collie's global YAML configuration.
-package configyaml
+// Package config loads Collie's global YAML configuration.
+package config
 
 import (
 	"fmt"

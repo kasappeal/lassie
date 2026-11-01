@@ -1,4 +1,4 @@
-package workflowyaml
+package workflow
 
 import (
 	"errors"

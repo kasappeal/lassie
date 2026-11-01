@@ -4,6 +4,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // ErrInvalidTransition identifies a lifecycle change that is not allowed.
@@ -43,21 +44,29 @@ const (
 )
 
 type Task struct {
-	ID    string
-	Input string
+	ID        string
+	Input     string
+	CreatedAt time.Time
 }
 
 type TaskRun struct {
-	ID     string
-	TaskID string
-	Status RunStatus
+	ID          string
+	Task        Task
+	Workflow    WorkflowSnapshot
+	Status      RunStatus
+	CurrentStep int
+	Steps       []StepRun
+	CreatedAt   time.Time
+	CompletedAt *time.Time
 }
 
 type StepRun struct {
-	ID     string
-	RunID  string
-	StepID string
-	Status StepStatus
+	ID            string
+	RunID         string
+	StepID        string
+	Status        StepStatus
+	ResultSummary string
+	Error         string
 }
 
 type Execution struct {

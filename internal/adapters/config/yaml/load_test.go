@@ -1,4 +1,4 @@
-package configyaml
+package config
 
 import (
 	"errors"

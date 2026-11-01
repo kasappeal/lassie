@@ -1,5 +1,5 @@
-// Package workflowyaml loads Collie's YAML workflow definitions.
-package workflowyaml
+// Package workflow loads Collie's YAML workflow definitions.
+package workflow
 
 import (
 	"fmt"
