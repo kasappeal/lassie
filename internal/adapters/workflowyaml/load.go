@@ -4,20 +4,22 @@ package workflowyaml
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/kasappeal/Collie/internal/domain"
 	"gopkg.in/yaml.v3"
 )
 
 type fileStep struct {
-	ID      string `yaml:"id"`
-	Type    string `yaml:"type"`
-	Harness string `yaml:"harness"`
-	Model   string `yaml:"model"`
-	Prompt  string `yaml:"prompt"`
-	Title   string `yaml:"title"`
-	Message string `yaml:"message"`
-	Run     string `yaml:"run"`
+	ID         string `yaml:"id"`
+	Type       string `yaml:"type"`
+	Harness    string `yaml:"harness"`
+	Model      string `yaml:"model"`
+	Prompt     string `yaml:"prompt"`
+	PromptFile string `yaml:"prompt_file"`
+	Title      string `yaml:"title"`
+	Message    string `yaml:"message"`
+	Run        string `yaml:"run"`
 }
 
 type fileWorkflow struct {
@@ -36,14 +38,15 @@ func (raw fileWorkflow) domainWorkflow() domain.Workflow {
 	}
 	for _, step := range raw.Steps {
 		workflow.Steps = append(workflow.Steps, domain.WorkflowStep{
-			ID:      step.ID,
-			Type:    domain.StepType(step.Type),
-			Harness: step.Harness,
-			Model:   step.Model,
-			Prompt:  step.Prompt,
-			Title:   step.Title,
-			Message: step.Message,
-			Run:     step.Run,
+			ID:         step.ID,
+			Type:       domain.StepType(step.Type),
+			Harness:    step.Harness,
+			Model:      step.Model,
+			Prompt:     step.Prompt,
+			PromptFile: step.PromptFile,
+			Title:      step.Title,
+			Message:    step.Message,
+			Run:        step.Run,
 		})
 	}
 	return workflow
@@ -70,4 +73,30 @@ func Load(path string) (domain.Workflow, error) {
 		return domain.Workflow{}, fmt.Errorf("validate workflow %q: %w", path, err)
 	}
 	return workflow, nil
+}
+
+// Snapshot loads a workflow and resolves its prompt files.
+func Snapshot(path string) (domain.WorkflowSnapshot, error) {
+	workflow, err := Load(path)
+	if err != nil {
+		return domain.WorkflowSnapshot{}, err
+	}
+
+	for position, step := range workflow.Steps {
+		if step.PromptFile == "" {
+			continue
+		}
+		promptPath := filepath.Join(filepath.Dir(path), step.PromptFile)
+		content, err := os.ReadFile(promptPath)
+		if err != nil {
+			return domain.WorkflowSnapshot{}, fmt.Errorf("read prompt for step %q: %w", step.ID, err)
+		}
+		workflow.Steps[position].Prompt = string(content)
+		workflow.Steps[position].PromptFile = ""
+	}
+
+	if err := workflow.Validate(); err != nil {
+		return domain.WorkflowSnapshot{}, fmt.Errorf("validate resolved workflow %q: %w", path, err)
+	}
+	return workflow.Snapshot(), nil
 }

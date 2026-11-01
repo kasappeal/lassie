@@ -77,6 +77,8 @@ func TestLoadRejectsInvalidWorkflow(t *testing.T) {
 		{name: "unsupported type", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: unknown\n"},
 		{name: "unsupported harness", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    harness: other\n    prompt: Build\n"},
 		{name: "missing agent prompt", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n"},
+		{name: "both prompt fields", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: Build\n    prompt_file: build.md\n"},
+		{name: "absolute prompt file", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt_file: /tmp/build.md\n"},
 		{name: "missing approval title", content: "version: 1\nname: test\nsteps:\n  - id: approve\n    type: approval\n"},
 		{name: "approval with model", content: "version: 1\nname: test\nsteps:\n  - id: approve\n    type: approval\n    title: Approve\n    model: test\n"},
 		{name: "missing command", content: "version: 1\nname: test\nsteps:\n  - id: test\n    type: command\n"},

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -22,14 +23,32 @@ type Workflow struct {
 }
 
 type WorkflowStep struct {
-	ID      string
-	Type    StepType
-	Harness string
-	Model   string
-	Prompt  string
-	Title   string
-	Message string
-	Run     string
+	ID         string
+	Type       StepType
+	Harness    string
+	Model      string
+	Prompt     string
+	PromptFile string
+	Title      string
+	Message    string
+	Run        string
+}
+
+type WorkflowSnapshot struct {
+	Version     int
+	Name        string
+	Description string
+	Steps       []WorkflowStep
+}
+
+func (w Workflow) Snapshot() WorkflowSnapshot {
+	steps := append([]WorkflowStep(nil), w.Steps...)
+	return WorkflowSnapshot{
+		Version:     w.Version,
+		Name:        w.Name,
+		Description: w.Description,
+		Steps:       steps,
+	}
 }
 
 func (w Workflow) Validate() error {
@@ -55,8 +74,11 @@ func (w Workflow) Validate() error {
 		var templateText string
 		switch step.Type {
 		case StepTypeAgent:
-			if step.Prompt == "" {
-				return fmt.Errorf("step %q: agent prompt is required", step.ID)
+			if (step.Prompt == "") == (step.PromptFile == "") {
+				return fmt.Errorf("step %q: exactly one of prompt or prompt_file is required", step.ID)
+			}
+			if filepath.IsAbs(step.PromptFile) {
+				return fmt.Errorf("step %q: prompt_file must be relative to the workflow file", step.ID)
 			}
 			if step.Harness != "" && step.Harness != DefaultHarness {
 				return fmt.Errorf("step %q: unsupported harness %q", step.ID, step.Harness)
@@ -66,16 +88,16 @@ func (w Workflow) Validate() error {
 			if step.Title == "" {
 				return fmt.Errorf("step %q: approval title is required", step.ID)
 			}
-			if step.Harness != "" || step.Model != "" {
-				return fmt.Errorf("step %q: harness and model are only valid for agent steps", step.ID)
+			if step.Harness != "" || step.Model != "" || step.Prompt != "" || step.PromptFile != "" {
+				return fmt.Errorf("step %q: harness, model, and prompts are only valid for agent steps", step.ID)
 			}
 			templateText = step.Message
 		case StepTypeCommand:
 			if step.Run == "" {
 				return fmt.Errorf("step %q: command run value is required", step.ID)
 			}
-			if step.Harness != "" || step.Model != "" {
-				return fmt.Errorf("step %q: harness and model are only valid for agent steps", step.ID)
+			if step.Harness != "" || step.Model != "" || step.Prompt != "" || step.PromptFile != "" {
+				return fmt.Errorf("step %q: harness, model, and prompts are only valid for agent steps", step.ID)
 			}
 		default:
 			return fmt.Errorf("step %q: unsupported type %q", step.ID, step.Type)
