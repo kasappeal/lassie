@@ -1,0 +1,303 @@
+package app_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
+	"github.com/kasappeal/Collie/internal/app"
+	"github.com/kasappeal/Collie/internal/domain"
+)
+
+func TestRunSubmitterSubmit(t *testing.T) {
+	ctx := context.Background()
+
+	snapshot := domain.WorkflowSnapshot{
+		Version: 1,
+		Name:    "quick-fix",
+		Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Fix {{ task.input }}"},
+		},
+	}
+	workflows := fakeWorkflows{"quick-fix": snapshot}
+	input := "Fix the validation error"
+
+	t.Run("creates a worktree and stores the run for a git project", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{
+			inspectInfo: domain.GitInfo{CommitSHA: "abc123def", Branch: "main"},
+			createInfo: domain.WorktreeInfo{
+				Path:      filepath.Join(dir, "worktrees", "run-1"),
+				Branch:    "collie/run-1",
+				CommitSHA: "abc123def",
+			},
+		}
+		projects := projectConfig("collie", domain.WorktreeAuto)
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		run, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		if err != nil {
+			t.Fatalf("Submit() unexpected error: %v", err)
+		}
+
+		if run.Status != domain.RunQueued {
+			t.Errorf("run status = %q, want queued", run.Status)
+		}
+		if run.BaseCommit != "abc123def" {
+			t.Errorf("base commit = %q, want abc123def", run.BaseCommit)
+		}
+		if len(run.Steps) != 1 || run.Steps[0].Status != domain.StepPending {
+			t.Errorf("steps = %+v, want one pending step", run.Steps)
+		}
+		if gitClient.inspectPath != "/project" {
+			t.Errorf("Inspect() ran on %q, want the project path", gitClient.inspectPath)
+		}
+		if len(gitClient.created) != 1 {
+			t.Fatalf("CreateWorktree() calls = %d, want 1", len(gitClient.created))
+		}
+		created := gitClient.created[0]
+		if created.baseCommit != "abc123def" || created.runID != "run-1" {
+			t.Errorf("CreateWorktree() = %+v, want base abc123def for run-1", created)
+		}
+
+		stored, err := store.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun() unexpected error: %v", err)
+		}
+		if stored.Project != "collie" || stored.BaseCommit != "abc123def" {
+			t.Errorf("stored run = %+v, want project collie and base abc123def", stored)
+		}
+
+		events, err := store.TaskRunEvents(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("TaskRunEvents() unexpected error: %v", err)
+		}
+		var createdEvent app.RunCreatedEvent
+		if err := json.Unmarshal(events[0].Data, &createdEvent); err != nil {
+			t.Fatalf("decode run_created event: %v", err)
+		}
+		if !createdEvent.Worktree || createdEvent.BaseCommit != "abc123def" {
+			t.Errorf("run_created payload = %+v, want worktree and base commit", createdEvent)
+		}
+	})
+
+	t.Run("runs without git when the project is not a repository", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{inspectErr: fmt.Errorf("project path %q: %w", "/project", app.ErrNotAGitRepository)}
+		projects := projectConfig("collie", domain.WorktreeAuto)
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		run, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		if err != nil {
+			t.Fatalf("Submit() unexpected error: %v", err)
+		}
+		if run.BaseCommit != "" {
+			t.Errorf("base commit = %q, want empty without worktree", run.BaseCommit)
+		}
+		if len(gitClient.created) != 0 {
+			t.Errorf("CreateWorktree() calls = %d, want 0", len(gitClient.created))
+		}
+
+		events, err := store.TaskRunEvents(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("TaskRunEvents() unexpected error: %v", err)
+		}
+		var createdEvent app.RunCreatedEvent
+		if err := json.Unmarshal(events[0].Data, &createdEvent); err != nil {
+			t.Fatalf("decode run_created event: %v", err)
+		}
+		if createdEvent.Worktree {
+			t.Error("run_created payload claims a worktree for a non-git project")
+		}
+	})
+
+	t.Run("fails worktree-only projects that are not git repositories", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{inspectErr: fmt.Errorf("project path %q: %w", "/project", app.ErrNotAGitRepository)}
+		projects := projectConfig("collie", domain.WorktreeAlways)
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		_, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		if !errors.Is(err, app.ErrNotAGitRepository) {
+			t.Fatalf("Submit() error = %v, want app.ErrNotAGitRepository", err)
+		}
+		if _, err := store.GetTaskRun(ctx, "run-1"); !errors.Is(err, app.ErrTaskRunNotFound) {
+			t.Errorf("GetTaskRun() error = %v, want no persisted run", err)
+		}
+	})
+
+	t.Run("runs in the project path when worktrees are disabled", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{}
+		projects := projectConfig("collie", domain.WorktreeNever)
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		run, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		if err != nil {
+			t.Fatalf("Submit() unexpected error: %v", err)
+		}
+		if len(gitClient.inspectedProjects) != 0 {
+			t.Error("Inspect() was called although worktrees are disabled")
+		}
+		if len(gitClient.created) != 0 {
+			t.Error("CreateWorktree() was called although worktrees are disabled")
+		}
+		if run.BaseCommit != "" {
+			t.Errorf("base commit = %q, want empty", run.BaseCommit)
+		}
+
+		stored, err := store.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun() unexpected error: %v", err)
+		}
+		if stored.Status != domain.RunQueued {
+			t.Errorf("stored status = %q, want queued", stored.Status)
+		}
+	})
+
+	t.Run("rejects a second run on a worktree-less project", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{}
+		projects := projectConfig("collie", domain.WorktreeNever)
+
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+		if _, err := submitter.Submit(ctx, "collie", "quick-fix", input); err != nil {
+			t.Fatalf("first Submit() unexpected error: %v", err)
+		}
+
+		submitter = app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-2", "task-2", "step-2", "event-2"))
+		_, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		if !errors.Is(err, app.ErrProjectActiveRun) {
+			t.Fatalf("second Submit() error = %v, want app.ErrProjectActiveRun", err)
+		}
+	})
+
+	t.Run("reports unknown projects and workflows", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{}
+		projects := projectConfig("collie", domain.WorktreeNever)
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		if _, err := submitter.Submit(ctx, "unknown", "quick-fix", input); !errors.Is(err, app.ErrProjectNotFound) {
+			t.Errorf("Submit() error = %v, want app.ErrProjectNotFound", err)
+		}
+		if _, err := submitter.Submit(ctx, "collie", "missing", input); !errors.Is(err, app.ErrWorkflowNotFound) {
+			t.Errorf("Submit() error = %v, want app.ErrWorkflowNotFound", err)
+		}
+	})
+
+	t.Run("requires task input", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{}
+		projects := projectConfig("collie", domain.WorktreeNever)
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		if _, err := submitter.Submit(ctx, "collie", "quick-fix", ""); err == nil {
+			t.Fatal("Submit() error = nil, want error for empty task input")
+		}
+	})
+}
+
+func openTestStore(t *testing.T, dir string) *sqlite.Store {
+	t.Helper()
+
+	store, err := sqlite.Open(context.Background(), filepath.Join(dir, "collie.db"))
+	if err != nil {
+		t.Fatalf("open test store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return store
+}
+
+// projectConfig builds a minimal config with one project and its worktree
+// mode. The path is the fake target the fake Inspect records.
+func projectConfig(name string, mode domain.WorktreeMode) domain.Config {
+	project := domain.Project{Name: name, Path: "/project"}
+
+	switch mode {
+	case domain.WorktreeAlways:
+		yes := true
+		project.Worktree = &yes
+	case domain.WorktreeNever:
+		no := false
+		project.Worktree = &no
+	}
+
+	return domain.Config{Version: 1, Projects: map[string]domain.Project{name: project}}
+}
+
+func sequentialIDs(ids ...string) func() string {
+	position := 0
+	return func() string {
+		id := ids[position]
+		position++
+		return id
+	}
+}
+
+type createCall struct {
+	projectPath  string
+	baseCommit   string
+	runID        string
+	worktreesDir string
+}
+
+type fakeGit struct {
+	inspectPath       string
+	inspectedProjects []string
+	inspectInfo       domain.GitInfo
+	inspectErr        error
+
+	createInfo domain.WorktreeInfo
+	createErr  error
+	created    []createCall
+}
+
+func (f *fakeGit) Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error) {
+	f.inspectedProjects = append(f.inspectedProjects, projectPath)
+	f.inspectPath = projectPath
+	return f.inspectInfo, f.inspectErr
+}
+
+func (f *fakeGit) GetWorktree(ctx context.Context, runID, worktreesDir string) (domain.WorktreeInfo, error) {
+	return domain.WorktreeInfo{}, fmt.Errorf("unexpected GetWorktree call for run %q", runID)
+}
+
+func (f *fakeGit) CreateWorktree(ctx context.Context, projectPath, baseCommit, runID, worktreesDir string) (domain.WorktreeInfo, error) {
+	f.created = append(f.created, createCall{
+		projectPath:  projectPath,
+		baseCommit:   baseCommit,
+		runID:        runID,
+		worktreesDir: worktreesDir,
+	})
+	return f.createInfo, f.createErr
+}
+
+type fakeWorkflows map[string]domain.WorkflowSnapshot
+
+func (f fakeWorkflows) Resolve(name string) (domain.WorkflowSnapshot, error) {
+	snapshot, ok := f[name]
+	if !ok {
+		return domain.WorkflowSnapshot{}, fmt.Errorf("%w: %q", app.ErrWorkflowNotFound, name)
+	}
+	return snapshot, nil
+}

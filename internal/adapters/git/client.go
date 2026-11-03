@@ -1,14 +1,19 @@
+// Package git reads committed state from Git repositories and manages
+// Collie-owned worktrees for task runs.
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/kasappeal/Collie/internal/app"
 	"github.com/kasappeal/Collie/internal/domain"
 )
 
@@ -30,12 +35,121 @@ var (
 // use characters that are safe in both. It also rules out path traversal.
 var runIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// CommandRunner runs one Git command and returns its trimmed standard output.
+// It is the test seam: tests can provide a runner with canned answers instead
+// of the real Git binary.
+type CommandRunner interface {
+	Output(ctx context.Context, dir string, args ...string) (string, error)
+}
+
+type execRunner struct{}
+
+// Output runs Git through exec.CommandContext. For exiting Git commands the
+// error text includes Git's standard error, because Git's messages describe
+// the problem better than exit codes.
+func (execRunner) Output(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	output, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), bytes.TrimSpace(exitErr.Stderr))
+		}
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return string(bytes.TrimSpace(output)), nil
+}
+
+type Client struct {
+	runner CommandRunner
+}
+
+// NewClient returns a Client backed by the Git binary. Tests pass a
+// custom runner to provide canned Git answers.
+func NewClient(runner ...CommandRunner) Client {
+	var injected CommandRunner
+	if len(runner) > 0 {
+		injected = runner[0]
+	}
+	return Client{runner: injected}
+}
+
+var _ app.Git = NewClient()
+
+func (c Client) runnerOrDefault() CommandRunner {
+	if c.runner == nil {
+		return execRunner{}
+	}
+	return c.runner
+}
+
+// Inspect reads the committed state of a project repository. Uncommitted
+// changes are invisible by definition: only HEAD and the branch name are
+// recorded.
+func (c Client) Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error) {
+	runner := c.runnerOrDefault()
+
+	entry, err := os.Stat(projectPath)
+	if err != nil {
+		return domain.GitInfo{}, fmt.Errorf("project path %q: %w", projectPath, err)
+	}
+	if !entry.IsDir() {
+		return domain.GitInfo{}, fmt.Errorf("project path %q: %w", projectPath, app.ErrNotAGitRepository)
+	}
+
+	inside, err := runner.Output(ctx, projectPath, "rev-parse", "--is-inside-work-tree")
+	if err != nil {
+		if strings.Contains(err.Error(), "not a git repository") {
+			return domain.GitInfo{}, fmt.Errorf("project path %q: %w", projectPath, app.ErrNotAGitRepository)
+		}
+		return domain.GitInfo{}, err
+	}
+	if inside != "true" {
+		return domain.GitInfo{}, fmt.Errorf("project path %q: %w (bare repository)", projectPath, app.ErrNotAGitRepository)
+	}
+
+	root, err := runner.Output(ctx, projectPath, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return domain.GitInfo{}, err
+	}
+	if resolvePath(projectPath) != resolvePath(root) {
+		return domain.GitInfo{}, fmt.Errorf(
+			"project path %q is not the repository root; the repository root is %q",
+			projectPath, root,
+		)
+	}
+
+	commitSHA, err := runner.Output(ctx, projectPath, "rev-parse", "HEAD")
+	if err != nil {
+		return domain.GitInfo{}, err
+	}
+	if commitSHA == "" {
+		return domain.GitInfo{}, fmt.Errorf("repository %q has no commit at HEAD", projectPath)
+	}
+
+	branch, err := runner.Output(ctx, projectPath, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return domain.GitInfo{}, err
+	}
+
+	info := domain.GitInfo{
+		CommitSHA: commitSHA,
+		Branch:    branch,
+	}
+	if branch == "HEAD" {
+		info.Branch = ""
+		info.Detached = true
+	}
+	return info, nil
+}
+
 // GetWorktree returns the existing Collie worktree of a run. The worktree path
 // is derived from worktreesDir and the run ID, the same derivation used when
 // creating it, so a restart reattaches without persisted worktree paths.
 // GetWorktree modifies nothing; recovery decisions belong to callers.
-func (i Client) GetWorktree(ctx context.Context, runID, worktreesDir string) (domain.WorktreeInfo, error) {
-	runner := i.runnerOrDefault()
+func (c Client) GetWorktree(ctx context.Context, runID, worktreesDir string) (domain.WorktreeInfo, error) {
+	runner := c.runnerOrDefault()
 
 	if err := checkRunID(runID); err != nil {
 		return domain.WorktreeInfo{}, err
@@ -76,8 +190,8 @@ func (i Client) GetWorktree(ctx context.Context, runID, worktreesDir string) (do
 // out into a new worktree under worktreesDir. If the branch survived an
 // interrupted earlier attempt, it is deleted and creation is retried once.
 // CreateWorktree never modifies an existing worktree directory.
-func (i Client) CreateWorktree(ctx context.Context, projectPath, baseCommit, runID, worktreesDir string) (domain.WorktreeInfo, error) {
-	runner := i.runnerOrDefault()
+func (c Client) CreateWorktree(ctx context.Context, projectPath, baseCommit, runID, worktreesDir string) (domain.WorktreeInfo, error) {
+	runner := c.runnerOrDefault()
 
 	if err := checkRunID(runID); err != nil {
 		return domain.WorktreeInfo{}, err
@@ -131,4 +245,16 @@ func checkBaseCommit(baseCommit string) error {
 		return fmt.Errorf("base commit is empty")
 	}
 	return nil
+}
+
+func resolvePath(path string) string {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return absolute
+	}
+	return resolved
 }

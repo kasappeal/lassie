@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kasappeal/Collie/internal/app"
@@ -173,6 +174,34 @@ func (s *Store) TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.E
 		return nil, fmt.Errorf("read task run events: %w", err)
 	}
 	return events, nil
+}
+
+// HasActiveTaskRun reports whether the project already has a queued, running,
+// or waiting run. Worktree-less runs execute directly in the project path, so
+// submission refuses to add a second one.
+func (s *Store) HasActiveTaskRun(ctx context.Context, project string) (bool, error) {
+	active := []domain.RunStatus{
+		domain.RunQueued,
+		domain.RunRunning,
+		domain.RunWaitingForUser,
+	}
+
+	conditions := make([]string, len(active))
+	args := []any{project}
+	for position, status := range active {
+		conditions[position] = "?"
+		args = append(args, status)
+	}
+	query := fmt.Sprintf(
+		"SELECT EXISTS(SELECT 1 FROM task_runs WHERE project = ? AND status IN (%s))",
+		strings.Join(conditions, ", "),
+	)
+
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check active run for project %q: %w", project, err)
+	}
+	return exists, nil
 }
 
 func insertSteps(ctx context.Context, tx *sql.Tx, run domain.TaskRun) error {
