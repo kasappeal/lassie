@@ -3,8 +3,11 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,21 +79,40 @@ func (s *Store) configure(ctx context.Context) error {
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
+		content_hash BLOB,
 		applied_at INTEGER NOT NULL
 	)`); err != nil {
 		return fmt.Errorf("create migration table: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		"ALTER TABLE schema_migrations ADD COLUMN content_hash BLOB",
+	); err != nil {
+		// Pre-guard databases lack the column; adding it fails with
+		// "duplicate column name" once it exists, which is fine.
 	}
 
 	migrations, err := embeddedMigrations()
 	if err != nil {
 		return err
 	}
+	return s.applyMigrations(ctx, migrations)
+}
+
+// applyMigrations applies pending migrations and verifies that applied files
+// did not change.
+func (s *Store) applyMigrations(ctx context.Context, migrations []migration) error {
 	for _, current := range migrations {
 		if err := s.applyMigration(ctx, current); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// contentHash identifies a migration file's exact content.
+func contentHash(sql string) string {
+	sum := sha256.Sum256([]byte(sql))
+	return hex.EncodeToString(sum[:])
 }
 
 // embeddedMigrations loads the SQL migration files sorted by version. File
@@ -123,16 +145,38 @@ func embeddedMigrations() ([]migration, error) {
 }
 
 func (s *Store) applyMigration(ctx context.Context, current migration) error {
-	var applied bool
+	hash := contentHash(current.sql)
+
+	var recordedHash *string
 	err := s.db.QueryRowContext(ctx,
-		"SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?)",
+		"SELECT content_hash FROM schema_migrations WHERE version = ?",
 		current.version,
-	).Scan(&applied)
-	if err != nil {
-		return fmt.Errorf("check migration %d: %w", current.version, err)
-	}
-	if applied {
+	).Scan(&recordedHash)
+	switch {
+	case err == nil:
+		// Already applied. Migrations are immutable once shipped: a changed
+		// file under the same version would silently skip schema changes, so
+		// starting is refused.
+		if recordedHash != nil && *recordedHash != hash {
+			return fmt.Errorf(
+				"migration %d changed after being applied (recorded hash %s, file hash %s); migrations are immutable once shipped",
+				current.version, *recordedHash, hash,
+			)
+		}
+		if recordedHash == nil {
+			// Pre-guard databases have no recorded hash; record it now.
+			if _, err := s.db.ExecContext(ctx,
+				"UPDATE schema_migrations SET content_hash = ? WHERE version = ?",
+				hash, current.version,
+			); err != nil {
+				return fmt.Errorf("record hash for migration %d: %w", current.version, err)
+			}
+		}
 		return nil
+	case errors.Is(err, sql.ErrNoRows):
+		// Continue below to apply the migration.
+	default:
+		return fmt.Errorf("check migration %d: %w", current.version, err)
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -145,8 +189,8 @@ func (s *Store) applyMigration(ctx context.Context, current migration) error {
 		return fmt.Errorf("apply migration %d: %w", current.version, err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-		current.version, time.Now().UTC().UnixNano(),
+		"INSERT INTO schema_migrations (version, content_hash, applied_at) VALUES (?, ?, ?)",
+		current.version, hash, time.Now().UTC().UnixNano(),
 	); err != nil {
 		return fmt.Errorf("record migration %d: %w", current.version, err)
 	}
