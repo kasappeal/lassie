@@ -4,17 +4,20 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
 
-//go:embed migrations/001_initial.sql
-var initialMigration string
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
 
 type migration struct {
 	version int
@@ -78,8 +81,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("create migration table: %w", err)
 	}
 
-	migrations := []migration{
-		{version: 1, sql: initialMigration},
+	migrations, err := embeddedMigrations()
+	if err != nil {
+		return err
 	}
 	for _, current := range migrations {
 		if err := s.applyMigration(ctx, current); err != nil {
@@ -87,6 +91,35 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// embeddedMigrations loads the SQL migration files sorted by version. File
+// names look like 001_initial.sql; the numeric prefix is the version.
+func embeddedMigrations() ([]migration, error) {
+	entries, err := migrationsFS.ReadDir("migrations")
+	if err != nil {
+		return nil, fmt.Errorf("list embedded migrations: %w", err)
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	sort.Strings(names)
+
+	migrations := make([]migration, 0, len(names))
+	for _, name := range names {
+		version, err := strconv.Atoi(strings.SplitN(name, "_", 2)[0])
+		if err != nil {
+			return nil, fmt.Errorf("migration file %q has no numeric version prefix", name)
+		}
+		content, err := migrationsFS.ReadFile("migrations/" + name)
+		if err != nil {
+			return nil, fmt.Errorf("read embedded migration %q: %w", name, err)
+		}
+		migrations = append(migrations, migration{version: version, sql: string(content)})
+	}
+	return migrations, nil
 }
 
 func (s *Store) applyMigration(ctx context.Context, current migration) error {

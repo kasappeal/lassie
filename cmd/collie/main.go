@@ -18,7 +18,7 @@ func main() {
 
 func dispatch(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: collie <serve|up|down|status|projects|workflows|run|events> [arguments]")
+		return fmt.Errorf("usage: collie <serve|up|down|status|attach|projects|workflows|run|events> [arguments]")
 	}
 
 	command, rest := args[0], args[1:]
@@ -38,6 +38,8 @@ func dispatch(args []string) error {
 		return runDown(paths)
 	case "status":
 		return runStatusCommand(paths, rest)
+	case "attach":
+		return runAttachCommand(paths, rest)
 	case "projects":
 		return runProjectsCommand(paths, rest)
 	case "workflows":

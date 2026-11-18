@@ -19,8 +19,10 @@ import (
 func TestRunSchedulerProcessQueued(t *testing.T) {
 	ctx := context.Background()
 
+	runSequence := 0
 	newRun := func(store *sqlite.Store, runID, project, baseCommit, input string) {
 		t.Helper()
+		runSequence++
 
 		run := domain.TaskRun{
 			ID:         runID,
@@ -39,7 +41,7 @@ func TestRunSchedulerProcessQueued(t *testing.T) {
 				},
 			},
 			Status:    domain.RunQueued,
-			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
+			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC).Add(time.Duration(runSequence) * time.Minute),
 			Steps: []domain.StepRun{
 				{ID: runID + "-step", RunID: runID, StepID: "implement", Status: domain.StepPending},
 			},
@@ -144,6 +146,56 @@ func TestRunSchedulerProcessQueued(t *testing.T) {
 		}
 		if !strings.Contains(strings.Join(types, " "), "run_started run_failed") {
 			t.Errorf("event order = [%s], want run_started then run_failed", strings.Join(types, ", "))
+		}
+	})
+
+	t.Run("waits for the user when the executor asks and holds the slot", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		newRun(store, "run-wait", "demo", "", "please wait for me")
+		newRun(store, "run-behind", "demo", "", "behind")
+
+		executor := &gateExecutor{}
+		scheduler := app.NewRunScheduler(store, executor, schedulerConfig(1),
+			filepath.Join(dir, "worktrees"), endlessIDs("event"))
+		if err := scheduler.ProcessQueued(ctx); err != nil {
+			t.Fatalf("ProcessQueued() unexpected error: %v", err)
+		}
+		scheduler.Wait()
+
+		waiting, err := store.GetTaskRun(ctx, "run-wait")
+		if err != nil {
+			t.Fatalf("GetTaskRun(run-wait): %v", err)
+		}
+		if waiting.Status != domain.RunWaitingForUser {
+			t.Errorf("run status = %q, want waiting_for_user", waiting.Status)
+		}
+		if waiting.Steps[0].Status != domain.StepWaitingForUser {
+			t.Errorf("step status = %q, want waiting_for_user", waiting.Steps[0].Status)
+		}
+		if waiting.CompletedAt != nil {
+			t.Error("CompletedAt set although the run is waiting")
+		}
+
+		// The waiting run keeps its capacity slot, so the queued run waits.
+		behind, err := store.GetTaskRun(ctx, "run-behind")
+		if err != nil {
+			t.Fatalf("GetTaskRun(run-behind): %v", err)
+		}
+		if behind.Status != domain.RunQueued {
+			t.Errorf("queued run status = %q, want queued behind the waiting run", behind.Status)
+		}
+
+		events, err := store.TaskRunEvents(ctx, "run-wait")
+		if err != nil {
+			t.Fatalf("TaskRunEvents: %v", err)
+		}
+		var payload app.RunNeedsUserEvent
+		if err := json.Unmarshal(events[len(events)-1].Data, &payload); err != nil {
+			t.Fatalf("decode run_needs_user payload: %v", err)
+		}
+		if events[len(events)-1].Type != "run_needs_user" || payload.AgentName != "collie-run-wait" {
+			t.Errorf("last event = %q payload %+v, want run_needs_user naming the agent", events[len(events)-1].Type, payload)
 		}
 	})
 
@@ -259,6 +311,12 @@ func (e *gateExecutor) Execute(ctx context.Context, run domain.TaskRun, runDir s
 	}
 	if e.failInputs[run.Task.Input] {
 		return app.ExecutionOutcome{}, errors.New("fake failure for step implement")
+	}
+	if strings.Contains(run.Task.Input, "wait") {
+		return app.ExecutionOutcome{NeedsUser: &app.NeedsUser{
+			Reason:    "agent blocked",
+			AgentName: "collie-" + run.ID,
+		}}, nil
 	}
 
 	outcome := app.ExecutionOutcome{}

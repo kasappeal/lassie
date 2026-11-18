@@ -15,12 +15,24 @@ import (
 
 	config "github.com/kasappeal/Collie/internal/adapters/config"
 	fakeexecutor "github.com/kasappeal/Collie/internal/adapters/executor/fake"
+	herdrexecutor "github.com/kasappeal/Collie/internal/adapters/executor/herdr"
 	"github.com/kasappeal/Collie/internal/adapters/git"
 	"github.com/kasappeal/Collie/internal/adapters/httpapi"
 	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
 	workflow "github.com/kasappeal/Collie/internal/adapters/workflow"
 	"github.com/kasappeal/Collie/internal/app"
+	"github.com/kasappeal/Collie/internal/domain"
 )
+
+// chooseExecutor selects the run executor declared by the configuration.
+// "herdr" drives real pi sessions; anything else validated by the config
+// loader means the deterministic fake executor.
+func chooseExecutor(projects domain.Config, store *sqlite.Store, artifactsDir string) app.RunExecutor {
+	if projects.Defaults.Executor == domain.ExecutorHerdr {
+		return herdrexecutor.NewExecutor(herdrexecutor.NewClient(), store, artifactsDir)
+	}
+	return fakeexecutor.New(artifactsDir)
+}
 
 // serviceHandle is one wired, listening Collie service. It owns everything
 // that needs an orderly shutdown.
@@ -69,7 +81,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 
 	gitClient := git.NewClient()
 	workflows := workflow.NewDirectory(paths.workflowsDir)
-	executor := fakeexecutor.New(paths.artifacts)
+	executor := chooseExecutor(loaded, store, paths.artifacts)
 	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil)
 	scheduler := app.NewRunScheduler(store, executor, loaded, paths.worktrees, nil)
 

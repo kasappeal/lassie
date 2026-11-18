@@ -9,9 +9,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/kasappeal/Collie/internal/adapters/executor/herdr"
 )
 
 // apiClient talks to the service over its Unix socket with a plain HTTP
@@ -177,11 +180,12 @@ func runStatusCommand(paths runtimePaths, args []string) error {
 }
 
 type runEntry struct {
-	ID         string `json:"id"`
-	Status     string `json:"status"`
-	Project    string `json:"project"`
-	Workflow   string `json:"workflow"`
-	BaseCommit string `json:"base_commit"`
+	ID         string            `json:"id"`
+	Status     string            `json:"status"`
+	Project    string            `json:"project"`
+	Workflow   string            `json:"workflow"`
+	BaseCommit string            `json:"base_commit"`
+	Metadata   map[string]string `json:"metadata"`
 	Steps      []struct {
 		StepID string `json:"step_id"`
 		Status string `json:"status"`
@@ -289,6 +293,43 @@ func runEventsCommand(paths runtimePaths, args []string) error {
 	}
 	for _, event := range events {
 		fmt.Printf("%s\t%s\n", event.ID, event.Type)
+	}
+	return nil
+}
+
+// runAttachCommand connects the user's foreground terminal to the run's agent
+// session through Herdr. Takeover moves the session from Herdr's window into
+// the calling terminal.
+func runAttachCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("attach", flag.ContinueOnError)
+	takeover := flags.Bool("takeover", false, "move the session out of Herdr's window into this terminal")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	rest := flags.Args()
+	if len(rest) != 1 {
+		return fmt.Errorf("usage: collie attach <run-id> [--takeover]")
+	}
+
+	run, err := fetchRun(paths, rest[0])
+	if err != nil {
+		return err
+	}
+	agentName := run.Metadata["agent_name"]
+	if agentName == "" {
+		return fmt.Errorf("run %s has no attachable session yet (executor %q)", run.ID, run.Metadata["executor"])
+	}
+
+	command := herdr.Attach(agentName)
+	if *takeover {
+		command = append(command, "--takeover")
+	}
+	attach := exec.Command(command[0], command[1:]...)
+	attach.Stdin = os.Stdin
+	attach.Stdout = os.Stdout
+	attach.Stderr = os.Stderr
+	if err := attach.Run(); err != nil {
+		return fmt.Errorf("attach to agent %q: %w", agentName, err)
 	}
 	return nil
 }

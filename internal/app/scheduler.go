@@ -16,6 +16,24 @@ import (
 // stays in control of lifecycle transitions; the executor only reports facts.
 type ExecutionOutcome struct {
 	Steps []StepOutcome
+	// NeedsUser marks ambiguity a human must resolve: the agent is blocked,
+	// disappeared, or produced no valid result. The scheduler drafts the run
+	// into waiting_for_user instead of failing it.
+	NeedsUser *NeedsUser
+}
+
+// NeedsUser explains why a run waits for its user.
+type NeedsUser struct {
+	Reason string
+	// AgentName names the attachable session, empty when the run never
+	// reached a session.
+	AgentName string
+}
+
+// RunNeedsUserEvent explains a waiting_for_user transition in its payload.
+type RunNeedsUserEvent struct {
+	Reason    string `json:"reason"`
+	AgentName string `json:"agent_name,omitempty"`
 }
 
 // StepOutcome is a single workflow step as the executor observed it.
@@ -165,6 +183,10 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 		s.settleRunAsFailed(ctx, run, execErr)
 		return
 	}
+	if outcome.NeedsUser != nil {
+		s.settleRunAsWaiting(ctx, run, *outcome.NeedsUser)
+		return
+	}
 	s.settleRunAsSucceeded(ctx, run, outcome)
 }
 
@@ -238,6 +260,31 @@ func (s *RunScheduler) settleRunAsFailed(ctx context.Context, run domain.TaskRun
 		return
 	}
 	if err := s.saveRun(ctx, run, "run_failed", payload); err != nil {
+		return
+	}
+	s.ProcessQueued(ctx)
+}
+
+// settleRunAsWaiting drafts the run into waiting_for_user: the current step
+// holds its place, no completion time is recorded, and the payload names the
+// attachable session when one exists.
+func (s *RunScheduler) settleRunAsWaiting(ctx context.Context, run domain.TaskRun, needsUser NeedsUser) {
+	if err := run.TransitionTo(domain.RunWaitingForUser); err != nil {
+		return
+	}
+	if step := s.currentStep(run); step != nil {
+		_ = step.TransitionTo(domain.StepRunning)
+		_ = step.TransitionTo(domain.StepWaitingForUser)
+	}
+
+	payload, err := json.Marshal(RunNeedsUserEvent{
+		Reason:    needsUser.Reason,
+		AgentName: needsUser.AgentName,
+	})
+	if err != nil {
+		return
+	}
+	if err := s.saveRun(ctx, run, "run_needs_user", payload); err != nil {
 		return
 	}
 	s.ProcessQueued(ctx)

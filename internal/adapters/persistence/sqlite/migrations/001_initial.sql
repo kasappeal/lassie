@@ -10,6 +10,9 @@ CREATE TABLE task_runs (
     workflow_snapshot BLOB NOT NULL,
     project TEXT NOT NULL DEFAULT '',
     base_commit TEXT NOT NULL DEFAULT '',
+    -- Execution metadata is executor-written state, so it stays a generic
+    -- JSON blob: the control plane never interprets the keys.
+    execution_metadata BLOB NOT NULL DEFAULT '{}',
     status TEXT NOT NULL,
     current_step INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,

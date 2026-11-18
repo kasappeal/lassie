@@ -210,15 +210,16 @@ func (s *Server) handleGetRunEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 type runResponse struct {
-	ID          string         `json:"id"`
-	Status      string         `json:"status"`
-	Project     string         `json:"project"`
-	BaseCommit  string         `json:"base_commit,omitempty"`
-	Workflow    string         `json:"workflow"`
-	Task        taskResponse   `json:"task"`
-	Steps       []stepResponse `json:"steps"`
-	CreatedAt   time.Time      `json:"created_at"`
-	CompletedAt *time.Time     `json:"completed_at,omitempty"`
+	ID          string            `json:"id"`
+	Status      string            `json:"status"`
+	Project     string            `json:"project"`
+	BaseCommit  string            `json:"base_commit,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
+	Workflow    string            `json:"workflow"`
+	Task        taskResponse      `json:"task"`
+	Steps       []stepResponse    `json:"steps"`
+	CreatedAt   time.Time         `json:"created_at"`
+	CompletedAt *time.Time        `json:"completed_at,omitempty"`
 }
 
 type taskResponse struct {
@@ -252,6 +253,7 @@ func runResponseFrom(run domain.TaskRun) runResponse {
 		Status:     string(run.Status),
 		Project:    run.Project,
 		BaseCommit: run.BaseCommit,
+		Metadata:   run.Metadata,
 		Workflow:   run.Workflow.Name,
 		Task: taskResponse{
 			ID:        run.Task.ID,

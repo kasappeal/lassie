@@ -69,6 +69,9 @@ func TestTaskRunRepositoryRoundTrip(t *testing.T) {
 	if stored.BaseCommit != "abc123def" {
 		t.Errorf("base commit = %q, want abc123def", stored.BaseCommit)
 	}
+	if stored.Metadata["executor"] != "fake" || stored.Metadata["session"] != "abc" {
+		t.Errorf("metadata = %v, want the stored executor facts", stored.Metadata)
+	}
 	if !stored.CreatedAt.Equal(run.CreatedAt) || !stored.Task.CreatedAt.Equal(run.Task.CreatedAt) {
 		t.Error("stored timestamps do not match original timestamps")
 	}
@@ -125,6 +128,34 @@ func TestSaveTaskRunRollsBackWhenEventFails(t *testing.T) {
 	}
 }
 
+func TestSaveTaskRunUpdatesMetadata(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	if err != nil {
+		t.Fatalf("Open() unexpected error: %v", err)
+	}
+	defer store.Close()
+
+	run := newTestTaskRun("run-1")
+	if err := store.CreateTaskRun(ctx, run, newTestEvent("event-1", run.ID, "run_created", run.CreatedAt)); err != nil {
+		t.Fatalf("CreateTaskRun() unexpected error: %v", err)
+	}
+
+	run.Metadata = map[string]string{"executor": "herdr", "agent_name": "collie-run-1"}
+	run.Status = domain.RunRunning
+	if err := store.SaveTaskRun(ctx, run, newTestEvent("event-2", run.ID, "run_started", run.CreatedAt)); err != nil {
+		t.Fatalf("SaveTaskRun() unexpected error: %v", err)
+	}
+
+	stored, err := store.GetTaskRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetTaskRun() unexpected error: %v", err)
+	}
+	if stored.Status != domain.RunRunning || stored.Metadata["agent_name"] != "collie-run-1" {
+		t.Errorf("stored = status %q metadata %v, want running with updated metadata", stored.Status, stored.Metadata)
+	}
+}
+
 func TestGetTaskRunNotFound(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
@@ -150,6 +181,7 @@ func newTestTaskRun(id string) domain.TaskRun {
 		},
 		Project:    "demo",
 		BaseCommit: "abc123def",
+		Metadata:   map[string]string{"executor": "fake", "session": "abc"},
 		Workflow: domain.WorkflowSnapshot{
 			Version: 1,
 			Name:    "quick-fix",

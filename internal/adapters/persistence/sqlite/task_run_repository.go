@@ -35,10 +35,14 @@ func (s *Store) CreateTaskRun(ctx context.Context, run domain.TaskRun, event dom
 	); err != nil {
 		return fmt.Errorf("insert task: %w", err)
 	}
+	metadata, err := json.Marshal(metadataOrDefault(run.Metadata))
+	if err != nil {
+		return fmt.Errorf("encode execution metadata: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO task_runs
-		(id, task_id, workflow_snapshot, project, base_commit, status, current_step, created_at, completed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		run.ID, run.Task.ID, snapshot, run.Project, run.BaseCommit, run.Status, run.CurrentStep,
+		(id, task_id, workflow_snapshot, project, base_commit, execution_metadata, status, current_step, created_at, completed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		run.ID, run.Task.ID, snapshot, run.Project, run.BaseCommit, metadata, run.Status, run.CurrentStep,
 		run.CreatedAt.UnixNano(), nullableUnixNano(run.CompletedAt),
 	); err != nil {
 		return fmt.Errorf("insert task run: %w", err)
@@ -136,7 +140,7 @@ func (s *Store) CountActiveTaskRuns(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-const taskRunColumns = `r.id, r.project, r.base_commit, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
+const taskRunColumns = `r.id, r.project, r.base_commit, r.execution_metadata, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
 	t.id, t.input, t.created_at`
 
 func (s *Store) listTaskRuns(ctx context.Context, condition string, args ...any) ([]domain.TaskRun, error) {
@@ -175,15 +179,20 @@ func scanTaskRunRow(row interface {
 }) (domain.TaskRun, error) {
 	var run domain.TaskRun
 	var snapshot []byte
+	var metadata []byte
 	var createdAt int64
 	var taskCreatedAt int64
 	var completedAt sql.NullInt64
 
 	if err := row.Scan(
-		&run.ID, &run.Project, &run.BaseCommit, &snapshot, &run.Status, &run.CurrentStep, &createdAt, &completedAt,
+		&run.ID, &run.Project, &run.BaseCommit, &metadata, &snapshot, &run.Status, &run.CurrentStep, &createdAt, &completedAt,
 		&run.Task.ID, &run.Task.Input, &taskCreatedAt,
 	); err != nil {
 		return domain.TaskRun{}, fmt.Errorf("scan task run: %w", err)
+	}
+	run.Metadata = map[string]string{}
+	if err := json.Unmarshal(metadata, &run.Metadata); err != nil {
+		return domain.TaskRun{}, fmt.Errorf("decode execution metadata: %w", err)
 	}
 	run.CreatedAt = time.Unix(0, createdAt).UTC()
 	run.Task.CreatedAt = time.Unix(0, taskCreatedAt).UTC()
@@ -229,9 +238,13 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 	}
 	defer tx.Rollback()
 
+	metadata, err := json.Marshal(metadataOrDefault(run.Metadata))
+	if err != nil {
+		return fmt.Errorf("encode execution metadata: %w", err)
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE task_runs
-		SET status = ?, current_step = ?, completed_at = ? WHERE id = ?`,
-		run.Status, run.CurrentStep, nullableUnixNano(run.CompletedAt), run.ID,
+		SET status = ?, current_step = ?, completed_at = ?, execution_metadata = ? WHERE id = ?`,
+		run.Status, run.CurrentStep, nullableUnixNano(run.CompletedAt), metadata, run.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("update task run: %w", err)
@@ -338,6 +351,15 @@ func insertEvent(ctx context.Context, tx *sql.Tx, event domain.Event) error {
 		return fmt.Errorf("insert event %q: %w", event.ID, err)
 	}
 	return nil
+}
+
+// metadataOrDefault replaces a nil metadata map with the empty document, so
+// stored execution metadata is always a valid JSON object.
+func metadataOrDefault(metadata map[string]string) map[string]string {
+	if metadata == nil {
+		return map[string]string{}
+	}
+	return metadata
 }
 
 func nullableUnixNano(value *time.Time) any {

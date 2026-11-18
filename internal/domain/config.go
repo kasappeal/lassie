@@ -8,7 +8,14 @@ import (
 const (
 	DefaultMaxParallelRuns = 2
 	DefaultHarness         = "pi"
-	DefaultExecutor        = "herdr"
+	DefaultExecutor        = "fake"
+)
+
+// Supported executors. "fake" runs the deterministic fake executor; "herdr"
+// drives real pi sessions through the Herdr CLI.
+const (
+	ExecutorFake  = "fake"
+	ExecutorHerdr = "herdr"
 )
 
 type Config struct {
@@ -68,6 +75,11 @@ func (c Config) Validate() error {
 	}
 	if c.Defaults.Executor == "" {
 		return fmt.Errorf("default executor is required")
+	}
+	switch c.Defaults.Executor {
+	case ExecutorFake, ExecutorHerdr:
+	default:
+		return fmt.Errorf("default executor must be %q or %q, got %q", ExecutorFake, ExecutorHerdr, c.Defaults.Executor)
 	}
 	if len(c.Projects) == 0 {
 		return fmt.Errorf("at least one project is required")

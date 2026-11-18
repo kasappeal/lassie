@@ -50,10 +50,14 @@ type Task struct {
 }
 
 type TaskRun struct {
-	ID          string
-	Task        Task
-	Project     string
-	BaseCommit  string
+	ID         string
+	Task       Task
+	Project    string
+	BaseCommit string
+	// Metadata carries tool-agnostic execution facts the executor writes
+	// while the run is in flight, such as session identifiers. Keys belong to
+	// the executor, never to the schema.
+	Metadata    map[string]string
 	Workflow    WorkflowSnapshot
 	Status      RunStatus
 	CurrentStep int

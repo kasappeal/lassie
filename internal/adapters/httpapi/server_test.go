@@ -147,6 +147,7 @@ func TestServerRoutes(t *testing.T) {
 	t.Run("get run maps storage state", func(t *testing.T) {
 		running := submittingRun
 		running.Status = domain.RunRunning
+		running.Metadata = map[string]string{"executor": "herdr", "agent_name": "collie-run-1"}
 		running.Steps[0].Status = domain.StepSucceeded
 		running.Steps[0].ResultSummary = "finished step implement"
 
@@ -161,9 +162,10 @@ func TestServerRoutes(t *testing.T) {
 			t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
 		}
 		var response struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-			Steps  []struct {
+			ID       string            `json:"id"`
+			Status   string            `json:"status"`
+			Metadata map[string]string `json:"metadata"`
+			Steps    []struct {
 				Status        string `json:"status"`
 				ResultSummary string `json:"result_summary"`
 			} `json:"steps"`
@@ -173,6 +175,9 @@ func TestServerRoutes(t *testing.T) {
 		}
 		if response.ID != "run-1" || response.Status != "running" {
 			t.Errorf("response = %s, want run-1 running", recorder.Body.String())
+		}
+		if response.Metadata["agent_name"] != "collie-run-1" {
+			t.Errorf("metadata = %v, want the persisted session identifiers", response.Metadata)
 		}
 		if len(response.Steps) != 1 || response.Steps[0].Status != "succeeded" || response.Steps[0].ResultSummary != "finished step implement" {
 			t.Errorf("steps = %v, want one succeeded implement step", response.Steps)

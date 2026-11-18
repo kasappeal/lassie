@@ -1,0 +1,231 @@
+// Package herdr drives coding agents through the Herdr CLI. It owns only the
+// Herdr conversation: find-or-create workspaces, tabs, agent sessions, and
+// prompts. Orchestration of runs stays in the application layer.
+package herdr
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+)
+
+// CommandRunner runs one Herdr CLI command and returns its standard output.
+// It is the test seam: tests provide canned answers instead of the real CLI.
+type CommandRunner interface {
+	Output(ctx context.Context, args ...string) (string, error)
+}
+
+type execRunner struct{}
+
+// Output runs Herdr through exec.CommandContext. Exiting commands include
+// Herdr's standard error in the returned message because it describes the
+// problem better than exit codes.
+func (execRunner) Output(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "herdr", args...)
+	output, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return "", fmt.Errorf("herdr %s: %s", strings.Join(args, " "), bytes.TrimSpace(exitErr.Stderr))
+		}
+		return "", fmt.Errorf("herdr %s: %w", strings.Join(args, " "), err)
+	}
+	return string(bytes.TrimSpace(output)), nil
+}
+
+type Client struct {
+	runner CommandRunner
+}
+
+// NewClient returns a Client backed by the Herdr binary. Tests pass a custom
+// runner with canned answers.
+func NewClient(runner ...CommandRunner) Client {
+	var injected CommandRunner
+	if len(runner) > 0 {
+		injected = runner[0]
+	}
+	return Client{runner: injected}
+}
+
+func (c Client) runnerOrDefault() CommandRunner {
+	if c.runner == nil {
+		return execRunner{}
+	}
+	return c.runner
+}
+
+// FindOrCreateWorkspace returns the workspace with the wanted label. When no
+// workspace uses that label, one is created rooted at cwd. The label is the
+// identity, so callers pick namespaced labels such as "collie/<project>".
+func (c Client) FindOrCreateWorkspace(ctx context.Context, label, cwd string) (string, error) {
+	runner := c.runnerOrDefault()
+
+	id, err := c.findWorkspace(ctx, runner, label)
+	if err != nil {
+		return "", err
+	}
+	if id != "" {
+		return id, nil
+	}
+	return c.createWorkspace(ctx, runner, label, cwd)
+}
+
+func (c Client) findWorkspace(ctx context.Context, runner CommandRunner, label string) (string, error) {
+	output, err := runner.Output(ctx, "workspace", "list")
+	if err != nil {
+		return "", err
+	}
+	workspaces, err := decodeJSON[workspaceListResult](output)
+	if err != nil {
+		return "", fmt.Errorf("parse workspace list: %w", err)
+	}
+	for _, workspace := range workspaces.Workspaces {
+		if workspace.Label == label {
+			return workspace.WorkspaceID, nil
+		}
+	}
+	return "", nil
+}
+
+func (c Client) createWorkspace(ctx context.Context, runner CommandRunner, label, cwd string) (string, error) {
+	output, err := runner.Output(ctx, "workspace", "create", "--label", label, "--cwd", cwd)
+	if err != nil {
+		return "", fmt.Errorf("create workspace %q: %w", label, err)
+	}
+	result, err := decodeJSON[workspaceResult](output)
+	if err != nil {
+		return "", fmt.Errorf("parse workspace create response: %w", err)
+	}
+	if result.WorkspaceID == "" {
+		return "", fmt.Errorf("workspace create response has no workspace id")
+	}
+	return result.WorkspaceID, nil
+}
+
+// CreateTab opens a tab inside the workspace and returns its pane id. The tab
+// starts at a plain shell prompt, ready for an agent to be installed.
+func (c Client) CreateTab(ctx context.Context, workspaceID, cwd, label string, env map[string]string) (string, error) {
+	runner := c.runnerOrDefault()
+
+	args := []string{"tab", "create", "--workspace", workspaceID, "--cwd", cwd, "--label", label, "--no-focus"}
+	for key, value := range env {
+		args = append(args, "--env", key+"="+value)
+	}
+
+	output, err := runner.Output(ctx, args...)
+	if err != nil {
+		return "", fmt.Errorf("create tab: %w", err)
+	}
+	result, err := decodeJSON[tabCreateResult](output)
+	if err != nil {
+		return "", fmt.Errorf("parse tab create response: %w", err)
+	}
+	if result.RootPane.PaneID == "" {
+		return "", fmt.Errorf("tab create response has no pane id")
+	}
+	return result.RootPane.PaneID, nil
+}
+
+// StartAgent installs the pi agent in a pane that sits at its shell prompt.
+func (c Client) StartAgent(ctx context.Context, name, paneID string) error {
+	runner := c.runnerOrDefault()
+
+	if _, err := runner.Output(ctx, "agent", "start", name, "--kind", "pi", "--pane", paneID); err != nil {
+		return fmt.Errorf("start agent %q: %w", name, err)
+	}
+	return nil
+}
+
+// Prompt submits a prompt and waits until the agent reaches one of the
+// requested states, returning the state Herdr reported.
+func (c Client) Prompt(ctx context.Context, target, text string, until ...string) (string, error) {
+	runner := c.runnerOrDefault()
+
+	args := []string{"agent", "prompt", target, text, "--wait"}
+	for _, state := range until {
+		args = append(args, "--until", state)
+	}
+
+	output, err := runner.Output(ctx, args...)
+	if err != nil {
+		return "", fmt.Errorf("prompt agent %q: %w", target, err)
+	}
+	result, err := decodeJSON[agentStatusResult](output)
+	if err != nil {
+		return "", fmt.Errorf("parse prompt response: %w", err)
+	}
+	if result.Status == "" {
+		return "", fmt.Errorf("prompt response has no agent status")
+	}
+	return result.Status, nil
+}
+
+// Wait waits for the agent to reach one of the requested states without
+// submitting anything. Restarted runs re-observe their existing session this
+// way; prompts are never resent.
+func (c Client) Wait(ctx context.Context, target string, until ...string) (string, error) {
+	runner := c.runnerOrDefault()
+
+	args := []string{"agent", "wait", target}
+	for _, state := range until {
+		args = append(args, "--until", state)
+	}
+
+	output, err := runner.Output(ctx, args...)
+	if err != nil {
+		return "", fmt.Errorf("wait agent %q: %w", target, err)
+	}
+	result, err := decodeJSON[agentStatusResult](output)
+	if err != nil {
+		return "", fmt.Errorf("parse wait response: %w", err)
+	}
+	if result.Status == "" {
+		return "", fmt.Errorf("wait response has no agent status")
+	}
+	return result.Status, nil
+}
+
+// Attach returns the command that connects the user's terminal to the agent.
+func Attach(name string) []string {
+	return []string{"herdr", "agent", "attach", name}
+}
+
+type envelope[T any] struct {
+	ID     string `json:"id"`
+	Result T      `json:"result"`
+}
+
+type workspaceListResult struct {
+	Workspaces []workspace `json:"workspaces"`
+}
+
+type workspace struct {
+	WorkspaceID string `json:"workspace_id"`
+	Label       string `json:"label"`
+}
+
+type workspaceResult struct {
+	WorkspaceID string `json:"workspace_id"`
+}
+
+type tabCreateResult struct {
+	RootPane struct {
+		PaneID string `json:"pane_id"`
+	} `json:"root_pane"`
+}
+
+type agentStatusResult struct {
+	Status string `json:"status"`
+}
+
+func decodeJSON[T any](raw string) (T, error) {
+	var envelope envelope[T]
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		return envelope.Result, fmt.Errorf("decode Herdr response: %w", err)
+	}
+	return envelope.Result, nil
+}

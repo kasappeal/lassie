@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -120,6 +121,7 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{name: "relative project path", content: "version: 1\nprojects:\n  collie:\n    path: Projects/Collie\n"},
 		{name: "zero parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: 0\nprojects:\n  collie:\n    path: /collie\n"},
 		{name: "negative parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: -1\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "unknown executor", content: "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  collie:\n    path: /collie\n"},
 	}
 
 	for _, tt := range tests {
@@ -129,6 +131,20 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 				t.Fatal("Load() error = nil, want validation or decoding error")
 			}
 		})
+	}
+}
+
+func TestLoadAcceptsConfiguredExecutors(t *testing.T) {
+	for _, executor := range []string{domain.ExecutorFake, domain.ExecutorHerdr} {
+		path := writeConfig(t, fmt.Sprintf("version: 1\ndefaults:\n  executor: %s\nprojects:\n  collie:\n    path: /collie\n", executor))
+
+		config, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load(%q) unexpected error: %v", executor, err)
+		}
+		if config.Defaults.Executor != executor {
+			t.Errorf("executor = %q, want %q", config.Defaults.Executor, executor)
+		}
 	}
 }
 
