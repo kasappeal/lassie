@@ -50,12 +50,12 @@ type Task struct {
 }
 
 type TaskRun struct {
-	ID         string
-	Task       Task
-	Project    string
-	BaseCommit string
-	Workflow   WorkflowSnapshot
-	Status     RunStatus
+	ID          string
+	Task        Task
+	Project     string
+	BaseCommit  string
+	Workflow    WorkflowSnapshot
+	Status      RunStatus
 	CurrentStep int
 	Steps       []StepRun
 	CreatedAt   time.Time

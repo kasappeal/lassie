@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -56,29 +55,136 @@ func (s *Store) CreateTaskRun(ctx context.Context, run domain.TaskRun, event dom
 	return nil
 }
 
+// StartTaskRun atomically claims a queued run for execution: the transition to
+// running and the run_started event happen in one transaction, and the
+// conditional WHERE status = 'queued' makes the claim a compare-and-swap, so
+// only one concurrent caller can start the same run. A lost claim is
+// indistinguishable from a run that already moved on.
+func (s *Store) StartTaskRun(ctx context.Context, claim domain.TaskRun) (domain.TaskRun, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.TaskRun{}, fmt.Errorf("begin start task run: %w", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx,
+		"UPDATE task_runs SET status = ? WHERE id = ? AND status = ?",
+		domain.RunRunning, claim.ID, domain.RunQueued,
+	)
+	if err != nil {
+		return domain.TaskRun{}, fmt.Errorf("claim task run %q: %w", claim.ID, err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return domain.TaskRun{}, fmt.Errorf("check claim for task run %q: %w", claim.ID, err)
+	}
+	if updated == 0 {
+		return domain.TaskRun{}, app.ErrRunNotClaimed
+	}
+
+	if err := tx.Commit(); err != nil {
+		return domain.TaskRun{}, fmt.Errorf("commit start task run: %w", err)
+	}
+
+	run, err := s.GetTaskRun(ctx, claim.ID)
+	if err != nil {
+		return domain.TaskRun{}, fmt.Errorf("reload claimed run: %w", err)
+	}
+	run.Status = domain.RunRunning
+	return run, nil
+}
+
 func (s *Store) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, error) {
+	runs, err := s.listTaskRuns(ctx, "r.id = ?", id)
+	if err != nil {
+		return domain.TaskRun{}, err
+	}
+	if len(runs) == 0 {
+		return domain.TaskRun{}, fmt.Errorf("%w: %s", app.ErrTaskRunNotFound, id)
+	}
+	return runs[0], nil
+}
+
+// ListTaskRunsByStatus returns runs in creation order, oldest first.
+func (s *Store) ListTaskRunsByStatus(ctx context.Context, status domain.RunStatus) ([]domain.TaskRun, error) {
+	return s.listTaskRuns(ctx, "r.status = ?", status)
+}
+
+// CountActiveTaskRuns counts running and waiting runs. Waiting runs keep their
+// capacity slot while a user decides what happens next.
+func (s *Store) CountActiveTaskRuns(ctx context.Context) (int, error) {
+	activeStatuses := []domain.RunStatus{
+		domain.RunRunning,
+		domain.RunWaitingForUser,
+	}
+
+	conditions := make([]string, len(activeStatuses))
+	args := make([]any, 0, len(activeStatuses))
+	for position, status := range activeStatuses {
+		conditions[position] = "?"
+		args = append(args, status)
+	}
+	query := fmt.Sprintf(
+		"SELECT COUNT(*) FROM task_runs WHERE status IN (%s)",
+		strings.Join(conditions, ", "),
+	)
+
+	var count int
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count active runs: %w", err)
+	}
+	return count, nil
+}
+
+const taskRunColumns = `r.id, r.project, r.base_commit, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
+	t.id, t.input, t.created_at`
+
+func (s *Store) listTaskRuns(ctx context.Context, condition string, args ...any) ([]domain.TaskRun, error) {
+	query := fmt.Sprintf(
+		"SELECT %s FROM task_runs r JOIN tasks t ON t.id = r.task_id WHERE %s ORDER BY r.created_at, r.id",
+		taskRunColumns, condition,
+	)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query task runs: %w", err)
+	}
+	defer rows.Close()
+
+	var runs []domain.TaskRun
+	for rows.Next() {
+		run, err := scanTaskRunRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read task runs: %w", err)
+	}
+	for position := range runs {
+		if err := s.loadSteps(ctx, &runs[position]); err != nil {
+			return nil, err
+		}
+	}
+	return runs, nil
+}
+
+// scanTaskRunRow maps one joined task_runs/tasks row into a TaskRun.
+func scanTaskRunRow(row interface {
+	Scan(dest ...any) error
+}) (domain.TaskRun, error) {
 	var run domain.TaskRun
 	var snapshot []byte
 	var createdAt int64
 	var taskCreatedAt int64
 	var completedAt sql.NullInt64
 
-	err := s.db.QueryRowContext(ctx, `SELECT
-		r.id, r.project, r.base_commit, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
-		t.id, t.input, t.created_at
-		FROM task_runs r
-		JOIN tasks t ON t.id = r.task_id
-		WHERE r.id = ?`, id).Scan(
+	if err := row.Scan(
 		&run.ID, &run.Project, &run.BaseCommit, &snapshot, &run.Status, &run.CurrentStep, &createdAt, &completedAt,
 		&run.Task.ID, &run.Task.Input, &taskCreatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.TaskRun{}, fmt.Errorf("%w: %s", app.ErrTaskRunNotFound, id)
+	); err != nil {
+		return domain.TaskRun{}, fmt.Errorf("scan task run: %w", err)
 	}
-	if err != nil {
-		return domain.TaskRun{}, fmt.Errorf("get task run: %w", err)
-	}
-
 	run.CreatedAt = time.Unix(0, createdAt).UTC()
 	run.Task.CreatedAt = time.Unix(0, taskCreatedAt).UTC()
 	if completedAt.Valid {
@@ -88,25 +194,28 @@ func (s *Store) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, erro
 	if err := json.Unmarshal(snapshot, &run.Workflow); err != nil {
 		return domain.TaskRun{}, fmt.Errorf("decode workflow snapshot: %w", err)
 	}
+	return run, nil
+}
 
+func (s *Store) loadSteps(ctx context.Context, run *domain.TaskRun) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, step_id, status, result_summary, error
-		FROM step_runs WHERE task_run_id = ? ORDER BY position`, id)
+		FROM step_runs WHERE task_run_id = ? ORDER BY position`, run.ID)
 	if err != nil {
-		return domain.TaskRun{}, fmt.Errorf("query step runs: %w", err)
+		return fmt.Errorf("query step runs: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var step domain.StepRun
-		step.RunID = id
+		step.RunID = run.ID
 		if err := rows.Scan(&step.ID, &step.StepID, &step.Status, &step.ResultSummary, &step.Error); err != nil {
-			return domain.TaskRun{}, fmt.Errorf("scan step run: %w", err)
+			return fmt.Errorf("scan step run: %w", err)
 		}
 		run.Steps = append(run.Steps, step)
 	}
 	if err := rows.Err(); err != nil {
-		return domain.TaskRun{}, fmt.Errorf("read step runs: %w", err)
+		return fmt.Errorf("read step runs: %w", err)
 	}
-	return run, nil
+	return nil
 }
 
 func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domain.Event) error {

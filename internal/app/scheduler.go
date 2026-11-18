@@ -1,0 +1,273 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/kasappeal/Collie/internal/domain"
+)
+
+// ExecutionOutcome reports what the executor did for a run. The scheduler
+// stays in control of lifecycle transitions; the executor only reports facts.
+type ExecutionOutcome struct {
+	Steps []StepOutcome
+}
+
+// StepOutcome is a single workflow step as the executor observed it.
+type StepOutcome struct {
+	StepID  string
+	Summary string
+}
+
+// RunFailedEvent explains why a run failed in its event payload.
+type RunFailedEvent struct {
+	Error string `json:"error"`
+}
+
+// RunRecoveredEvent explains an ambiguous restart state in its event payload.
+type RunRecoveredEvent struct {
+	Reason string `json:"reason"`
+}
+
+type RunScheduler struct {
+	repos        TaskRunRepository
+	executor     RunExecutor
+	projects     domain.Config
+	worktreesDir string
+	newID        func() string
+
+	maxParallel int
+
+	mu sync.Mutex
+	wg sync.WaitGroup
+}
+
+// NewRunScheduler wires the run lifecycle. newID names events only; runs get
+// their identifiers at submission. Tests inject deterministic identifiers.
+func NewRunScheduler(
+	repos TaskRunRepository,
+	executor RunExecutor,
+	projects domain.Config,
+	worktreesDir string,
+	newID func() string,
+) *RunScheduler {
+	if newID == nil {
+		newID = defaultNewID
+	}
+	return &RunScheduler{
+		repos:        repos,
+		executor:     executor,
+		projects:     projects,
+		worktreesDir: worktreesDir,
+		newID:        newID,
+		maxParallel:  projects.Limits.MaxParallelRuns,
+	}
+}
+
+// ProcessQueued starts queued runs until capacity is full or the queue is
+// empty. Each started run executes in its own goroutine; the reactive triggers
+// are the submission point and, internally, every settlement, so no timer is
+// needed.
+func (s *RunScheduler) ProcessQueued(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return ctx.Err()
+		}
+
+		active, err := s.repos.CountActiveTaskRuns(ctx)
+		if err != nil {
+			return err
+		}
+		if active >= s.maxParallel {
+			return nil
+		}
+
+		queued, err := s.repos.ListTaskRunsByStatus(ctx, domain.RunQueued)
+		if err != nil {
+			return err
+		}
+		if len(queued) == 0 {
+			return nil
+		}
+
+		claimed, err := s.repos.StartTaskRun(ctx, queued[0])
+		if errors.Is(err, ErrRunNotClaimed) {
+			// Another claimant was faster; the queue moved on.
+			continue
+		}
+		if err != nil {
+			return err
+		}
+
+		s.wg.Add(1)
+		go s.executeRun(context.WithoutCancel(ctx), claimed)
+	}
+}
+
+// Reconcile drafts runs that were executing when the service stopped into
+// waiting_for_user. Their state is ambiguous: no executor result was recorded,
+// so finishing them automatically is never safe. Prompt replay is out of
+// scope; nothing is resubmitted here.
+func (s *RunScheduler) Reconcile(ctx context.Context) error {
+	interrupted, err := s.repos.ListTaskRunsByStatus(ctx, domain.RunRunning)
+	if err != nil {
+		return err
+	}
+	for _, run := range interrupted {
+		if err := run.TransitionTo(domain.RunWaitingForUser); err != nil {
+			return err
+		}
+		reason, err := json.Marshal(RunRecoveredEvent{Reason: "restart_interrupted"})
+		if err != nil {
+			return fmt.Errorf("encode run recovered event: %w", err)
+		}
+		if err := s.saveRun(ctx, run, "run_recovered", reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Wait blocks until every run the scheduler started has settled, including
+// runs started by settlement-driven processing. Shutdown and tests use it to
+// observe the system fully settled.
+func (s *RunScheduler) Wait() {
+	s.wg.Wait()
+}
+
+// executeRun settles one claimed run (status is already running) and, being
+// the only observer of settlement, immediately offers the freed capacity back
+// to the queue.
+func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
+	defer s.wg.Done()
+
+	runDir, err := s.runDir(run)
+	if err != nil {
+		s.settleRunAsFailed(ctx, run, fmt.Errorf("resolve run directory: %w", err))
+		return
+	}
+
+	if err := s.saveRun(ctx, run, "run_started", nil); err != nil {
+		s.settleRunAsFailed(ctx, run, err)
+		return
+	}
+
+	outcome, execErr := s.executor.Execute(ctx, run, runDir)
+	if execErr != nil {
+		s.settleRunAsFailed(ctx, run, execErr)
+		return
+	}
+	s.settleRunAsSucceeded(ctx, run, outcome)
+}
+
+// runDir resolves the checkout the run executes in: the run's worktree when
+// one was created at submission, the project path otherwise. A non-empty base
+// commit marks worktree runs; submission guarantees the invariant.
+func (s *RunScheduler) runDir(run domain.TaskRun) (string, error) {
+	if run.BaseCommit != "" {
+		return filepath.Join(s.worktreesDir, run.ID), nil
+	}
+
+	project, ok := s.projects.Projects[run.Project]
+	if !ok {
+		return "", fmt.Errorf("%w: %q", ErrProjectNotFound, run.Project)
+	}
+	return project.Path, nil
+}
+
+func (s *RunScheduler) settleRunAsSucceeded(ctx context.Context, run domain.TaskRun, outcome ExecutionOutcome) {
+	for position := range run.Steps {
+		step := &run.Steps[position]
+		if err := step.TransitionTo(domain.StepRunning); err != nil {
+			s.settleRunAsFailed(ctx, run, fmt.Errorf("settle step %q: %w", step.StepID, err))
+			return
+		}
+		if err := step.TransitionTo(domain.StepSucceeded); err != nil {
+			s.settleRunAsFailed(ctx, run, fmt.Errorf("settle step %q: %w", step.StepID, err))
+			return
+		}
+
+		summary := outcomeSummary(outcome, step.StepID)
+		if summary == "" {
+			summary = fmt.Sprintf("finished step %s", step.StepID)
+		}
+		step.ResultSummary = summary
+		run.CurrentStep = position + 1
+	}
+
+	if err := run.TransitionTo(domain.RunSucceeded); err != nil {
+		s.settleRunAsFailed(ctx, run, err)
+		return
+	}
+	now := time.Now().UTC()
+	run.CompletedAt = &now
+
+	if err := s.saveRun(ctx, run, "run_succeeded", nil); err != nil {
+		return
+	}
+	s.ProcessQueued(ctx)
+}
+
+func (s *RunScheduler) settleRunAsFailed(ctx context.Context, run domain.TaskRun, cause error) {
+	if err := run.TransitionTo(domain.RunFailed); err != nil {
+		return
+	}
+	now := time.Now().UTC()
+	run.CompletedAt = &now
+
+	if step := s.currentStep(run); step != nil {
+		if err := step.TransitionTo(domain.StepFailed); err != nil {
+			if step.Status == domain.StepPending {
+				_ = step.TransitionTo(domain.StepRunning)
+				_ = step.TransitionTo(domain.StepFailed)
+			}
+		}
+		step.Error = cause.Error()
+	}
+
+	payload, err := json.Marshal(RunFailedEvent{Error: cause.Error()})
+	if err != nil {
+		return
+	}
+	if err := s.saveRun(ctx, run, "run_failed", payload); err != nil {
+		return
+	}
+	s.ProcessQueued(ctx)
+}
+
+func (s *RunScheduler) currentStep(run domain.TaskRun) *domain.StepRun {
+	if run.CurrentStep >= len(run.Steps) {
+		return nil
+	}
+	return &run.Steps[run.CurrentStep]
+}
+
+// saveRun persists one lifecycle movement: the new run state, the touched
+// steps, and the event describing the change, in a single transaction.
+func (s *RunScheduler) saveRun(ctx context.Context, run domain.TaskRun, eventType string, data []byte) error {
+	event := domain.Event{
+		ID:        s.newID(),
+		TaskRunID: run.ID,
+		Type:      eventType,
+		Data:      data,
+		CreatedAt: time.Now().UTC(),
+	}
+	return s.repos.SaveTaskRun(ctx, run, event)
+}
+
+func outcomeSummary(outcome ExecutionOutcome, stepID string) string {
+	for _, step := range outcome.Steps {
+		if step.StepID == stepID {
+			return step.Summary
+		}
+	}
+	return ""
+}
