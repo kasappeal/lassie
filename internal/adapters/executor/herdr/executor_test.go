@@ -111,7 +111,7 @@ func TestExecutorExecute(t *testing.T) {
 		if !strings.Contains(promptCall.args[3], "Fix the validation error") {
 			t.Errorf("prompt text = %q, want the rendered task input", promptCall.args[3])
 		}
-		if !containsAll(promptCall.args, []string{"--wait", "--until", "idle", "blocked", "unknown"}) {
+		if !containsAll(promptCall.args, []string{"--wait", "--until", "done", "idle", "blocked", "unknown"}) {
 			t.Errorf("prompt args = %v, want wait with until states", promptCall.args)
 		}
 

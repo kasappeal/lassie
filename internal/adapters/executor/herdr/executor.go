@@ -158,10 +158,12 @@ func (e Executor) interact(ctx context.Context, session sessionInfo, prompt stri
 
 	var state string
 	var err error
+	// pi settles a finished prompt into the "done" state; idle covers agents
+	// that report readiness instead, and blocked/unknown surface trouble.
 	if session.reused {
-		state, err = e.client.Wait(interactCtx, session.agentName, "idle", "blocked", "unknown")
+		state, err = e.client.Wait(interactCtx, session.agentName, "done", "idle", "blocked", "unknown")
 	} else {
-		state, err = e.client.Prompt(interactCtx, session.agentName, prompt, "idle", "blocked", "unknown")
+		state, err = e.client.Prompt(interactCtx, session.agentName, prompt, "done", "idle", "blocked", "unknown")
 	}
 	return state, err
 }
