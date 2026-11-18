@@ -145,27 +145,29 @@ func runServe(paths runtimePaths) error {
 	if err != nil {
 		return err
 	}
-	defer handle.Stop()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	log.Printf("serving on %s (data %s)", paths.socket, paths.dataDir)
 
+	var serveErr error
 	select {
-	case err := <-handle.serveErr:
-		<-ctx.Done() // keep serving the shutdown path predictable: stop only on signal
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
+	case serveErr = <-handle.serveErr:
 	case <-ctx.Done():
 		log.Printf("shutting down")
-		if err := <-handle.serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
 	}
+
+	// Stop() drains the API so Serve returns. When Serve already failed, the
+	// result was captured above and nothing else can be received.
+	handle.Stop()
+	if serveErr == nil {
+		serveErr = <-handle.serveErr
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
+	}
+	return nil
 }
 
 func writePIDFile(path string) error {
