@@ -244,7 +244,7 @@ func TestExecutorExecute(t *testing.T) {
 		})
 
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"x","result":{"type":"agent_status","status":"idle"}}`},
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
 		}}
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts)
 

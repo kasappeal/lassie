@@ -158,10 +158,10 @@ func (c Client) Prompt(ctx context.Context, target, text string, until ...string
 	if err != nil {
 		return "", fmt.Errorf("parse prompt response: %w", err)
 	}
-	if result.Status == "" {
+	if result.state() == "" {
 		return "", fmt.Errorf("prompt response has no agent status")
 	}
-	return result.Status, nil
+	return result.state(), nil
 }
 
 // Wait waits for the agent to reach one of the requested states without
@@ -183,10 +183,10 @@ func (c Client) Wait(ctx context.Context, target string, until ...string) (strin
 	if err != nil {
 		return "", fmt.Errorf("parse wait response: %w", err)
 	}
-	if result.Status == "" {
+	if result.state() == "" {
 		return "", fmt.Errorf("wait response has no agent status")
 	}
-	return result.Status, nil
+	return result.state(), nil
 }
 
 // Attach returns the command that connects the user's terminal to the agent.
@@ -218,8 +218,20 @@ type tabCreateResult struct {
 	} `json:"root_pane"`
 }
 
+// agentStatusResult matches Herdr's agent info responses, where the state
+// lives under result.agent.agent_status.
 type agentStatusResult struct {
-	Status string `json:"status"`
+	Agent struct {
+		AgentStatus string `json:"agent_status"`
+	} `json:"agent"`
+	Status string `json:"status"` // tolerated for forward compatibility
+}
+
+func (r agentStatusResult) state() string {
+	if r.Agent.AgentStatus != "" {
+		return r.Agent.AgentStatus
+	}
+	return r.Status
 }
 
 func decodeJSON[T any](raw string) (T, error) {
