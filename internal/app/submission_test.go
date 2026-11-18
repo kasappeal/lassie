@@ -301,3 +301,11 @@ func (f fakeWorkflows) Resolve(name string) (domain.WorkflowSnapshot, error) {
 	}
 	return snapshot, nil
 }
+
+func (f fakeWorkflows) List() ([]string, error) {
+	names := make([]string, 0, len(f))
+	for name := range f {
+		names = append(names, name)
+	}
+	return names, nil
+}

@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	config "github.com/kasappeal/Collie/internal/adapters/config"
+	fakeexecutor "github.com/kasappeal/Collie/internal/adapters/executor/fake"
+	"github.com/kasappeal/Collie/internal/adapters/git"
+	"github.com/kasappeal/Collie/internal/adapters/httpapi"
+	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
+	workflow "github.com/kasappeal/Collie/internal/adapters/workflow"
+	"github.com/kasappeal/Collie/internal/app"
+)
+
+// serviceHandle is one wired, listening Collie service. It owns everything
+// that needs an orderly shutdown.
+type serviceHandle struct {
+	api       *httpapi.Server
+	scheduler *app.RunScheduler
+	store     *sqlite.Store
+	listener  net.Listener
+	socket    string
+	pidFile   string
+	serveErr  chan error
+}
+
+// startService wires every adapter, recovers interrupted runs, and starts
+// listening. It is the whole composition root in one testable step.
+func startService(paths runtimePaths) (*serviceHandle, error) {
+	loaded, err := config.Load(paths.configPath)
+	if err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
+
+	if err := os.MkdirAll(paths.dataDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(paths.socket), 0o755); err != nil {
+		return nil, fmt.Errorf("create runtime directory: %w", err)
+	}
+	if err := os.Remove(paths.socket); err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("remove stale socket: %w", err)
+	}
+	listener, err := net.Listen("unix", paths.socket)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %q: %w", paths.socket, err)
+	}
+
+	if err := writePIDFile(paths.pidFile); err != nil {
+		return nil, fmt.Errorf("write pid file: %w", err)
+	}
+
+	store, err := sqlite.Open(context.Background(), paths.database)
+	if err != nil {
+		listener.Close()
+		os.Remove(paths.pidFile)
+		return nil, fmt.Errorf("open state database: %w", err)
+	}
+
+	gitClient := git.NewClient()
+	workflows := workflow.NewDirectory(paths.workflowsDir)
+	executor := fakeexecutor.New(paths.artifacts)
+	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil)
+	scheduler := app.NewRunScheduler(store, executor, loaded, paths.worktrees, nil)
+
+	ctx := context.Background()
+	if err := scheduler.Reconcile(ctx); err != nil {
+		store.Close()
+		listener.Close()
+		os.Remove(paths.pidFile)
+		return nil, fmt.Errorf("reconcile interrupted runs: %w", err)
+	}
+	if err := scheduler.ProcessQueued(ctx); err != nil {
+		store.Close()
+		listener.Close()
+		os.Remove(paths.pidFile)
+		return nil, fmt.Errorf("process queued runs: %w", err)
+	}
+
+	api := httpapi.New(submitter, store, workflows, loaded, scheduler)
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- api.Serve(listener)
+	}()
+
+	select {
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			store.Close()
+			os.Remove(paths.pidFile)
+			return nil, err
+		}
+	default:
+	}
+	return &serviceHandle{
+		api:       api,
+		scheduler: scheduler,
+		store:     store,
+		listener:  listener,
+		socket:    paths.socket,
+		pidFile:   paths.pidFile,
+		serveErr:  serveErr,
+	}, nil
+}
+
+// Stop drains the API, waits for running executions, closes storage, and
+// removes the runtime files.
+func (h *serviceHandle) Stop() error {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := h.api.Shutdown(shutdownCtx); err != nil {
+		log.Printf("drain API connections: %v", err)
+	}
+	h.scheduler.Wait()
+	if err := h.store.Close(); err != nil {
+		log.Printf("close state database: %v", err)
+	}
+	if err := h.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		log.Printf("close listener: %v", err)
+	}
+	for _, path := range []string{h.socket, h.pidFile} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Printf("remove %s: %v", path, err)
+		}
+	}
+	return nil
+}
+
+// runServe runs the service in the foreground until the process is signaled.
+func runServe(paths runtimePaths) error {
+	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
+	log.SetPrefix("collie: ")
+
+	handle, err := startService(paths)
+	if err != nil {
+		return err
+	}
+	defer handle.Stop()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	log.Printf("serving on %s (data %s)", paths.socket, paths.dataDir)
+
+	select {
+	case err := <-handle.serveErr:
+		<-ctx.Done() // keep serving the shutdown path predictable: stop only on signal
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		log.Printf("shutting down")
+		if err := <-handle.serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	}
+}
+
+func writePIDFile(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o600)
+}

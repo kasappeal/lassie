@@ -1,0 +1,308 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// apiClient talks to the service over its Unix socket with a plain HTTP
+// client whose dialer targets the socket path.
+type apiClient struct {
+	http *http.Client
+}
+
+func newAPIClient(socket string) *apiClient {
+	return &apiClient{
+		http: &http.Client{
+			Timeout: 10 * time.Second,
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+				},
+			},
+		},
+	}
+}
+
+// do performs one request. When out is nil the raw body is returned instead,
+// which is what --json prints.
+func (c *apiClient) do(method, path string, body any, out any) (int, []byte, error) {
+	var reader *bytes.Reader
+	if body == nil {
+		reader = bytes.NewReader(nil)
+	} else {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, fmt.Errorf("encode request: %w", err)
+		}
+		reader = bytes.NewReader(encoded)
+	}
+
+	request, err := http.NewRequest(method, "http://collie"+path, reader)
+	if err != nil {
+		return 0, nil, err
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+
+	response, err := c.http.Do(request)
+	if err != nil {
+		return 0, nil, fmt.Errorf("service did not answer on the socket: %w", err)
+	}
+	defer response.Body.Close()
+
+	raw, err := io_ReadAll(response.Body)
+	if err != nil {
+		return response.StatusCode, nil, err
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return response.StatusCode, raw, fmt.Errorf("decode response: %w", err)
+		}
+	}
+	return response.StatusCode, raw, nil
+}
+
+func io_ReadAll(reader interface{ Read([]byte) (int, error) }) ([]byte, error) {
+	var buffer bytes.Buffer
+	_, err := buffer.ReadFrom(reader)
+	return buffer.Bytes(), err
+}
+
+type projectEntry struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Worktree string `json:"worktree"`
+}
+
+func (c *apiClient) listProjects() ([]projectEntry, error) {
+	var projects []projectEntry
+	status, _, err := c.do(http.MethodGet, "/v1/projects", nil, &projects)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("service returned status %d", status)
+	}
+	return projects, nil
+}
+
+func runProjectsCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("projects", flag.ContinueOnError)
+	asJSON := flags.Bool("json", false, "print the raw API response")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+
+	projects, err := newAPIClient(paths.socket).listProjects()
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(projects)
+	}
+	for _, project := range projects {
+		fmt.Printf("%s\t%s\tworktree: %s\n", project.Name, project.Path, project.Worktree)
+	}
+	return nil
+}
+
+func runWorkflowsCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("workflows", flag.ContinueOnError)
+	asJSON := flags.Bool("json", false, "print the raw API response")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+
+	var names []string
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodGet, "/v1/workflows", nil, &names)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("service returned status %d", status)
+	}
+	if *asJSON {
+		return printRawJSON(raw)
+	}
+	for _, name := range names {
+		fmt.Println(name)
+	}
+	return nil
+}
+
+func runStatusCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("status", flag.ContinueOnError)
+	asJSON := flags.Bool("json", false, "print the raw API response")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	rest := flags.Args()
+
+	if len(rest) == 0 {
+		if err := runStatus(paths); err != nil && err != errSilent {
+			return err
+		}
+		return errSilent
+	}
+
+	run, err := fetchRun(paths, rest[0])
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(run)
+	}
+	fmt.Printf("run %s\nstatus: %s\nproject: %s\nworkflow: %s\n", run.ID, run.Status, run.Project, run.Workflow)
+	if len(run.Steps) > 0 {
+		fmt.Println("steps:")
+		for _, step := range run.Steps {
+			fmt.Printf("  %-16s %s\n", step.Status, step.StepID)
+			if step.Error != "" {
+				fmt.Printf("  error: %s\n", step.Error)
+			}
+		}
+	}
+	return nil
+}
+
+type runEntry struct {
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	Project    string `json:"project"`
+	Workflow   string `json:"workflow"`
+	BaseCommit string `json:"base_commit"`
+	Steps      []struct {
+		StepID string `json:"step_id"`
+		Status string `json:"status"`
+		Error  string `json:"error"`
+	} `json:"steps"`
+}
+
+func fetchRun(paths runtimePaths, runID string) (runEntry, error) {
+	var run runEntry
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodGet, "/v1/runs/"+runID, nil, &run)
+	if err != nil {
+		return runEntry{}, err
+	}
+	if status == http.StatusNotFound {
+		return runEntry{}, fmt.Errorf("run %q does not exist", runID)
+	}
+	if status != http.StatusOK {
+		return runEntry{}, fmt.Errorf("service returned status %d: %s", status, strings.TrimSpace(string(raw)))
+	}
+	return run, nil
+}
+
+func runRunCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("run", flag.ContinueOnError)
+	project := flags.String("project", "", "run against this registered project instead of the one containing the working directory")
+	asJSON := flags.Bool("json", false, "print the raw API response")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	rest := flags.Args()
+	if len(rest) < 1 {
+		return fmt.Errorf("usage: collie run <workflow> [task input...]")
+	}
+	workflowName := rest[0]
+	input := strings.Join(rest[1:], " ")
+
+	projects, err := newAPIClient(paths.socket).listProjects()
+	if err != nil {
+		return err
+	}
+
+	chosen := *project
+	if chosen == "" {
+		byName := map[string]string{}
+		for _, entry := range projects {
+			byName[entry.Name] = entry.Path
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("resolve working directory: %w", err)
+		}
+		chosen, err = inferProject(filepath.Clean(cwd), byName)
+		if err != nil {
+			return err
+		}
+	}
+
+	var run runEntry
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs", map[string]string{
+		"project":  chosen,
+		"workflow": workflowName,
+		"input":    input,
+	}, &run)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusCreated {
+		return fmt.Errorf("submit failed (status %d): %s", status, strings.TrimSpace(string(raw)))
+	}
+	if *asJSON {
+		return printJSON(run)
+	}
+	fmt.Printf("submitted run %s (status %s, project %s)\n", run.ID, run.Status, run.Project)
+	return nil
+}
+
+func runEventsCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("events", flag.ContinueOnError)
+	asJSON := flags.Bool("json", false, "print the raw API response")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	rest := flags.Args()
+	if len(rest) != 1 {
+		return fmt.Errorf("usage: collie events <run-id>")
+	}
+
+	type eventEntry struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+	}
+	var events []eventEntry
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodGet, "/v1/runs/"+rest[0]+"/events", nil, &events)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusNotFound {
+		return fmt.Errorf("run %q does not exist", rest[0])
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("service returned status %d: %s", status, strings.TrimSpace(string(raw)))
+	}
+	if *asJSON {
+		return printRawJSON(raw)
+	}
+	for _, event := range events {
+		fmt.Printf("%s\t%s\n", event.ID, event.Type)
+	}
+	return nil
+}
+
+func printJSON(body any) error {
+	encoded, err := json.MarshalIndent(body, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(encoded))
+	return nil
+}
+
+func printRawJSON(raw []byte) error {
+	fmt.Println(string(raw))
+	return nil
+}

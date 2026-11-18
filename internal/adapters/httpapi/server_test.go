@@ -1,0 +1,304 @@
+package httpapi_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kasappeal/Collie/internal/adapters/httpapi"
+	"github.com/kasappeal/Collie/internal/app"
+	"github.com/kasappeal/Collie/internal/domain"
+)
+
+func TestServerRoutes(t *testing.T) {
+	ctx := context.Background()
+
+	submittingRun := domain.TaskRun{
+		ID:         "run-1",
+		Project:    "collie",
+		BaseCommit: "abc123def",
+		Workflow:   domain.WorkflowSnapshot{Version: 1, Name: "quick-fix"},
+		Status:     domain.RunQueued,
+		Task: domain.Task{
+			ID:        "task-1",
+			Input:     "Fix the validation error",
+			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
+		},
+		CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
+		Steps: []domain.StepRun{
+			{ID: "step-1", RunID: "run-1", StepID: "implement", Status: domain.StepPending},
+		},
+	}
+
+	projects := domain.Config{
+		Version: 1,
+		Projects: map[string]domain.Project{
+			"collie": {Name: "collie", Path: "/home/kas/Projects/Collie"},
+		},
+	}
+
+	type testCase struct {
+		name       string
+		method     string
+		path       string
+		body       string
+		submitter  *fakeSubmitter
+		runs       *fakeRuns
+		workflows  *fakeWorkflows
+		wantStatus int
+		wantBody   string
+	}
+
+	newDefaults := func() (*fakeSubmitter, *fakeRuns, *fakeWorkflows) {
+		return &fakeSubmitter{run: submittingRun},
+			&fakeRuns{runs: map[string]domain.TaskRun{"run-1": submittingRun}},
+			&fakeWorkflows{names: []string{"quick-fix", "review"}}
+	}
+
+	cases := []testCase{
+		{
+			name: "health reports ok", method: http.MethodGet, path: "/v1/health",
+			wantStatus: http.StatusOK, wantBody: `{"status":"ok"}`,
+		},
+		{
+			name: "projects list configured projects", method: http.MethodGet, path: "/v1/projects",
+			wantStatus: http.StatusOK,
+			wantBody:   `[{"name":"collie","path":"/home/kas/Projects/Collie","worktree":"auto"}]`,
+		},
+		{
+			name: "workflows list available names", method: http.MethodGet, path: "/v1/workflows",
+			wantStatus: http.StatusOK, wantBody: `["quick-fix","review"]`,
+		},
+		{
+			name: "submit creates a run", method: http.MethodPost, path: "/v1/runs",
+			body:       `{"project":"collie","workflow":"quick-fix","input":"Fix the validation error"}`,
+			wantStatus: http.StatusCreated,
+			wantBody:   `"id":"run-1"`,
+		},
+		{
+			name: "submit rejects invalid json", method: http.MethodPost, path: "/v1/runs",
+			body:       `{broken`,
+			wantStatus: http.StatusBadRequest,
+			wantBody:   `"error":"invalid JSON body"`,
+		},
+	}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			submitter, runs, workflows := newDefaults()
+			if test.submitter != nil {
+				submitter = test.submitter
+			}
+			if test.runs != nil {
+				runs = test.runs
+			}
+			if test.workflows != nil {
+				workflows = test.workflows
+			}
+
+			server := httpapi.New(submitter, runs, workflows, projects)
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(test.method, test.path, bytes.NewReader([]byte(test.body)))
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != test.wantStatus {
+				t.Errorf("status = %d, want %d (body %s)", recorder.Code, test.wantStatus, recorder.Body.String())
+			}
+			if !jsonContains(recorder.Body.String(), test.wantBody) {
+				t.Errorf("body = %s, want it to contain %s", recorder.Body.String(), test.wantBody)
+			}
+		})
+	}
+
+	t.Run("maps submission errors to status codes", func(t *testing.T) {
+		errorCases := []struct {
+			err        error
+			wantStatus int
+		}{
+			{fmt.Errorf("%w: missing", app.ErrProjectNotFound), http.StatusNotFound},
+			{fmt.Errorf("%w: missing", app.ErrWorkflowNotFound), http.StatusNotFound},
+			{fmt.Errorf("%w: busy", app.ErrProjectActiveRun), http.StatusConflict},
+			{fmt.Errorf("%w: no git", app.ErrNotAGitRepository), http.StatusBadRequest},
+			{errors.New("boom"), http.StatusInternalServerError},
+		}
+		for _, errorCase := range errorCases {
+			submitter := &fakeSubmitter{err: errorCase.err}
+			runs, workflows := &fakeRuns{}, &fakeWorkflows{}
+			server := httpapi.New(submitter, runs, workflows, projects)
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/v1/runs",
+				bytes.NewReader([]byte(`{"project":"collie","workflow":"quick-fix","input":"x"}`)))
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != errorCase.wantStatus {
+				t.Errorf("error %v status = %d, want %d", errorCase.err, recorder.Code, errorCase.wantStatus)
+			}
+		}
+	})
+
+	t.Run("get run maps storage state", func(t *testing.T) {
+		running := submittingRun
+		running.Status = domain.RunRunning
+		running.Steps[0].Status = domain.StepSucceeded
+		running.Steps[0].ResultSummary = "finished step implement"
+
+		runs := &fakeRuns{runs: map[string]domain.TaskRun{"run-1": running}}
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1", nil)
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		var response struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Steps  []struct {
+				Status        string `json:"status"`
+				ResultSummary string `json:"result_summary"`
+			} `json:"steps"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if response.ID != "run-1" || response.Status != "running" {
+			t.Errorf("response = %s, want run-1 running", recorder.Body.String())
+		}
+		if len(response.Steps) != 1 || response.Steps[0].Status != "succeeded" || response.Steps[0].ResultSummary != "finished step implement" {
+			t.Errorf("steps = %v, want one succeeded implement step", response.Steps)
+		}
+	})
+
+	t.Run("get run reports missing runs", func(t *testing.T) {
+		runs := &fakeRuns{err: fmt.Errorf("%w: missing", app.ErrTaskRunNotFound)}
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/runs/missing", nil)
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusNotFound {
+			t.Errorf("status = %d, want %d", recorder.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("events list run history", func(t *testing.T) {
+		runs := &fakeRuns{runs: map[string]domain.TaskRun{"run-1": submittingRun}}
+		runs.events = []domain.Event{{
+			ID:        "event-1",
+			TaskRunID: "run-1",
+			Type:      "run_created",
+			Data:      json.RawMessage(`{"project":"collie"}`),
+			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
+		}}
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/events", nil)
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		if !jsonContains(recorder.Body.String(), `"type":"run_created"`) {
+			t.Errorf("body = %s, want the run_created event", recorder.Body.String())
+		}
+	})
+
+	t.Run("events report missing runs", func(t *testing.T) {
+		runs := &fakeRuns{err: fmt.Errorf("%w: missing", app.ErrTaskRunNotFound)}
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/runs/missing/events", nil)
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusNotFound {
+			t.Errorf("status = %d, want %d", recorder.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("context flows to dependencies", func(t *testing.T) {
+		runs := &fakeRuns{runs: map[string]domain.TaskRun{"run-1": submittingRun}}
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1", nil).WithContext(ctx)
+		server.Handler().ServeHTTP(recorder, request)
+
+		if runs.lastContext != ctx {
+			t.Error("the request context did not reach the storage dependency")
+		}
+	})
+}
+
+func jsonContains(body, fragment string) bool {
+	return bytes.Contains(
+		[]byte(stripWhitespace(body)),
+		[]byte(stripWhitespace(fragment)),
+	)
+}
+
+func stripWhitespace(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\n' || r == '\t' || r == '\r' {
+			return -1
+		}
+		return r
+	}, text)
+}
+
+type fakeSubmitter struct {
+	run domain.TaskRun
+	err error
+}
+
+func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (domain.TaskRun, error) {
+	return f.run, f.err
+}
+
+type fakeRuns struct {
+	runs        map[string]domain.TaskRun
+	events      []domain.Event
+	err         error
+	lastContext context.Context
+}
+
+func (f *fakeRuns) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, error) {
+	f.lastContext = ctx
+	if f.err != nil {
+		return domain.TaskRun{}, f.err
+	}
+	run, ok := f.runs[id]
+	if !ok {
+		return domain.TaskRun{}, fmt.Errorf("%w: %s", app.ErrTaskRunNotFound, id)
+	}
+	return run, nil
+}
+
+func (f *fakeRuns) TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.Event, error) {
+	return f.events, nil
+}
+
+type fakeWorkflows struct {
+	names []string
+	err   error
+}
+
+func (f *fakeWorkflows) Resolve(name string) (domain.WorkflowSnapshot, error) {
+	return domain.WorkflowSnapshot{}, nil
+}
+
+func (f *fakeWorkflows) List() ([]string, error) {
+	return f.names, f.err
+}

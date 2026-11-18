@@ -1,0 +1,304 @@
+// Package httpapi exposes Collie's HTTP API over a Unix socket listener. It
+// maps HTTP requests onto application use cases and defines its own wire
+// format so domain types stay transport-agnostic.
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"sort"
+	"time"
+
+	"github.com/kasappeal/Collie/internal/app"
+	"github.com/kasappeal/Collie/internal/domain"
+)
+
+// RunSubmitter is the slice of run submission the API needs.
+type RunSubmitter interface {
+	Submit(ctx context.Context, project, workflowName, taskInput string) (domain.TaskRun, error)
+}
+
+// RunReader is the slice of run storage the API needs.
+type RunReader interface {
+	GetTaskRun(ctx context.Context, id string) (domain.TaskRun, error)
+	TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.Event, error)
+}
+
+// RunStarter is the slice of the scheduler the API needs: newly submitted
+// runs must be offered capacity immediately, because nothing else triggers
+// the scheduler.
+type RunStarter interface {
+	ProcessQueued(ctx context.Context) error
+}
+
+type Server struct {
+	submitter RunSubmitter
+	runs      RunReader
+	workflows app.WorkflowSource
+	projects  domain.Config
+	starter   RunStarter
+	http      *http.Server
+}
+
+// New wires the API. Pass a RunStarter in production so submissions reach the
+// scheduler immediately; tests may omit it.
+func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, projects domain.Config, starter ...RunStarter) *Server {
+	var scheduler RunStarter
+	if len(starter) > 0 {
+		scheduler = starter[0]
+	}
+	server := &Server{
+		submitter: submitter,
+		runs:      runs,
+		workflows: workflows,
+		projects:  projects,
+		starter:   scheduler,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/health", server.handleHealth)
+	mux.HandleFunc("GET /v1/projects", server.handleProjects)
+	mux.HandleFunc("GET /v1/workflows", server.handleWorkflows)
+	mux.HandleFunc("POST /v1/runs", server.handleSubmitRun)
+	mux.HandleFunc("GET /v1/runs/{id}", server.handleGetRun)
+	mux.HandleFunc("GET /v1/runs/{id}/events", server.handleGetRunEvents)
+
+	server.http = &http.Server{Handler: mux}
+	return server
+}
+
+// Handler exposes the routed HTTP handler, mainly for tests.
+func (s *Server) Handler() http.Handler {
+	return s.http.Handler
+}
+
+// Serve blocks until the listener closes or the service shuts down.
+func (s *Server) Serve(ln net.Listener) error {
+	return s.http.Serve(ln)
+}
+
+// Shutdown gracefully drains in-flight requests.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.http.Shutdown(ctx)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type projectResponse struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Worktree string `json:"worktree"`
+}
+
+func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
+	names := make([]string, 0, len(s.projects.Projects))
+	for name := range s.projects.Projects {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	projects := make([]projectResponse, 0, len(names))
+	for _, name := range names {
+		project := s.projects.Projects[name]
+		projects = append(projects, projectResponse{
+			Name:     name,
+			Path:     project.Path,
+			Worktree: worktreeModeString(project.WorktreeMode()),
+		})
+	}
+	writeJSON(w, http.StatusOK, projects)
+}
+
+func (s *Server) handleWorkflows(w http.ResponseWriter, r *http.Request) {
+	names, err := s.workflows.List()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, names)
+}
+
+type submitRunRequest struct {
+	Project  string `json:"project"`
+	Workflow string `json:"workflow"`
+	Input    string `json:"input"`
+}
+
+func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
+	var request submitRunRequest
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		writeMessage(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+
+	run, err := s.submitter.Submit(r.Context(), request.Project, request.Workflow, request.Input)
+	if err != nil {
+		writeSubmitError(w, err)
+		return
+	}
+
+	if s.starter != nil {
+		if err := s.starter.ProcessQueued(r.Context()); err != nil {
+			// The run is stored and queued; a later trigger can still start
+			// it, so the submission itself stays successful.
+			log.Printf("start queued runs after submission: %v", err)
+		}
+	}
+	writeJSON(w, http.StatusCreated, runResponseFrom(run))
+}
+
+func writeSubmitError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, app.ErrProjectNotFound), errors.Is(err, app.ErrWorkflowNotFound):
+		writeError(w, http.StatusNotFound, err)
+	case errors.Is(err, app.ErrProjectActiveRun):
+		writeError(w, http.StatusConflict, err)
+	case errors.Is(err, app.ErrNotAGitRepository):
+		writeError(w, http.StatusBadRequest, err)
+	default:
+		writeError(w, http.StatusInternalServerError, err)
+	}
+}
+
+func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
+	run, err := s.runs.GetTaskRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeGetRunError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, runResponseFrom(run))
+}
+
+func writeGetRunError(w http.ResponseWriter, err error) {
+	if errors.Is(err, app.ErrTaskRunNotFound) {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	writeError(w, http.StatusInternalServerError, err)
+}
+
+func (s *Server) handleGetRunEvents(w http.ResponseWriter, r *http.Request) {
+	runID := r.PathValue("id")
+	if _, err := s.runs.GetTaskRun(r.Context(), runID); err != nil {
+		writeGetRunError(w, err)
+		return
+	}
+
+	events, err := s.runs.TaskRunEvents(r.Context(), runID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	responses := make([]eventResponse, 0, len(events))
+	for _, event := range events {
+		responses = append(responses, eventResponse{
+			ID:        event.ID,
+			TaskRunID: event.TaskRunID,
+			Type:      event.Type,
+			Data:      event.Data,
+			CreatedAt: event.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, responses)
+}
+
+type runResponse struct {
+	ID          string         `json:"id"`
+	Status      string         `json:"status"`
+	Project     string         `json:"project"`
+	BaseCommit  string         `json:"base_commit,omitempty"`
+	Workflow    string         `json:"workflow"`
+	Task        taskResponse   `json:"task"`
+	Steps       []stepResponse `json:"steps"`
+	CreatedAt   time.Time      `json:"created_at"`
+	CompletedAt *time.Time     `json:"completed_at,omitempty"`
+}
+
+type taskResponse struct {
+	ID        string    `json:"id"`
+	Input     string    `json:"input"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type stepResponse struct {
+	ID            string `json:"id"`
+	StepID        string `json:"step_id"`
+	Status        string `json:"status"`
+	ResultSummary string `json:"result_summary,omitempty"`
+	Error         string `json:"error,omitempty"`
+}
+
+func runResponseFrom(run domain.TaskRun) runResponse {
+	steps := make([]stepResponse, 0, len(run.Steps))
+	for _, step := range run.Steps {
+		steps = append(steps, stepResponse{
+			ID:            step.ID,
+			StepID:        step.StepID,
+			Status:        string(step.Status),
+			ResultSummary: step.ResultSummary,
+			Error:         step.Error,
+		})
+	}
+
+	return runResponse{
+		ID:         run.ID,
+		Status:     string(run.Status),
+		Project:    run.Project,
+		BaseCommit: run.BaseCommit,
+		Workflow:   run.Workflow.Name,
+		Task: taskResponse{
+			ID:        run.Task.ID,
+			Input:     run.Task.Input,
+			CreatedAt: run.Task.CreatedAt,
+		},
+		Steps:       steps,
+		CreatedAt:   run.CreatedAt,
+		CompletedAt: run.CompletedAt,
+	}
+}
+
+type eventResponse struct {
+	ID        string          `json:"id"`
+	TaskRunID string          `json:"task_run_id"`
+	Type      string          `json:"type"`
+	Data      json.RawMessage `json:"data"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+func worktreeModeString(mode domain.WorktreeMode) string {
+	switch mode {
+	case domain.WorktreeAlways:
+		return "always"
+	case domain.WorktreeNever:
+		return "never"
+	default:
+		return "auto"
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	_ = encoder.Encode(body)
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
+}
+
+func writeError(w http.ResponseWriter, status int, err error) {
+	writeMessage(w, status, err.Error())
+}
+
+func writeMessage(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, errorResponse{Error: message})
+}

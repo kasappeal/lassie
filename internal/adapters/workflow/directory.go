@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strings"
 
 	"github.com/kasappeal/Collie/internal/app"
 	"github.com/kasappeal/Collie/internal/domain"
@@ -25,6 +27,25 @@ type Directory struct {
 
 func NewDirectory(dir string) Directory {
 	return Directory{dir: dir}
+}
+
+// List returns the workflow names available in the directory, sorted. A name
+// is the file name without its .yaml extension.
+func (d Directory) List() ([]string, error) {
+	entries, err := os.ReadDir(d.dir)
+	if err != nil {
+		return nil, fmt.Errorf("list workflows in %q: %w", d.dir, err)
+	}
+
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".yaml" {
+			continue
+		}
+		names = append(names, strings.TrimSuffix(entry.Name(), ".yaml"))
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 func (d Directory) Resolve(name string) (domain.WorkflowSnapshot, error) {

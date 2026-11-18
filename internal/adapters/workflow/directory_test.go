@@ -22,6 +22,32 @@ steps:
 		t.Fatalf("write workflow fixture: %v", err)
 	}
 
+	t.Run("lists the available workflow names sorted", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(dir, "zz-last.yaml"), []byte(`version: 1
+name: zz-last
+steps:
+  - id: implement
+    type: agent
+    prompt: ok
+`), 0o600); err != nil {
+			t.Fatalf("write second workflow fixture: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("not a workflow"), 0o600); err != nil {
+			t.Fatalf("write non-workflow fixture: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "nested"), 0o755); err != nil {
+			t.Fatalf("create directory fixture: %v", err)
+		}
+
+		names, err := workflow.NewDirectory(dir).List()
+		if err != nil {
+			t.Fatalf("List() unexpected error: %v", err)
+		}
+		if len(names) != 2 || names[0] != "quick-fix" || names[1] != "zz-last" {
+			t.Errorf("names = %v, want [quick-fix zz-last] sorted", names)
+		}
+	})
+
 	t.Run("resolves a named workflow into a snapshot", func(t *testing.T) {
 		snapshot, err := workflow.NewDirectory(dir).Resolve("quick-fix")
 		if err != nil {

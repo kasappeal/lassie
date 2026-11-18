@@ -39,9 +39,10 @@ type Git interface {
 }
 
 // WorkflowSource resolves named workflows into immutable snapshots for new
-// runs.
+// runs and lists the available workflow names.
 type WorkflowSource interface {
 	Resolve(name string) (domain.WorkflowSnapshot, error)
+	List() ([]string, error)
 }
 
 // RunExecutor settles one task run. Execute blocks the caller's goroutine

@@ -1,0 +1,228 @@
+//go:build integration
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
+	"github.com/kasappeal/Collie/internal/domain"
+)
+
+// TestMilestoneThreeServiceEndToEnd drives the real service wiring over a
+// real Unix socket: config and workflow fixtures, submission through the API,
+// fake executor settlement, event history, conflict rejection, and restart
+// reconciliation.
+func TestMilestoneThreeServiceEndToEnd(t *testing.T) {
+	root := t.TempDir()
+	paths := fixtureServicePaths(t, root)
+
+	handle, err := startService(paths)
+	if err != nil {
+		t.Fatalf("start service: %v", err)
+	}
+	t.Cleanup(func() { handle.Stop() })
+
+	client := newAPIClient(paths.socket)
+
+	runStatusIs := func(runID, want string) bool {
+		run, err := fetchRun(paths, runID)
+		if err != nil {
+			return false
+		}
+		return run.Status == want
+	}
+
+	eventTypes := func(runID string) ([]string, error) {
+		var events []map[string]any
+		status, raw, err := client.do(http.MethodGet, "/v1/runs/"+runID+"/events", nil, &events)
+		if err != nil || status != http.StatusOK {
+			return nil, fmt.Errorf("events request = status %d, raw %s, err %v", status, raw, err)
+		}
+		var types []string
+		for _, event := range events {
+			types = append(types, fmt.Sprint(event["type"]))
+		}
+		return types, nil
+	}
+
+	submit := func(input string) (runEntry, error) {
+		var run runEntry
+		status, raw, err := client.do(http.MethodPost, "/v1/runs", map[string]string{
+			"project":  "demo",
+			"workflow": "quick-fix",
+			"input":    input,
+		}, &run)
+		if err != nil {
+			return run, err
+		}
+		if status != http.StatusCreated {
+			return run, fmt.Errorf("submit response = status %d, raw %s", status, raw)
+		}
+		return run, nil
+	}
+
+	t.Run("runs a submitted task through the fake executor", func(t *testing.T) {
+		run, err := submit("Fix the validation error")
+		if err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+
+		waitUntil(func() bool { return runStatusIs(run.ID, "succeeded") }, 5*time.Second)
+		run, err = fetchRun(paths, run.ID)
+		if err != nil {
+			t.Fatalf("fetch run: %v", err)
+		}
+		if len(run.Steps) != 1 || run.Steps[0].Status != "succeeded" {
+			t.Errorf("steps = %+v, want one succeeded step", run.Steps)
+		}
+
+		types, err := eventTypes(run.ID)
+		if err != nil {
+			t.Fatalf("events: %v", err)
+		}
+		if fmt.Sprint(types) != "[run_created run_started run_succeeded]" {
+			t.Errorf("event order = %v, want run_created run_started run_succeeded", types)
+		}
+
+		content, err := os.ReadFile(filepath.Join(paths.artifacts, run.ID, "result.json"))
+		if err != nil {
+			t.Fatalf("read result file: %v", err)
+		}
+		var result struct {
+			Status string `json:"status"`
+			RunDir string `json:"run_dir"`
+		}
+		if err := json.Unmarshal(content, &result); err != nil {
+			t.Fatalf("decode result file: %v", err)
+		}
+		if result.Status != "succeeded" || result.RunDir != filepath.Join(root, "project") {
+			t.Errorf("result = %+v, want succeeded in the project path (auto worktree mode without git)", result)
+		}
+	})
+
+	t.Run("fails deterministically on marked inputs", func(t *testing.T) {
+		run, err := submit("please fail")
+		if err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+
+		waitUntil(func() bool { return runStatusIs(run.ID, "failed") }, 5*time.Second)
+
+		types, err := eventTypes(run.ID)
+		if err != nil {
+			t.Fatalf("events: %v", err)
+		}
+		if fmt.Sprint(types) != "[run_created run_started run_failed]" {
+			t.Errorf("event order = %v, want run_created run_started run_failed", types)
+		}
+	})
+
+	t.Run("drafts interrupted runs into waiting on restart and rejects a second run", func(t *testing.T) {
+		run, err := submit("interrupted work")
+		if err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+		waitUntil(func() bool { return runStatusIs(run.ID, "succeeded") }, 5*time.Second)
+
+		if err := handle.Stop(); err != nil {
+			t.Fatalf("stop service: %v", err)
+		}
+		if err := forceRunningStatus(t, paths, run.ID); err != nil {
+			t.Fatalf("force interrupted state: %v", err)
+		}
+
+		restarted, err := startService(paths)
+		if err != nil {
+			t.Fatalf("restart service: %v", err)
+		}
+		t.Cleanup(func() { restarted.Stop() })
+
+		waitUntil(func() bool { return runStatusIs(run.ID, "waiting_for_user") }, 5*time.Second)
+
+		// The waiting run occupies the project, so a second submission must
+		// conflict instead of queueing behind it.
+		var conflict runEntry
+		status, raw, err := client.do(http.MethodPost, "/v1/runs", map[string]string{
+			"project": "demo", "workflow": "quick-fix", "input": "conflicting work",
+		}, &conflict)
+		if err != nil {
+			t.Fatalf("conflicting submit: %v", err)
+		}
+		if status != http.StatusConflict {
+			t.Errorf("conflicting submit = status %d, raw %s, want 409 conflict", status, raw)
+		}
+	})
+}
+
+// fixtureServicePaths writes the config and workflow fixtures under root and
+// returns the paths the service uses.
+func fixtureServicePaths(t *testing.T, root string) runtimePaths {
+	t.Helper()
+
+	configDir := filepath.Join(root, "config", "collie")
+	if err := os.MkdirAll(filepath.Join(configDir, "workflows"), 0o755); err != nil {
+		t.Fatalf("create config directories: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "project"), 0o755); err != nil {
+		t.Fatalf("create project directory: %v", err)
+	}
+
+	configYAML := fmt.Sprintf(`version: 1
+limits:
+  max_parallel_runs: 2
+projects:
+  demo:
+    path: %q
+`, filepath.Join(root, "project"))
+	if err := os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte(configYAML), 0o600); err != nil {
+		t.Fatalf("write config fixture: %v", err)
+	}
+	workflowYAML := `version: 1
+name: quick-fix
+steps:
+  - id: implement
+    type: agent
+    prompt: Fix {{ task.input }}
+`
+	if err := os.WriteFile(filepath.Join(configDir, "workflows", "quick-fix.yaml"), []byte(workflowYAML), 0o600); err != nil {
+		t.Fatalf("write workflow fixture: %v", err)
+	}
+
+	return deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
+}
+
+// forceRunningStatus marks a run as running directly in storage, simulating a
+// service that crashed mid-execution.
+func forceRunningStatus(t *testing.T, paths runtimePaths, runID string) error {
+	t.Helper()
+
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, paths.database)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	run, err := store.GetTaskRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	// A crash bypassed the domain, so the simulation writes the state
+	// directly instead of transitioning through the lifecycle.
+	run.Status = domain.RunRunning
+	return store.SaveTaskRun(ctx, run, domain.Event{
+		ID:        "forced-running-event",
+		TaskRunID: run.ID,
+		Type:      "forced_running",
+		Data:      []byte(`{}`),
+		CreatedAt: time.Now().UTC(),
+	})
+}
