@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/kasappeal/Collie/internal/app"
@@ -81,7 +82,7 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 		return sessionInfo{}, fmt.Errorf("create tab for run %q: %w", run.ID, err)
 	}
 
-	agentName := "collie-" + run.ID
+	agentName := agentNameFor(run.ID)
 	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
 		return sessionInfo{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
@@ -190,6 +191,18 @@ func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
 
 func (e Executor) resultPath(runID, stepID string) string {
 	return filepath.Join(e.artifactsDir, runID, "result-"+stepID+".json")
+}
+
+// agentNameFor derives the Herdr agent name for a run: lowercase letters,
+// digits, and hyphens only, at most 32 characters. The UUID dashes are
+// dropped and the digits truncated to fit; version 7 UUIDs are time-ordered,
+// so truncation stays practically collision-free.
+func agentNameFor(runID string) string {
+	name := "collie-" + strings.ReplaceAll(runID, "-", "")
+	if len(name) > 32 {
+		name = name[:32]
+	}
+	return name
 }
 
 // StepResult is the structured contract an agent writes to COLLIE_RESULT_PATH.

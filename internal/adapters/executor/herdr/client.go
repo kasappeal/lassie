@@ -100,10 +100,10 @@ func (c Client) createWorkspace(ctx context.Context, runner CommandRunner, label
 	if err != nil {
 		return "", fmt.Errorf("parse workspace create response: %w", err)
 	}
-	if result.WorkspaceID == "" {
+	if result.Workspace.WorkspaceID == "" {
 		return "", fmt.Errorf("workspace create response has no workspace id")
 	}
-	return result.WorkspaceID, nil
+	return result.Workspace.WorkspaceID, nil
 }
 
 // CreateTab opens a tab inside the workspace and returns its pane id. The tab
@@ -209,7 +209,7 @@ type workspace struct {
 }
 
 type workspaceResult struct {
-	WorkspaceID string `json:"workspace_id"`
+	Workspace workspace `json:"workspace"`
 }
 
 type tabCreateResult struct {

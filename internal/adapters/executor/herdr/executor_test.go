@@ -73,7 +73,7 @@ func TestExecutorExecute(t *testing.T) {
 	ctx := context.Background()
 	createdSession := []response{
 		{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
-		{output: `{"id":"x","result":{"type":"workspace_result","workspace_id":"w5B"}}`},
+		{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"}}}`},
 		{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t1"}}}`},
 		{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 	}
@@ -121,6 +121,10 @@ func TestExecutorExecute(t *testing.T) {
 		}
 		if stored.Metadata["executor"] != "herdr" || stored.Metadata["agent_name"] == "" {
 			t.Errorf("metadata = %v, want the persisted session identifiers", stored.Metadata)
+		}
+		agentName := stored.Metadata["agent_name"]
+		if len(agentName) > 32 || !strings.HasPrefix(agentName, "collie-") {
+			t.Errorf("agent name = %q, want a Herdr-compatible collie- name within 32 characters", agentName)
 		}
 	})
 

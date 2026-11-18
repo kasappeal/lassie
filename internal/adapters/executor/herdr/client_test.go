@@ -33,7 +33,7 @@ func TestFindOrCreateWorkspace(t *testing.T) {
 	t.Run("creates a workspace when the label is unused", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w33","label":"Collie"}]}}`},
-			{output: `{"id":"cli:workspace:create","result":{"type":"workspace_result","workspace_id":"w5B"}}`},
+			{output: `{"id":"cli:workspace:create","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"}}}`},
 		}}
 
 		id, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie/demo", "/project")
