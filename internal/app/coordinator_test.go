@@ -145,6 +145,39 @@ func selectQuickFix(t *testing.T, svc *app.CoordinatorService, runID string) {
 func TestCoordinatorBriefing(t *testing.T) {
 	ctx := context.Background()
 
+	t.Run("briefs each step with the workflow's own prompt", func(t *testing.T) {
+		dir := t.TempDir()
+		workflows := fakeWorkflows{
+			"two-step": domain.WorkflowSnapshot{
+				Version: 1, Name: "two-step", Description: "Two sequential steps",
+				Steps: []domain.WorkflowStep{
+					{ID: "first", Type: domain.StepTypeAgent, Prompt: "First do the analysis of {{ task.input }}"},
+					{ID: "second", Type: domain.StepTypeAgent, Prompt: "Second apply the fix"},
+				},
+			},
+		}
+		svc, _, store := newCoordinator(t, dir, workflows, coordinatorConfig([]string{"two-step"}), nil, nil)
+		run := storeRunningRun(t, store, domain.RunRunning)
+		_ = run
+		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+
+		briefing, err := svc.Briefing(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("Briefing(): %v", err)
+		}
+		if len(briefing.Steps) != 2 {
+			t.Fatalf("steps = %+v, want two briefed steps", briefing.Steps)
+		}
+		if briefing.Steps[0].Prompt != "First do the analysis of Fix the validation error" {
+			t.Errorf("first step prompt = %q, want the rendered template", briefing.Steps[0].Prompt)
+		}
+		if briefing.Steps[1].Prompt != "Second apply the fix" {
+			t.Errorf("second step prompt = %q, want the workflow text", briefing.Steps[1].Prompt)
+		}
+	})
+
 	t.Run("returns run facts with the allowlisted catalog", func(t *testing.T) {
 		dir := t.TempDir()
 		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix", "two-step"}), nil, nil)

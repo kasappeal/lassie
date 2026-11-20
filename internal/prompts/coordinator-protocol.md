@@ -12,7 +12,9 @@ $COLLIE_BIN coordinator select-workflow <workflow> --reason "<why this plan>"
       Once, before any step.
 
 $COLLIE_BIN coordinator start-step <step> --prompt "<your briefing for the worker>"
-      Spawns the step's agent and delivers your prompt to it.
+      Spawns the step's agent and delivers your prompt to it. The briefing
+      lists each step's own prompt: that is the workflow author's intent for
+      the step — base your briefing on it, adapted with the task's specifics.
 
 $COLLIE_BIN coordinator wait-step <step>
       Blocks until the worker settles; prints its state. Use it to monitor

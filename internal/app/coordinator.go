@@ -53,11 +53,15 @@ type CoordinatorBriefing struct {
 }
 
 // CoordinatorStepBriefing is one step as the coordinator sees it.
+// CoordinatorStepBriefing is one step as the coordinator sees it, including
+// the workflow's own prompt for it: the plan's intent the coordinator bases
+// its worker briefings on.
 type CoordinatorStepBriefing struct {
 	ID      string `json:"id"`
 	Status  string `json:"status"`
 	Error   string `json:"error,omitempty"`
 	Summary string `json:"summary,omitempty"`
+	Prompt  string `json:"prompt,omitempty"`
 }
 
 // WaitOutcome is the answer to a step wait: the executor-reported state of
@@ -144,12 +148,33 @@ func (s *CoordinatorService) Briefing(ctx context.Context, runID string) (Coordi
 		Workflows:   make([]WorkflowBriefing, 0),
 		Events:      events,
 	}
+	// Step prompts travel rendered: the coordinator sees exactly the intent
+	// the executor would act on, with the task already filled in.
+	definitions := map[string]string{}
+	summaries := map[string]string{}
+	for _, step := range run.Steps {
+		if step.ResultSummary != "" {
+			summaries[step.StepID] = step.ResultSummary
+		}
+	}
+	for _, definition := range run.Workflow.Steps {
+		rendered, err := domain.RenderPrompt(definition.Prompt, domain.PromptContext{
+			TaskInput:     run.Task.Input,
+			ProjectName:   run.Project,
+			StepSummaries: summaries,
+		})
+		if err != nil {
+			rendered = definition.Prompt // fall back to the author's template
+		}
+		definitions[definition.ID] = rendered
+	}
 	for _, step := range run.Steps {
 		briefing.Steps = append(briefing.Steps, CoordinatorStepBriefing{
 			ID:      step.StepID,
 			Status:  string(step.Status),
 			Error:   step.Error,
 			Summary: step.ResultSummary,
+			Prompt:  definitions[step.StepID],
 		})
 	}
 	for _, name := range s.triageCatalog(run.Project) {
