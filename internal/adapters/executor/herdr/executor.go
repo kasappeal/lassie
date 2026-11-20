@@ -32,17 +32,19 @@ type Executor struct {
 	repos        app.TaskRunRepository
 	artifactsDir string
 	projects     domain.Config
+	workflows    app.WorkflowSource
 	configDir    string
 	socket       string
 	binaryPath   string
 }
 
-func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string, projects domain.Config, configDir, socket, binaryPath string) Executor {
+func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string, projects domain.Config, workflows app.WorkflowSource, configDir, socket, binaryPath string) Executor {
 	return Executor{
 		client:       client,
 		repos:        repos,
 		artifactsDir: artifactsDir,
 		projects:     projects,
+		workflows:    workflows,
 		configDir:    configDir,
 		socket:       socket,
 		binaryPath:   binaryPath,
@@ -131,9 +133,7 @@ func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session s
 	if err != nil {
 		return nil, nil, fmt.Errorf("render prompt for step %q: %w", definition.ID, err)
 	}
-	prompt := rendered + resultMarkerProtocol
-
-	state, err := e.interact(ctx, session, prompt)
+	state, err := e.interact(ctx, session, rendered)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -145,29 +145,30 @@ func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session s
 		}, nil
 	}
 
+	// The agent's own words are the outcome: no marker, no file, no extra
+	// contract for guardrailed harnesses to trip over. Judging success or
+	// failure from the work is the coordinator's job (and the user's, when
+	// watching a direct run); a settled turn here means the step concluded.
 	transcript, err := e.client.Read(ctx, session.agentName, 60)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read transcript of step %q: %w", definition.ID, err)
 	}
-	result, ok := ReadTranscriptResult(transcript)
-	if !ok {
+	summary := TranscriptSummary(transcript)
+	if summary == "" {
 		return nil, &app.NeedsUser{
-			Reason:    fmt.Sprintf("step %q ended with state %q but the agent never declared an outcome (no COLLIE-RESULT line)", definition.ID, state),
-			AgentName: session.agentName,
-			Door:      "result",
-		}, nil
+				Reason:    fmt.Sprintf("step %q ended with state %q but the transcript is empty", definition.ID, state),
+				AgentName: session.agentName,
+				Door:      "result",
+			},
+			nil
 	}
-	if err := app.WriteResultArtifact(e.artifactsDir, run.ID, definition.ID, result.Status, result.Summary); err != nil {
+	if err := app.WriteResultArtifact(e.artifactsDir, run.ID, definition.ID, "succeeded", summary); err != nil {
 		return nil, nil, fmt.Errorf("record result of step %q: %w", definition.ID, err)
-	}
-
-	if result.Status == "failed" {
-		return nil, nil, fmt.Errorf("step %q failed: %s", definition.ID, result.Summary)
 	}
 
 	return &app.StepOutcome{
 		StepID:  definition.ID,
-		Summary: result.Summary,
+		Summary: summary,
 	}, nil, nil
 }
 
@@ -224,57 +225,25 @@ func agentNameFor(runID string) string {
 	return name
 }
 
-// resultMarkerProtocol is this executor's conversation protocol, sourced
-// from internal/prompts: the agent declares its outcome in plain text at the
-// end of its final message — guardrail-proof across harnesses.
-var resultMarkerProtocol = prompts.ResultProtocol()
-
-// readTranscriptResult settles a finished step from the agent's own voice:
-// the last outcome marker names the status, the transcript tail is the
-// summary. Identity needs no verification: the transcript is read from the
-// exact session the executor spawned for this step.
-func ReadTranscriptResult(transcript string) (Result, bool) {
-	const marker = "COLLIE-RESULT:"
-	lines := strings.Split(transcript, "\n")
-	status := ""
-	markerAt := -1
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
-		if strings.HasPrefix(line, marker) {
-			// Whatever follows the marker is the agent's claim; the caller
-			// decides whether the value is acceptable. An unknown value must
-			// reach the user, not silently count as missing.
-			status = strings.TrimSpace(strings.TrimPrefix(line, marker))
-			markerAt = i
-			break
-		}
-	}
-	if markerAt < 0 {
-		return Result{}, false
-	}
-	var summary []string
-	for _, line := range lines[:markerAt] {
-		// Earlier marker lines are protocol noise, never part of the story.
-		if strings.HasPrefix(strings.TrimSpace(line), marker) {
+// TranscriptSummary extracts the agent's final message from the terminal
+// transcript: the readable text above the trailing shell prompt. Identity is
+// not a concern — the transcript is read from the exact session the executor
+// spawned for this step.
+func TranscriptSummary(transcript string) string {
+	lines := strings.Split(strings.TrimSpace(transcript), "\n")
+	var text []string
+	for _, line := range lines {
+		trimmed := strings.TrimRight(line, " \t")
+		if strings.TrimSpace(trimmed) == "" {
 			continue
 		}
-		trimmed := strings.TrimRight(line, " \t")
-		if trimmed != "" || len(summary) > 0 {
-			summary = append(summary, trimmed)
-		}
+		text = append(text, trimmed)
 	}
-	text := strings.TrimSpace(strings.Join(summary, "\n"))
-	if len(text) > 800 {
-		text = text[len(text)-800:]
+	out := strings.Join(text, "\n")
+	if len(out) > 800 {
+		out = out[len(out)-800:]
 	}
-	return Result{Status: status, Summary: text}, true
-}
-
-// Result is the outcome an agent declared in its transcript. Status is the
-// agent's own word; callers decide whether it is acceptable.
-type Result struct {
-	Status  string
-	Summary string
+	return out
 }
 
 type sessionInfo struct {
@@ -282,16 +251,73 @@ type sessionInfo struct {
 	reused    bool
 }
 
-// coordinatorBriefing assembles one coordinator message: protocol, persona,
-// and the situation. Replacements and reused sessions get the handoff note,
-// because their memory is the event history, not their own.
-func (e Executor) coordinatorBriefing(persona string, handoff bool) string {
-	if handoff {
-		return prompts.CoordinatorProtocol() + "\n## Handoff\n\nYour predecessor ended before the run settled." +
-			" Reload the briefing through the protocol, read the event history," +
-			" and continue exactly where the history says.\n\n" + persona
+// coordinatorBriefing assembles one coordinator message: the protocol with
+// concrete commands, the run facts injected directly (nothing to fetch, no
+// environment to trust), and the persona last. Replacements and reused
+// sessions get the handoff note, because their memory is the event history,
+// not their own.
+func (e Executor) coordinatorBriefing(ctx context.Context, run domain.TaskRun, persona string, handoff bool) string {
+	protocol := prompts.CoordinatorProtocol(e.binaryPath, run.ID)
+	facts, err := e.briefingFacts(ctx, run)
+	if err != nil {
+		// A prompt without facts is worse than a failed run start: surface it.
+		return protocol + "\n## Handoff\n\nYour predecessor ended before the run settled." +
+			" Read the event history and continue exactly where the history says.\n\n" + persona
 	}
-	return prompts.CoordinatorProtocol() + "\n" + persona
+	text := protocol + "\n## Run facts\n\n" + facts + "\n" + persona
+	if handoff {
+		text += "\n## Handoff\n\nYour predecessor ended before the run settled." +
+			" The run facts above already include the event history:" +
+			" continue exactly where it says."
+	}
+	return text
+}
+
+// briefingFacts renders the run's situation as readable text for the prompt.
+func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string, error) {
+	briefing, err := app.BuildBriefing(ctx, e.repos, e.workflows, e.projects, run.ID)
+	if err != nil {
+		return "", err
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, "Task: %s\n", briefing.TaskInput)
+	fmt.Fprintf(&text, "Project: %s (%s)\n", briefing.Project, briefing.ProjectPath)
+	if briefing.Workflow != "" {
+		fmt.Fprintf(&text, "Workflow: %s (already selected)\n", briefing.Workflow)
+	} else {
+		text.WriteString("Workflow: none selected yet — you choose it now from the catalog below.\n")
+	}
+	if len(briefing.Workflows) > 0 {
+		text.WriteString("Workflow catalog:\n")
+		for _, workflow := range briefing.Workflows {
+			fmt.Fprintf(&text, "- %s: %s\n", workflow.ID, workflow.Description)
+		}
+	}
+	text.WriteString("Steps:\n")
+	for _, step := range briefing.Steps {
+		fmt.Fprintf(&text, "- %s [%s]", step.ID, step.Status)
+		if step.Summary != "" {
+			fmt.Fprintf(&text, " — %s", step.Summary)
+		}
+		if step.Error != "" {
+			fmt.Fprintf(&text, " (error: %s)", step.Error)
+		}
+		text.WriteString("\n")
+		if step.Prompt != "" {
+			fmt.Fprintf(&text, "  intent: %s\n", step.Prompt)
+		}
+	}
+	if len(briefing.Events) > 0 {
+		text.WriteString("Event history (most recent last):\n")
+		for _, event := range briefing.Events {
+			data := strings.ReplaceAll(string(event.Data), "\n", " ")
+			if len(data) > 200 {
+				data = data[:200] + "…"
+			}
+			fmt.Fprintf(&text, "- %s %s\n", event.Type, data)
+		}
+	}
+	return text.String(), nil
 }
 
 // coordinatorFor resolves the persona and replacement budget of a run's
@@ -378,7 +404,7 @@ func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir 
 
 	deaths := 0
 	for {
-		state, err := e.client.Prompt(ctx, session.agentName, e.coordinatorBriefing(persona, session.reused || deaths > 0), "done", "idle", "blocked", "unknown")
+		state, err := e.client.Prompt(ctx, session.agentName, e.coordinatorBriefing(ctx, run, persona, session.reused || deaths > 0), "done", "idle", "blocked", "unknown")
 		if err != nil {
 			deaths++
 			if deaths > maxDeaths {

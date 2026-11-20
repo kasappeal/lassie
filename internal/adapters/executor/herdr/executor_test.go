@@ -52,10 +52,10 @@ func newExecutorRun(t *testing.T, store *sqlite.Store, metadata map[string]strin
 	return run
 }
 
-// transcriptResponse builds the canned `agent read` output for an agent that
-// declared its outcome in the conversation protocol.
-func transcriptResponse(summary, status string) response {
-	return response{output: summary + "\nCOLLIE-RESULT: " + status}
+// transcriptResponse builds the canned `agent read` output: the agent's own
+// words, as the terminal would carry them.
+func transcriptResponse(summary string) response {
+	return response{output: summary}
 }
 
 func TestExecutorExecute(t *testing.T) {
@@ -78,8 +78,8 @@ func TestExecutorExecute(t *testing.T) {
 		run := newExecutorRun(t, store, nil)
 
 		runner := &fakeRunner{responses: append(append(append([]response{}, createdSession...),
-			promptResponse("done")), transcriptResponse("Fixed the validation by trimming the input.", "succeeded"))}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock", "collie")
+			promptResponse("done")), transcriptResponse("Fixed the validation by trimming the input."))}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), nil, "", "sock", "collie")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
@@ -95,9 +95,6 @@ func TestExecutorExecute(t *testing.T) {
 		promptCall := runner.calls[4]
 		if !strings.Contains(promptCall.args[3], "Fix the validation error") {
 			t.Errorf("prompt text = %q, want the rendered task input", promptCall.args[3])
-		}
-		if !strings.Contains(promptCall.args[3], "COLLIE-RESULT: succeeded") {
-			t.Errorf("prompt text = %q, want the outcome marker protocol", promptCall.args[3])
 		}
 		if !containsAll(promptCall.args, []string{"--wait", "--until", "done", "idle", "blocked", "unknown"}) {
 			t.Errorf("prompt args = %v, want wait with until states", promptCall.args)
@@ -133,7 +130,7 @@ func TestExecutorExecute(t *testing.T) {
 		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
 			output: `{"id":"x","result":{"type":"agent_status","status":"blocked"}}`,
 		})}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), nil, "", "sock", "collie")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
@@ -147,7 +144,7 @@ func TestExecutorExecute(t *testing.T) {
 		}
 	})
 
-	t.Run("reports missing valid results as needing the user", func(t *testing.T) {
+	t.Run("sends an empty transcript to the user", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
 		if err != nil {
@@ -158,58 +155,15 @@ func TestExecutorExecute(t *testing.T) {
 		run := newExecutorRun(t, store, nil)
 
 		runner := &fakeRunner{responses: append(append(append([]response{}, createdSession...),
-			promptResponse("done")), response{output: "Worked on it, then the turn ended."})}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock", "collie")
+			promptResponse("done")), response{output: ""})}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), nil, "", "sock", "collie")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
 			t.Fatalf("Execute() unexpected error: %v", err)
 		}
-		if outcome.NeedsUser == nil || !strings.Contains(outcome.NeedsUser.Reason, "never declared an outcome") {
-			t.Fatalf("outcome = %+v, want NeedsUser for the missing marker", outcome)
-		}
-	})
-
-	t.Run("sends an outcome-less transcript to the user", func(t *testing.T) {
-		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
-		if err != nil {
-			t.Fatalf("open store: %v", err)
-		}
-		defer store.Close()
-		artifacts := filepath.Join(dir, "artifacts")
-		run := newExecutorRun(t, store, nil)
-
-		runner := &fakeRunner{responses: append(append(append([]response{}, createdSession...),
-			promptResponse("done")), response{output: "I did some work but forgot the marker."})}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock", "collie")
-
-		outcome, err := executor.Execute(ctx, run, "/worktree")
-		if err != nil {
-			t.Fatalf("Execute() unexpected error: %v", err)
-		}
-		if outcome.NeedsUser == nil || !strings.Contains(outcome.NeedsUser.Reason, "never declared an outcome") {
-			t.Fatalf("outcome = %+v, want NeedsUser for the missing marker", outcome)
-		}
-	})
-
-	t.Run("fails the run when the agent reports a failed step", func(t *testing.T) {
-		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
-		if err != nil {
-			t.Fatalf("open store: %v", err)
-		}
-		defer store.Close()
-		artifacts := filepath.Join(dir, "artifacts")
-		run := newExecutorRun(t, store, nil)
-
-		runner := &fakeRunner{responses: append(append(append([]response{}, createdSession...),
-			promptResponse("done")), transcriptResponse("Tests still fail after my change.", "failed"))}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock", "collie")
-
-		_, err = executor.Execute(ctx, run, "/worktree")
-		if err == nil || !strings.Contains(err.Error(), "Tests still fail") {
-			t.Fatalf("Execute() error = %v, want the agent failure", err)
+		if outcome.NeedsUser == nil || !strings.Contains(outcome.NeedsUser.Reason, "transcript is empty") {
+			t.Fatalf("outcome = %+v, want NeedsUser for the empty transcript", outcome)
 		}
 	})
 
@@ -225,9 +179,9 @@ func TestExecutorExecute(t *testing.T) {
 
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
-			transcriptResponse("Recovered work from the persisted session.", "succeeded"),
+			transcriptResponse("Recovered work from the persisted session."),
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), nil, "", "sock", "collie")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
@@ -337,7 +291,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
 			}
 		}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
 
 		_, err = executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -363,8 +317,8 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			!strings.Contains(promptCall.args[3], "engineering coordinator") {
 			t.Errorf("briefing = %.120q, want protocol and persona", promptCall.args[3])
 		}
-		if !strings.Contains(promptCall.args[3], "COLLIE_BIN") {
-			t.Errorf("briefing must reference the collie binary variable")
+		if !strings.Contains(promptCall.args[3], "collie coordinator select-workflow") {
+			t.Errorf("briefing must carry the concrete collie command")
 		}
 	})
 
@@ -385,7 +339,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
 			}
 		}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
 
 		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -416,7 +370,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "replacement finished it")
 			}
 		}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
 
 		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -457,7 +411,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		runner := &fakeRunner{responses: append(append(append([]response{}, coordinatorSessionCanned...),
 			response{err: errors.New("herdr died")}), replacementCanned...)}
 		runner.responses = append(runner.responses, response{err: errors.New("herdr died again")})
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
 
 		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -481,7 +435,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		newCoordinatorRun(t, store)
 
 		runner := &fakeRunner{responses: append(append([]response{}, coordinatorSessionCanned...), promptResponse("blocked"))}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
 
 		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -514,7 +468,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
 
 		session, err := executor.StartStepAgent(ctx, run, "implement")
 		if err != nil {
@@ -541,7 +495,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"working"}}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
 
 		if err := executor.Deliver(ctx, "collie-agent", "The user answered: B"); err != nil {
 			t.Fatalf("Deliver() unexpected error: %v", err)
@@ -571,7 +525,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"done"}}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
 
 		state, err := executor.WaitStep(ctx, run, "implement")
 		if err != nil {
@@ -636,62 +590,62 @@ func eventNames(events []domain.Event) []string {
 	return names
 }
 
-func TestReadTranscriptResult(t *testing.T) {
+func TestTranscriptSummary(t *testing.T) {
 	tests := []struct {
 		name       string
 		transcript string
-		wantOK     bool
-		wantStatus string
-		wantSum    string
+		want       string
 	}{
 		{
-			name:       "marker at the end with a summary above",
-			transcript: "I trimmed the input validation.\nCOLLIE-RESULT: succeeded",
-			wantOK:     true, wantStatus: "succeeded", wantSum: "I trimmed the input validation.",
+			name:       "the agent's words survive",
+			transcript: "I trimmed the input validation and the tests pass.",
+			want:       "I trimmed the input validation and the tests pass.",
 		},
 		{
-			name:       "the last marker wins",
-			transcript: "COLLIE-RESULT: failed\nI fixed it anyway.\nCOLLIE-RESULT: succeeded",
-			wantOK:     true, wantStatus: "succeeded", wantSum: "I fixed it anyway.",
+			name:       "shell noise and blank lines are dropped",
+			transcript: "\n~/project (main) $ \n\nI trimmed the input validation.\n\n",
+			want:       "~/project (main) $\nI trimmed the input validation.",
 		},
 		{
-			name:       "unknown status values reach the caller",
-			transcript: "Hmm.\nCOLLIE-RESULT: mostly-done",
-			wantOK:     true, wantStatus: "mostly-done", wantSum: "Hmm.",
-		},
-		{
-			// A mid-line mention is not a marker; it is part of the story.
-			name:       "mid-line mentions do not count as markers",
-			transcript: "The protocol says print COLLIE-RESULT: succeeded.\nWork done.\nCOLLIE-RESULT: failed",
-			wantOK:     true, wantStatus: "failed",
-			wantSum: "The protocol says print COLLIE-RESULT: succeeded.\nWork done.",
-		},
-		{
-			name:       "no marker at all",
-			transcript: "Worked on it, then the turn ended.",
-			wantOK:     false,
-		},
-		{
-			name:       "empty transcript",
-			transcript: "",
-			wantOK:     false,
+			name:       "long transcripts keep the tail",
+			transcript: strings.Repeat("x", 900) + " the important ending",
+			want:       strings.Repeat("x", 779) + " the important ending",
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result, ok := herdr.ReadTranscriptResult(test.transcript)
-			if ok != test.wantOK {
-				t.Fatalf("ok = %v, want %v", ok, test.wantOK)
-			}
-			if ok {
-				if result.Status != test.wantStatus {
-					t.Errorf("status = %q, want %q", result.Status, test.wantStatus)
-				}
-				if result.Summary != test.wantSum {
-					t.Errorf("summary = %q, want %q", result.Summary, test.wantSum)
-				}
+			if got := herdr.TranscriptSummary(test.transcript); got != test.want {
+				t.Errorf("summary = %.80q, want %.80q", got, test.want)
 			}
 		})
 	}
+}
+
+// testCatalog is the workflow source for coordinator tests: one described
+// workflow the coordinator can triage to.
+func testCatalog() fakeCatalog {
+	return fakeCatalog{
+		"ok-fix": {Name: "ok-fix", Description: "A trivial task: one agent says ok and reports.", Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Do this: {{ task.input }}"},
+		}},
+	}
+}
+
+type fakeCatalog map[string]domain.WorkflowSnapshot
+
+func (f fakeCatalog) Resolve(name string) (domain.WorkflowSnapshot, error) {
+	snapshot, ok := f[name]
+	if !ok {
+		return domain.WorkflowSnapshot{}, fmt.Errorf("workflow not found: %q", name)
+	}
+	return snapshot, nil
+}
+
+func (f fakeCatalog) List() ([]string, error) {
+	names := make([]string, 0, len(f))
+	for name := range f {
+		names = append(names, name)
+	}
+	return names, nil
 }

@@ -5,7 +5,10 @@
 // through go:embed.
 package prompts
 
-import "embed"
+import (
+	"embed"
+	"strings"
+)
 
 //go:embed *.md
 var files embed.FS
@@ -14,13 +17,17 @@ var files embed.FS
 // every project that does not reference a coordinator in the registry.
 func CoordinatorPersona() string { return mustRead("coordinator-persona.md") }
 
-// CoordinatorProtocol teaches a coordinator session how to drive Collie. It
-// is the protocol layer of the briefing: code-owned, never overridable.
-func CoordinatorProtocol() string { return mustRead("coordinator-protocol.md") }
-
-// ResultProtocol is the outcome contract appended to direct step prompts:
-// how an agent declares what concluded.
-func ResultProtocol() string { return mustRead("result-protocol.md") }
+// CoordinatorProtocol teaches a coordinator session how to drive Collie, with
+// the binary path and run id already substituted so no shell environment is
+// trusted. It is the protocol layer of the briefing: code-owned, never
+// overridable.
+func CoordinatorProtocol(binaryPath, runID string) string {
+	protocol := mustRead("coordinator-protocol.md")
+	return strings.NewReplacer(
+		"{{BINARY}}", binaryPath,
+		"{{RUN_ID}}", runID,
+	).Replace(protocol)
+}
 
 func mustRead(name string) string {
 	content, err := files.ReadFile(name)

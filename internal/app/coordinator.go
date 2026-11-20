@@ -123,16 +123,23 @@ func NewCoordinatorService(
 
 // Briefing returns the run facts a coordinator needs to start or take over.
 func (s *CoordinatorService) Briefing(ctx context.Context, runID string) (CoordinatorBriefing, error) {
-	run, err := s.loadRun(ctx, runID)
+	return BuildBriefing(ctx, s.repos, s.workflows, s.projects, runID)
+}
+
+// BuildBriefing assembles the run facts any coordinator needs: shared by the
+// socket API and by the executors that inject them straight into the
+// briefing prompt.
+func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows WorkflowSource, projects domain.Config, runID string) (CoordinatorBriefing, error) {
+	run, err := loadRunFor(ctx, repos, runID)
 	if err != nil {
 		return CoordinatorBriefing{}, err
 	}
-	projectPath, err := s.projectPath(run.Project)
+	projectPath, err := projectPathFor(projects, run.Project)
 	if err != nil {
 		return CoordinatorBriefing{}, err
 	}
 
-	events, err := s.repos.TaskRunEvents(ctx, run.ID)
+	events, err := repos.TaskRunEvents(ctx, run.ID)
 	if err != nil {
 		return CoordinatorBriefing{}, fmt.Errorf("read run events: %w", err)
 	}
@@ -177,8 +184,8 @@ func (s *CoordinatorService) Briefing(ctx context.Context, runID string) (Coordi
 			Prompt:  definitions[step.StepID],
 		})
 	}
-	for _, name := range s.triageCatalog(run.Project) {
-		snapshot, err := s.workflows.Resolve(name)
+	for _, name := range triageCatalog(projects, workflows, run.Project) {
+		snapshot, err := workflows.Resolve(name)
 		if err != nil {
 			return CoordinatorBriefing{}, fmt.Errorf("resolve workflow %q for briefing: %w", name, err)
 		}
@@ -462,12 +469,9 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 }
 
 func (s *CoordinatorService) loadRun(ctx context.Context, runID string) (domain.TaskRun, error) {
-	run, err := s.repos.GetTaskRun(ctx, runID)
+	run, err := loadRunFor(ctx, s.repos, runID)
 	if err != nil {
 		return domain.TaskRun{}, fmt.Errorf("load run %q: %w", runID, err)
-	}
-	if run.Metadata == nil {
-		run.Metadata = map[string]string{}
 	}
 	return run, nil
 }
@@ -496,12 +500,12 @@ func (s *CoordinatorService) stepByID(run domain.TaskRun, stepID string) (*domai
 
 // triageCatalog is the workflow names the coordinator may choose from: the
 // project allowlist when declared, every registered workflow otherwise.
-func (s *CoordinatorService) triageCatalog(project string) []string {
-	allowlist := s.projects.Projects[project].Workflows
+func triageCatalog(projects domain.Config, workflows WorkflowSource, project string) []string {
+	allowlist := projects.Projects[project].Workflows
 	if len(allowlist) > 0 {
 		return allowlist
 	}
-	names, err := s.workflows.List()
+	names, err := workflows.List()
 	if err != nil {
 		// A briefing with an unreadable catalog is better than no briefing.
 		return nil
@@ -521,6 +525,18 @@ func (s *CoordinatorService) requireDescription(name string) error {
 		return fmt.Errorf("%w: %q must declare a description to be triaged", ErrWorkflowUndescribed, name)
 	}
 	return nil
+}
+
+// loadRunFor loads a run and guarantees its metadata map exists.
+func loadRunFor(ctx context.Context, repos TaskRunRepository, runID string) (domain.TaskRun, error) {
+	run, err := repos.GetTaskRun(ctx, runID)
+	if err != nil {
+		return domain.TaskRun{}, fmt.Errorf("load run %q: %w", runID, err)
+	}
+	if run.Metadata == nil {
+		run.Metadata = map[string]string{}
+	}
+	return run, nil
 }
 
 // failRun settles an infrastructure failure: the step and the run fail
@@ -566,8 +582,8 @@ func (s *CoordinatorService) settleSucceeded(ctx context.Context, run domain.Tas
 	return nil
 }
 
-func (s *CoordinatorService) projectPath(name string) (string, error) {
-	project, ok := s.projects.Projects[name]
+func projectPathFor(projects domain.Config, name string) (string, error) {
+	project, ok := projects.Projects[name]
 	if !ok {
 		return "", fmt.Errorf("%w: %q", ErrProjectNotFound, name)
 	}

@@ -25,18 +25,18 @@ the coordinator and executes the workflow directly (today's path).
 When Collie spawns a coordinator it delivers one prompt composed of three
 layers:
 
-1. **Protocol** — code-owned, never overridable. The exact socket vocabulary
-   below, when each call is legal, the result semantics, and the escalation
-   rule ("when in doubt, ask the user; never invent a step outcome").
-2. **Persona** — the coordinator prompt: Collie's built-in default, or the
-   prompt of the coordinator the project references. This layer is fully
-   replaceable; it must not restate protocol mechanics (those live in layer 1).
-3. **Run facts** — task input, project name and path, the project's workflow
-   allowlist (id + description each), the run id, and the socket path.
-
-The socket path and run id are also injected as environment variables into
-the coordinator's tab (`COLLIE_SOCKET`, `COLLIE_RUN_ID`), so the protocol
-layer can be a fixed template.
+1. **Protocol** — code-owned, never overridable. The collie CLI commands,
+   already written with the concrete binary path and run id, when each is
+   legal, the result semantics, and the escalation rule ("when in doubt, ask
+   the user; never invent a step outcome").
+2. **Run facts** — injected directly into the prompt: task input, project,
+   the workflow catalog (id + description), each step's status, intent and
+   summary, and the event history. Nothing is fetched through the
+   environment: a coordinator pane carries no required env vars.
+3. **Persona** — the coordinator prompt: Collie's built-in default (an
+   embedded file in `internal/prompts`), or the prompt of the coordinator
+   the project references. This layer is fully replaceable; it must not
+   restate protocol mechanics (those live in layer 1).
 
 ## Socket vocabulary
 

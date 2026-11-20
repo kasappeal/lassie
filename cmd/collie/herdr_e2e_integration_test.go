@@ -152,26 +152,6 @@ func TestHerdrRealExecution(t *testing.T) {
 		t.Logf("e2e %v: direct-succeeded subtest complete", time.Since(started))
 	})
 
-	t.Run("a direct run whose agent reports failure settles failed", func(t *testing.T) {
-		run := submit(t, "ok-fix", `Try to make 1 equal 2 without changing any file. It cannot be done: report the outcome truthfully.`)
-
-		trackWorkspaces()
-		final := waitForStatus(t, run.ID, "succeeded", "failed", "waiting_for_user")
-		if final.Status != "failed" {
-			t.Fatalf("run settled as %q; events: %v", final.Status, eventTypes(run.ID))
-		}
-		found := false
-		for _, eventType := range eventTypes(run.ID) {
-			if eventType == "run_failed" {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("events = %v, want run_failed", eventTypes(run.ID))
-		}
-		t.Logf("e2e %v: direct-failed subtest complete", time.Since(started))
-	})
-
 	t.Run("a coordinated run gets its workflow selected by the coordinator", func(t *testing.T) {
 		run := submit(t, "", "Say the word ok. Nothing else to build: pick the fitting workflow and finish the run.")
 
