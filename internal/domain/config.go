@@ -6,9 +6,10 @@ import (
 )
 
 const (
-	DefaultMaxParallelRuns = 2
-	DefaultHarness         = "pi"
-	DefaultExecutor        = "fake"
+	DefaultMaxParallelRuns      = 2
+	DefaultHarness              = "pi"
+	DefaultExecutor             = "fake"
+	DefaultMaxCoordinatorDeaths = 2
 )
 
 // Supported executors. "fake" runs the deterministic fake executor; "herdr"
@@ -19,10 +20,11 @@ const (
 )
 
 type Config struct {
-	Version  int
-	Limits   Limits
-	Defaults Defaults
-	Projects map[string]Project
+	Version      int
+	Limits       Limits
+	Defaults     Defaults
+	Coordinators map[string]Coordinator
+	Projects     map[string]Project
 }
 
 type Limits struct {
@@ -30,15 +32,40 @@ type Limits struct {
 }
 
 type Defaults struct {
-	Harness  string
-	Executor string
-	Model    string
+	Harness     string
+	Executor    string
+	Model       string
+	Coordinator CoordinatorDefaults
+}
+
+// CoordinatorDefaults are the inherited values for every declared
+// coordinator; the loader applies them, so domain code sees resolved fields.
+type CoordinatorDefaults struct {
+	Harness   string
+	Model     string
+	MaxDeaths int
+}
+
+// Coordinator is a named manager persona. A project references one by ID;
+// an empty project reference means Collie's built-in default persona, which
+// has no entry in the registry.
+// MaxDeaths is how many consecutively dead coordinators a run tolerates
+// before the run waits for the user.
+type Coordinator struct {
+	ID         string
+	Prompt     string
+	PromptFile string
+	Harness    string
+	Model      string
+	MaxDeaths  int
 }
 
 type Project struct {
-	Name     string
-	Path     string
-	Worktree *bool
+	Name        string
+	Path        string
+	Worktree    *bool
+	Coordinator string
+	Workflows   []string
 }
 
 // WorktreeMode is the resolved worktree setting of a project. WorktreeAuto
@@ -84,6 +111,29 @@ func (c Config) Validate() error {
 	if len(c.Projects) == 0 {
 		return fmt.Errorf("at least one project is required")
 	}
+	if c.Defaults.Coordinator.Harness == "" {
+		return fmt.Errorf("default coordinator harness is required")
+	}
+	if c.Defaults.Coordinator.MaxDeaths < 1 {
+		return fmt.Errorf("default coordinator max_deaths must be at least 1, got %d", c.Defaults.Coordinator.MaxDeaths)
+	}
+	for id, coordinator := range c.Coordinators {
+		if id == "" {
+			return fmt.Errorf("coordinator id is required")
+		}
+		if (coordinator.Prompt == "") == (coordinator.PromptFile == "") {
+			return fmt.Errorf("coordinator %q: exactly one of prompt or prompt_file is required", id)
+		}
+		if filepath.IsAbs(coordinator.PromptFile) {
+			return fmt.Errorf("coordinator %q: prompt_file must be relative to the config file", id)
+		}
+		if coordinator.Harness == "" {
+			return fmt.Errorf("coordinator %q: harness is required", id)
+		}
+		if coordinator.MaxDeaths < 1 {
+			return fmt.Errorf("coordinator %q: max_deaths must be at least 1, got %d", id, coordinator.MaxDeaths)
+		}
+	}
 	for name, project := range c.Projects {
 		if name == "" {
 			return fmt.Errorf("project name is required")
@@ -93,6 +143,21 @@ func (c Config) Validate() error {
 		}
 		if !filepath.IsAbs(project.Path) {
 			return fmt.Errorf("project %q: path must be absolute, got %q", name, project.Path)
+		}
+		if project.Coordinator != "" {
+			if _, ok := c.Coordinators[project.Coordinator]; !ok {
+				return fmt.Errorf("project %q: references unknown coordinator %q", name, project.Coordinator)
+			}
+		}
+		seen := make(map[string]bool, len(project.Workflows))
+		for _, workflow := range project.Workflows {
+			if workflow == "" {
+				return fmt.Errorf("project %q: workflow names in the allowlist must not be empty", name)
+			}
+			if seen[workflow] {
+				return fmt.Errorf("project %q: workflow %q appears twice in the allowlist", name, workflow)
+			}
+			seen[workflow] = true
 		}
 	}
 	return nil

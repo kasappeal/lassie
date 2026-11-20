@@ -14,22 +14,41 @@ type fileLimits struct {
 	MaxParallelRuns *int `yaml:"max_parallel_runs"`
 }
 
+type fileCoordinatorDefaults struct {
+	Harness   string `yaml:"harness"`
+	Model     string `yaml:"model"`
+	MaxDeaths *int   `yaml:"max_deaths"`
+}
+
 type fileDefaults struct {
-	Harness  string `yaml:"harness"`
-	Executor string `yaml:"executor"`
-	Model    string `yaml:"model"`
+	Harness     string                   `yaml:"harness"`
+	Executor    string                   `yaml:"executor"`
+	Model       string                   `yaml:"model"`
+	Coordinator *fileCoordinatorDefaults `yaml:"coordinator"`
+}
+
+// fileCoordinator is one entry of the coordinators registry.
+type fileCoordinator struct {
+	Prompt     string `yaml:"prompt"`
+	PromptFile string `yaml:"prompt_file"`
+	Harness    string `yaml:"harness"`
+	Model      string `yaml:"model"`
+	MaxDeaths  *int   `yaml:"max_deaths"`
 }
 
 type fileProject struct {
-	Path     string `yaml:"path"`
-	Worktree *bool  `yaml:"worktree"`
+	Path        string   `yaml:"path"`
+	Worktree    *bool    `yaml:"worktree"`
+	Coordinator string   `yaml:"coordinator"`
+	Workflows   []string `yaml:"workflows"`
 }
 
 type fileConfig struct {
-	Version  int                    `yaml:"version"`
-	Limits   *fileLimits            `yaml:"limits"`
-	Defaults fileDefaults           `yaml:"defaults"`
-	Projects map[string]fileProject `yaml:"projects"`
+	Version      int                        `yaml:"version"`
+	Limits       *fileLimits                `yaml:"limits"`
+	Defaults     fileDefaults               `yaml:"defaults"`
+	Coordinators map[string]fileCoordinator `yaml:"coordinators"`
+	Projects     map[string]fileProject     `yaml:"projects"`
 }
 
 func (raw fileConfig) domainConfig() domain.Config {
@@ -47,12 +66,52 @@ func (raw fileConfig) domainConfig() domain.Config {
 		executor = domain.DefaultExecutor
 	}
 
+	coordinatorDefaults := domain.CoordinatorDefaults{
+		Harness:   domain.DefaultHarness,
+		MaxDeaths: domain.DefaultMaxCoordinatorDeaths,
+	}
+	if raw.Defaults.Coordinator != nil {
+		if raw.Defaults.Coordinator.Harness != "" {
+			coordinatorDefaults.Harness = raw.Defaults.Coordinator.Harness
+		}
+		coordinatorDefaults.Model = raw.Defaults.Coordinator.Model
+		if raw.Defaults.Coordinator.MaxDeaths != nil {
+			coordinatorDefaults.MaxDeaths = *raw.Defaults.Coordinator.MaxDeaths
+		}
+	}
+
+	coordinators := make(map[string]domain.Coordinator, len(raw.Coordinators))
+	for id, coordinator := range raw.Coordinators {
+		harness := coordinator.Harness
+		if harness == "" {
+			harness = coordinatorDefaults.Harness
+		}
+		maxDeaths := coordinatorDefaults.MaxDeaths
+		if coordinator.MaxDeaths != nil {
+			maxDeaths = *coordinator.MaxDeaths
+		}
+		model := coordinator.Model
+		if model == "" {
+			model = coordinatorDefaults.Model
+		}
+		coordinators[id] = domain.Coordinator{
+			ID:         id,
+			Prompt:     coordinator.Prompt,
+			PromptFile: coordinator.PromptFile,
+			Harness:    harness,
+			Model:      model,
+			MaxDeaths:  maxDeaths,
+		}
+	}
+
 	projects := make(map[string]domain.Project, len(raw.Projects))
 	for name, project := range raw.Projects {
 		projects[name] = domain.Project{
-			Name:     name,
-			Path:     filepath.Clean(project.Path),
-			Worktree: project.Worktree,
+			Name:        name,
+			Path:        filepath.Clean(project.Path),
+			Worktree:    project.Worktree,
+			Coordinator: project.Coordinator,
+			Workflows:   project.Workflows,
 		}
 	}
 
@@ -62,11 +121,13 @@ func (raw fileConfig) domainConfig() domain.Config {
 			MaxParallelRuns: maxParallelRuns,
 		},
 		Defaults: domain.Defaults{
-			Harness:  harness,
-			Executor: executor,
-			Model:    raw.Defaults.Model,
+			Harness:     harness,
+			Executor:    executor,
+			Model:       raw.Defaults.Model,
+			Coordinator: coordinatorDefaults,
 		},
-		Projects: projects,
+		Coordinators: coordinators,
+		Projects:     projects,
 	}
 }
 

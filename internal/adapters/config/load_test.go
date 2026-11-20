@@ -49,6 +49,73 @@ projects:
 	}
 }
 
+func TestLoadCoordinators(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+limits:
+  max_parallel_runs: 2
+defaults:
+  executor: herdr
+  coordinator:
+    harness: pi
+    model: opencode-go/kimi-k3.1-pro
+    max_deaths: 3
+coordinators:
+  builder:
+    prompt_file: coordinators/builder.md
+  inline:
+    prompt: You are a careful manager.
+    harness: pi
+    max_deaths: 5
+projects:
+  collie:
+    path: /home/kas/Projects/Collie
+    coordinator: builder
+    workflows: [quick-fix, refactor]
+  website:
+    path: /home/kas/Projects/website
+`)
+
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+
+	defaults := config.Defaults.Coordinator
+	if defaults.MaxDeaths != 3 || defaults.Harness != "pi" {
+		t.Errorf("coordinator defaults = %+v, want pi harness with max_deaths 3", defaults)
+	}
+
+	builder := config.Coordinators["builder"]
+	if builder.PromptFile != "coordinators/builder.md" || builder.Prompt != "" {
+		t.Errorf("builder = %+v, want the prompt_file coordinator", builder)
+	}
+	if builder.Harness != "pi" || builder.Model != "opencode-go/kimi-k3.1-pro" || builder.MaxDeaths != 3 {
+		t.Errorf("builder = %+v, want inherited harness, model, and max_deaths", builder)
+	}
+	inline := config.Coordinators["inline"]
+	if inline.Prompt == "" || inline.Harness != "pi" || inline.MaxDeaths != 5 {
+		t.Errorf("inline = %+v, want the inline prompt and explicit overrides", inline)
+	}
+
+	collie := config.Projects["collie"]
+	if collie.Coordinator != "builder" {
+		t.Errorf("collie coordinator = %q, want %q", collie.Coordinator, "builder")
+	}
+	workflows := map[string]bool{"quick-fix": false, "refactor": false}
+	for _, name := range collie.Workflows {
+		workflows[name] = true
+	}
+	for name, found := range workflows {
+		if !found {
+			t.Errorf("collie allowlist = %v, want %q in it", collie.Workflows, name)
+		}
+	}
+	if website := config.Projects["website"]; website.Coordinator != "" || len(website.Workflows) != 0 {
+		t.Errorf("website = %+v, want no coordinator reference and no allowlist", website)
+	}
+}
+
 func TestLoadWorktreeModes(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
@@ -112,6 +179,13 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		name    string
 		content string
 	}{
+		{name: "coordinator without prompt", content: "version: 1\ncoordinators:\n  boss:\n    harness: pi\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "coordinator with both prompts", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    prompt_file: boss.md\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "coordinator with absolute prompt_file", content: "version: 1\ncoordinators:\n  boss:\n    prompt_file: /etc/boss.md\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "coordinator max_deaths below one", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    max_deaths: 0\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "project references unknown coordinator", content: "version: 1\nprojects:\n  collie:\n    path: /collie\n    coordinator: boss\n"},
+		{name: "project allowlist with empty name", content: "version: 1\nprojects:\n  collie:\n    path: /collie\n    workflows: [\"\"]\n"},
+		{name: "project allowlist with duplicate", content: "version: 1\nprojects:\n  collie:\n    path: /collie\n    workflows: [quick-fix, quick-fix]\n"},
 		{name: "malformed YAML", content: "version: ["},
 		{name: "unknown field", content: "version: 1\nunknown: true\nprojects:\n  collie:\n    path: /collie\n"},
 		{name: "unsupported version", content: "version: 2\nprojects:\n  collie:\n    path: /collie\n"},
