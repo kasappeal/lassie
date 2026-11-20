@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
@@ -41,7 +42,8 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		run, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		run := submission.Run
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
 		}
@@ -95,7 +97,8 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		run, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		run := submission.Run
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
 		}
@@ -144,7 +147,8 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		run, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		run := submission.Run
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
 		}
@@ -200,6 +204,61 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		}
 		if _, err := submitter.Submit(ctx, "collie", "missing", input); !errors.Is(err, app.ErrWorkflowNotFound) {
 			t.Errorf("Submit() error = %v, want app.ErrWorkflowNotFound", err)
+		}
+	})
+
+	t.Run("submits prompt-only runs without a workflow", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{
+			inspectInfo: domain.GitInfo{CommitSHA: "abc123def", Branch: "main"},
+			createInfo: domain.WorktreeInfo{
+				Path:      filepath.Join(dir, "worktrees", "run-1"),
+				Branch:    "collie/run-1",
+				CommitSHA: "abc123def",
+			},
+		}
+		projects := projectConfig("collie", domain.WorktreeAuto)
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		submission, err := submitter.Submit(ctx, "collie", "", "Fix the count of changes")
+		if err != nil {
+			t.Fatalf("Submit() unexpected error: %v", err)
+		}
+		run := submission.Run
+
+		if run.Status != domain.RunQueued {
+			t.Errorf("run status = %q, want queued", run.Status)
+		}
+		if run.Workflow.Name != "" || len(run.Steps) != 0 {
+			t.Errorf("workflow = %q steps = %v, want a plan-less coordinated run", run.Workflow.Name, run.Steps)
+		}
+		if run.BaseCommit != "abc123def" {
+			t.Errorf("base commit = %q, want the worktree created for coordinated runs too", run.BaseCommit)
+		}
+		if len(submission.Warnings) != 0 {
+			t.Errorf("warnings = %v, want none", submission.Warnings)
+		}
+	})
+
+	t.Run("warns when a direct workflow is outside the allowlist", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{}
+		projects := projectConfig("collie", domain.WorktreeNever)
+		allowlisted := projects.Projects["collie"]
+		allowlisted.Workflows = []string{"other-plan"}
+		projects.Projects["collie"] = allowlisted
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		if err != nil {
+			t.Fatalf("Submit() unexpected error: %v", err)
+		}
+		if len(submission.Warnings) != 1 || !strings.Contains(submission.Warnings[0], `"quick-fix"`) {
+			t.Errorf("warnings = %v, want the out-of-allowlist note", submission.Warnings)
 		}
 	})
 

@@ -19,7 +19,7 @@ import (
 
 // RunSubmitter is the slice of run submission the API needs.
 type RunSubmitter interface {
-	Submit(ctx context.Context, project, workflowName, taskInput string) (domain.TaskRun, error)
+	Submit(ctx context.Context, project, workflowName, taskInput string) (app.Submission, error)
 }
 
 // RunReader is the slice of run storage the API needs.
@@ -143,7 +143,7 @@ func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	run, err := s.submitter.Submit(r.Context(), request.Project, request.Workflow, request.Input)
+	submission, err := s.submitter.Submit(r.Context(), request.Project, request.Workflow, request.Input)
 	if err != nil {
 		writeSubmitError(w, err)
 		return
@@ -156,7 +156,9 @@ func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
 			log.Printf("start queued runs after submission: %v", err)
 		}
 	}
-	writeJSON(w, http.StatusCreated, runResponseFrom(run))
+	response := runResponseFrom(submission.Run)
+	response.Warnings = submission.Warnings
+	writeJSON(w, http.StatusCreated, response)
 }
 
 func writeSubmitError(w http.ResponseWriter, err error) {
@@ -226,6 +228,9 @@ type runResponse struct {
 	Steps       []stepResponse    `json:"steps"`
 	CreatedAt   time.Time         `json:"created_at"`
 	CompletedAt *time.Time        `json:"completed_at,omitempty"`
+	// Warnings travel to the developer, never into the ledger: they are
+	// advisory, like the out-of-allowlist note on direct runs.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type taskResponse struct {

@@ -186,6 +186,7 @@ type runEntry struct {
 	Workflow   string            `json:"workflow"`
 	BaseCommit string            `json:"base_commit"`
 	Metadata   map[string]string `json:"metadata"`
+	Warnings   []string          `json:"warnings"`
 	Steps      []struct {
 		StepID string `json:"step_id"`
 		Status string `json:"status"`
@@ -211,16 +212,16 @@ func fetchRun(paths runtimePaths, runID string) (runEntry, error) {
 func runRunCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	project := flags.String("project", "", "run against this registered project instead of the one containing the working directory")
+	workflowName := flags.String("workflow", "", "run this workflow directly instead of letting the coordinator triage")
 	asJSON := flags.Bool("json", false, "print the raw API response")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	rest := flags.Args()
 	if len(rest) < 1 {
-		return fmt.Errorf("usage: collie run <workflow> [task input...]")
+		return fmt.Errorf("usage: collie run [-w <workflow>] <task input...>")
 	}
-	workflowName := rest[0]
-	input := strings.Join(rest[1:], " ")
+	input := strings.Join(rest, " ")
 
 	projects, err := newAPIClient(paths.socket).listProjects()
 	if err != nil {
@@ -246,7 +247,7 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	var run runEntry
 	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs", map[string]string{
 		"project":  chosen,
-		"workflow": workflowName,
+		"workflow": *workflowName,
 		"input":    input,
 	}, &run)
 	if err != nil {
@@ -257,6 +258,9 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	}
 	if *asJSON {
 		return printJSON(run)
+	}
+	for _, warning := range run.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 	}
 	fmt.Printf("submitted run %s (status %s, project %s)\n", run.ID, run.Status, run.Project)
 	return nil
@@ -294,6 +298,36 @@ func runEventsCommand(paths runtimePaths, args []string) error {
 	for _, event := range events {
 		fmt.Printf("%s\t%s\n", event.ID, event.Type)
 	}
+	return nil
+}
+
+// runAnswerCommand delivers the user's reply to a run waiting for them: the
+// coordinator receives it as a new message and continues the run.
+func runAnswerCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("answer", flag.ContinueOnError)
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	rest := flags.Args()
+	if len(rest) < 2 {
+		return fmt.Errorf("usage: collie answer <run-id> <answer...>")
+	}
+	runID := rest[0]
+	answer := strings.Join(rest[1:], " ")
+
+	var response struct {
+		Status string `json:"status"`
+	}
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs/"+runID+"/answer", map[string]string{
+		"answer": answer,
+	}, &response)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("answer failed (status %d): %s", status, strings.TrimSpace(string(raw)))
+	}
+	fmt.Printf("delivered to run %s (status %s)\n", runID, response.Status)
 	return nil
 }
 

@@ -268,8 +268,8 @@ type fakeSubmitter struct {
 	err error
 }
 
-func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (domain.TaskRun, error) {
-	return f.run, f.err
+func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (app.Submission, error) {
+	return app.Submission{Run: f.run}, f.err
 }
 
 type fakeRuns struct {

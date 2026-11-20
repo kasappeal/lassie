@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -572,6 +573,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
 		run := storeRunningRun(t, store, domain.RunRunning)
 		run.Metadata["agent_name"] = "collie-coordinator"
+		run.Metadata["role"] = "coordinator"
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save metadata: %v", err)
 		}
@@ -615,6 +617,27 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			t.Fatal("Answer() unexpected nil error")
 		}
 		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunWaitingForUser {
+			t.Errorf("run status = %q, want still waiting", run.Status)
+		}
+	})
+
+	t.Run("direct runs cannot be resumed by answer", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, &fakeMessenger{})
+		run := storeRunningRun(t, store, domain.RunWaitingForUser)
+		run.Metadata["agent_name"] = "collie-direct"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save metadata: %v", err)
+		}
+
+		if err := svc.Answer(ctx, "run-1", "Approach B"); err == nil || !strings.Contains(err.Error(), "not coordinated") {
+			t.Fatalf("Answer() error = %v, want the not-coordinated guard", err)
+		}
+		run, err := store.GetTaskRun(ctx, "run-1")
 		if err != nil {
 			t.Fatalf("GetTaskRun(): %v", err)
 		}

@@ -62,36 +62,64 @@ func defaultNewID() string {
 	return id.String()
 }
 
+// Submission is the created run plus anything the developer should know
+// that does not belong in the ledger, such as allowlist warnings.
+type Submission struct {
+	Run      domain.TaskRun
+	Warnings []string
+}
+
 // Submit resolves the workflow, prepares the execution environment declared by
-// the project's worktree mode, and stores the run. The worktree is created
-// during submission so the run starts from the captured base commit.
-func (s RunSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (domain.TaskRun, error) {
+// the project's worktree mode, and stores the run. An empty workflow name is
+// a coordinated run: no workflow is selected, the run's coordinator triages
+// among the project's allowlisted workflows. The worktree is created during
+// submission so the run starts from the captured base commit.
+func (s RunSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (Submission, error) {
 	if taskInput == "" {
-		return domain.TaskRun{}, fmt.Errorf("task input is required")
+		return Submission{}, fmt.Errorf("task input is required")
 	}
 
 	configured, ok := s.projects.Projects[project]
 	if !ok {
-		return domain.TaskRun{}, fmt.Errorf("%w: %q", ErrProjectNotFound, project)
+		return Submission{}, fmt.Errorf("%w: %q", ErrProjectNotFound, project)
 	}
 
-	snapshot, err := s.workflows.Resolve(workflowName)
-	if err != nil {
-		return domain.TaskRun{}, err
+	warnings := []string(nil)
+	snapshot := domain.WorkflowSnapshot{}
+	if workflowName != "" {
+		resolved, err := s.workflows.Resolve(workflowName)
+		if err != nil {
+			return Submission{}, err
+		}
+		snapshot = resolved
+		if len(configured.Workflows) > 0 {
+			allowlisted := false
+			for _, candidate := range configured.Workflows {
+				if candidate == workflowName {
+					allowlisted = true
+					break
+				}
+			}
+			if !allowlisted {
+				warnings = append(warnings, fmt.Sprintf(
+					"workflow %q is not in project %q's allowlist; the project coordinator will not triage it",
+					workflowName, project))
+			}
+		}
 	}
 
 	runID := s.newID()
 	worktree, worktreeInfo, err := s.prepareWorktree(ctx, configured, runID)
 	if err != nil {
-		return domain.TaskRun{}, err
+		return Submission{}, err
 	}
 	if !worktree {
 		active, err := s.repos.HasActiveTaskRun(ctx, project)
 		if err != nil {
-			return domain.TaskRun{}, err
+			return Submission{}, err
 		}
 		if active {
-			return domain.TaskRun{}, fmt.Errorf(
+			return Submission{}, fmt.Errorf(
 				"%w: %q runs directly in its path, so only one run at a time is possible",
 				ErrProjectActiveRun, project,
 			)
@@ -133,7 +161,7 @@ func (s RunSubmitter) Submit(ctx context.Context, project, workflowName, taskInp
 		BaseCommit: baseCommit,
 	})
 	if err != nil {
-		return domain.TaskRun{}, fmt.Errorf("encode run created event: %w", err)
+		return Submission{}, fmt.Errorf("encode run created event: %w", err)
 	}
 	event := domain.Event{
 		ID:        s.newID(),
@@ -144,9 +172,9 @@ func (s RunSubmitter) Submit(ctx context.Context, project, workflowName, taskInp
 	}
 
 	if err := s.repos.CreateTaskRun(ctx, run, event); err != nil {
-		return domain.TaskRun{}, fmt.Errorf("store run: %w", err)
+		return Submission{}, fmt.Errorf("store run: %w", err)
 	}
-	return run, nil
+	return Submission{Run: run, Warnings: warnings}, nil
 }
 
 // prepareWorktree applies the project's worktree mode. It reports whether the

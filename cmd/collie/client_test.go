@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+
+	"github.com/kasappeal/Collie/internal/app"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -119,7 +121,22 @@ func TestClientOverUnixSocket(t *testing.T) {
 	if _, err := os.Stat(socket); err != nil {
 		t.Errorf("socket disappeared: %v", err)
 	}
-	_ = fmt.Sprint()
+
+	// The answer flow: a waiting run receives the user's reply.
+	var answered struct {
+		Status string `json:"status"`
+	}
+	status, _, err = client.do(http.MethodPost, "/v1/runs/run-1/answer", map[string]string{
+		"answer": "Approach B",
+	}, &answered)
+	if err != nil {
+		t.Fatalf("answer request: %v", err)
+	}
+	// The fake coordinator is absent in this server, so the endpoint must
+	// say so instead of pretending.
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("answer response = status %d, want 503 without a coordinator", status)
+	}
 }
 
 type fakeSubmitter struct {
@@ -127,8 +144,8 @@ type fakeSubmitter struct {
 	err error
 }
 
-func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (domain.TaskRun, error) {
-	return f.run, f.err
+func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (app.Submission, error) {
+	return app.Submission{Run: f.run}, f.err
 }
 
 type fakeRuns struct {

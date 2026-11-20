@@ -48,6 +48,8 @@ func dispatch(args []string) error {
 		return runRunCommand(paths, rest)
 	case "events":
 		return runEventsCommand(paths, rest)
+	case "answer":
+		return runAnswerCommand(paths, rest)
 	default:
 		return fmt.Errorf("unknown command %q", command)
 	}

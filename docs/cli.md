@@ -45,25 +45,34 @@ collie down        # SIGTERM via the pid file, waits for the drain to finish
 
 ```bash
 cd /path/to/registered/project
-collie run quick-fix "Fix the validation error in the sidebar"
+collie run "Fix the validation error in the sidebar"    # coordinated: the manager triages
+collie run -w quick-fix "Fix the validation error"      # direct: skip the manager
 collie status <run-id>
 collie events <run-id>
 collie attach <run-id> [--takeover]
+collie answer <run-id> "Approach B"                     # resume a waiting coordinated run
 ```
 
-### `collie run <workflow> [task input...]`
+### `collie run [-w <workflow>] [task input...]`
 
-Submits a run. Flags:
+Submits a run. Two invocation shapes:
 
-- `--project <name>` — run against a registered project other than the one
-  containing the current directory. By default Collie infers the project from
-  the working directory (longest matching registered path wins).
-- `--json` — print the raw API response.
+- **Coordinated** (no `-w`): the run is created with no workflow; the
+  project's coordinator (see [coordinator](coordinator.md)) is spawned,
+  loads its briefing, and triages among the project's allowlisted
+  workflows. This is the default.
+- **Direct** (`-w <workflow>` / `--workflow=<name>`): the workflow is known
+  at submission and the run executes it step by step with no coordinator. A
+  workflow outside the project's allowlist still runs, but submission prints
+  a warning.
 
-The task input is all remaining words joined with spaces and becomes the run's
-input, rendered into every step prompt that references `{{ task.input }}`.
-Submission validates the project and workflow and creates the run in state
-`queued`; the scheduler claims it as capacity allows (`limits.max_parallel_runs`).
+Flags: `--project <name>` (run against a registered project other than the
+one containing the current directory), `--json` (raw API response). The task
+input is all remaining words joined with spaces and becomes the run's input,
+rendered into every step prompt that references `{{ task.input }}`.
+Submission validates the project (and workflow, for direct runs) and creates
+the run in state `queued`; the scheduler claims it as capacity allows
+(`limits.max_parallel_runs`).
 
 ### Run states
 
@@ -79,9 +88,11 @@ queued ─▶ running ─▶ succeeded
   agent is blocked, its session is gone, or no valid structured result was
   produced. It never times out into a guess. Use `collie events <run-id>` to
   see the `run_needs_user` reason.
-- **Currently there is no command to move a `waiting_for_user` run forward** —
-  it stays there until it is resolved by hand or the workflow is re-run. This
-  is the main known gap in the client surface.
+- **Resuming a `waiting_for_user` run**: coordinated runs resume through
+  `collie answer <run-id> <answer>` — the reply is delivered to the
+  coordinator as a new message and the run continues. Direct runs cannot be
+  resumed this way yet (their executor is no longer watching); the remedy is
+  a new run.
 
 ### `collie attach <run-id>`
 
@@ -117,9 +128,19 @@ curl --unix-socket "$XDG_RUNTIME_DIR/collie/collie.sock" http://localhost/v1/run
 GET  /v1/health            service liveness
 GET  /v1/projects          registered projects
 GET  /v1/workflows         available workflows
-POST /v1/runs              {"project", "workflow", "input"} → 201 with the run
+POST /v1/runs              {"project", "workflow"?, "input"} → 201 with the run
+                           (empty workflow = coordinated run)
 GET  /v1/runs/{id}         run header + steps (+ execution metadata)
 GET  /v1/runs/{id}/events  the event history
+
+Coordinator control (see [coordinator.md](coordinator.md) for the contract):
+GET  /v1/runs/{id}/briefing             run facts + catalog + event history
+POST /v1/runs/{id}/workflow             triage (once, running, allowlisted)
+POST /v1/runs/{id}/steps/{step}/start   {"prompt"} spawns + briefs the worker
+GET  /v1/runs/{id}/steps/{step}/wait    long-poll until the worker settles
+POST /v1/runs/{id}/steps/{step}/report  {"status", "summary"} judgment
+POST /v1/runs/{id}/user-request         {"question"} the manager door
+POST /v1/runs/{id}/answer               {"answer"} the user's reply
 ```
 
 Errors surface as HTTP statuses with a JSON message; validation failures

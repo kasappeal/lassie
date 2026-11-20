@@ -407,6 +407,13 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 	if run.Status != domain.RunWaitingForUser {
 		return fmt.Errorf("%w: status %q", ErrRunNotWaiting, run.Status)
 	}
+	// Only coordinated runs can resume by answer: their supervision lives in
+	// the executor goroutine that is still watching the coordinator session.
+	// A direct run's executor has already returned, so resuming it would
+	// leave a running run nobody observes.
+	if run.Metadata["role"] != "coordinator" {
+		return fmt.Errorf("run %s is not coordinated; direct runs cannot be resumed by answer (re-run the task)", run.ID)
+	}
 
 	if s.messenger == nil {
 		return fmt.Errorf("no agent messenger configured")
