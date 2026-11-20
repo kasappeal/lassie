@@ -16,9 +16,44 @@ func main() {
 	}
 }
 
+const helpText = `Collie is a self-hosted software factory control plane.
+
+Usage:
+  collie <command> [arguments]
+
+Service lifecycle:
+  serve                          run the service in this terminal (used by up)
+  up [-d]                        start the service; -d spawns it detached
+  down                           stop the service and wait for the drain
+
+Runs:
+  run [-w <workflow>] [--project <name>] <task input...>
+                                 submit a task: coordinated by default, -w goes
+                                 directly to a workflow
+  status <run-id> [--json]       run header, steps, and metadata
+  events <run-id> [--json]       the append-only event history
+  attach <run-id> [--takeover]   step into the run's agent session
+  answer <run-id> <reply...>     resume a waiting coordinated run
+  cancel <run-id>                stop a queued, running, or waiting run
+
+Catalog:
+  projects [--json]              registered projects
+  workflows [--json]             available workflows
+
+Coordinator control (driven by coordinator sessions, useful for debugging):
+  coordinator select-workflow|start-step|wait-step|report-step|request-user
+                                 [flags] — every subcommand takes --run <id>
+
+Configuration and workflows live under $XDG_CONFIG_HOME/collie; state,
+artifacts, and worktrees under $XDG_DATA_HOME/collie. See docs/ in the
+repository for the full reference.`
+
+// dispatch routes one invocation. Commands that need the runtime paths get
+// them resolved once; help needs nothing.
 func dispatch(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("usage: collie <serve|up|down|status|attach|projects|workflows|run|events> [arguments]")
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		fmt.Println(helpText)
+		return nil
 	}
 
 	command, rest := args[0], args[1:]
@@ -55,7 +90,7 @@ func dispatch(args []string) error {
 	case "coordinator":
 		return runCoordinatorCommand(paths, rest)
 	default:
-		return fmt.Errorf("unknown command %q", command)
+		return fmt.Errorf("unknown command %q\nrun `collie help` for the command list", command)
 	}
 }
 
