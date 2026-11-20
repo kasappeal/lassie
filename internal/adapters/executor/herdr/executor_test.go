@@ -649,3 +649,124 @@ func (f fakeCatalog) List() ([]string, error) {
 	}
 	return names, nil
 }
+
+func TestExecutorSessionSettings(t *testing.T) {
+	ctx := context.Background()
+
+	// A two-step run whose second step wants a different model: the first
+	// step launches the plain session, the second splits into a variant.
+	twoStepRun := func(t *testing.T, store *sqlite.Store) domain.TaskRun {
+		t.Helper()
+		createdAt := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+		run := domain.TaskRun{
+			ID:       "run-1",
+			Task:     domain.Task{ID: "task-1", Input: "the validation error", CreatedAt: createdAt},
+			Project:  "demo",
+			Metadata: map[string]string{},
+			Workflow: domain.WorkflowSnapshot{
+				Version: 1, Name: "two-model",
+				Steps: []domain.WorkflowStep{
+					{ID: "first", Type: domain.StepTypeAgent, Prompt: "First"},
+					{ID: "second", Type: domain.StepTypeAgent, Prompt: "Second", Model: "opencode-go/kimi-k3.1-pro", Thinking: "high"},
+				},
+			},
+			Status:    domain.RunRunning,
+			CreatedAt: createdAt,
+			Steps: []domain.StepRun{
+				{ID: "step-1", RunID: "run-1", StepID: "first", Status: domain.StepPending},
+				{ID: "step-2", RunID: "run-1", StepID: "second", Status: domain.StepPending},
+			},
+		}
+		if err := store.CreateTaskRun(ctx, run, domain.Event{
+			ID: "event-1", TaskRunID: run.ID, Type: "run_created", CreatedAt: createdAt,
+		}); err != nil {
+			t.Fatalf("create run: %v", err)
+		}
+		return run
+	}
+
+	sessionCanned := func(pane string) []response {
+		return []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
+			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"},"root_pane":{"pane_id":"w5B:p1"}}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"` + pane + `"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+		}
+	}
+	promptDone := promptResponse("done")
+	readOut := transcriptResponse("Finished the step.")
+
+	t.Run("a step's model and thinking launch the session", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newExecutorRun(t, store, nil)
+		run.Workflow.Steps[0].Model = "opencode-go/kimi-k3.1-pro"
+		run.Workflow.Steps[0].Thinking = "high"
+
+		runner := &fakeRunner{responses: append(append([]response{}, sessionCanned("w5B:t1")...), promptDone, readOut)}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "collie")
+
+		if _, err := executor.Execute(ctx, run, "/worktree"); err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+
+		startCall := runner.calls[3]
+		if !containsAll(startCall.args, []string{"--", "--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}) {
+			t.Errorf("agent start args = %v, want the launch settings", startCall.args)
+		}
+		stored, err := store.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if stored.Metadata["session_model"] != "opencode-go/kimi-k3.1-pro" || stored.Metadata["session_thinking"] != "high" {
+			t.Errorf("metadata = %v, want the persisted session settings", stored.Metadata)
+		}
+	})
+
+	t.Run("a settings change splits the session", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := twoStepRun(t, store)
+
+		runner := &fakeRunner{responses: append(append(append([]response{},
+			sessionCanned("w5B:t1")...), promptDone, readOut),
+			append(sessionCanned("w5B:t9"), promptDone, readOut)...)}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "collie")
+
+		outcome, err := executor.Execute(ctx, run, "/worktree")
+		if err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		if len(outcome.Steps) != 2 {
+			t.Fatalf("outcome = %+v, want both steps", outcome)
+		}
+
+		firstStart := runner.calls[3]
+		if containsAll(firstStart.args, []string{"--model"}) {
+			t.Errorf("first session args = %v, want no launch settings", firstStart.args)
+		}
+		secondStart := runner.calls[9]
+		if !containsAll(secondStart.args, []string{"--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}) {
+			t.Errorf("second session args = %v, want the launch settings", secondStart.args)
+		}
+		if secondStart.args[2] != "collie-run1-s2" {
+			t.Errorf("split agent name = %q, want the session variant", secondStart.args[2])
+		}
+
+		stored, err := store.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if stored.Metadata["agent_name"] != "collie-run1-s2" || stored.Metadata["session_count"] != "2" {
+			t.Errorf("metadata = %v, want the split session recorded", stored.Metadata)
+		}
+	})
+}

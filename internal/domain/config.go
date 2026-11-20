@@ -43,6 +43,7 @@ type Defaults struct {
 type CoordinatorDefaults struct {
 	Harness   string
 	Model     string
+	Thinking  string
 	MaxDeaths int
 }
 
@@ -57,6 +58,7 @@ type Coordinator struct {
 	PromptFile string
 	Harness    string
 	Model      string
+	Thinking   string
 	MaxDeaths  int
 }
 

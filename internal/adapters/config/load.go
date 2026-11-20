@@ -17,6 +17,7 @@ type fileLimits struct {
 type fileCoordinatorDefaults struct {
 	Harness   string `yaml:"harness"`
 	Model     string `yaml:"model"`
+	Thinking  string `yaml:"thinking"`
 	MaxDeaths *int   `yaml:"max_deaths"`
 }
 
@@ -33,6 +34,7 @@ type fileCoordinator struct {
 	PromptFile string `yaml:"prompt_file"`
 	Harness    string `yaml:"harness"`
 	Model      string `yaml:"model"`
+	Thinking   string `yaml:"thinking"`
 	MaxDeaths  *int   `yaml:"max_deaths"`
 }
 
@@ -94,12 +96,17 @@ func (raw fileConfig) domainConfig() domain.Config {
 		if model == "" {
 			model = coordinatorDefaults.Model
 		}
+		thinking := coordinator.Thinking
+		if thinking == "" {
+			thinking = coordinatorDefaults.Thinking
+		}
 		coordinators[id] = domain.Coordinator{
 			ID:         id,
 			Prompt:     coordinator.Prompt,
 			PromptFile: coordinator.PromptFile,
 			Harness:    harness,
 			Model:      model,
+			Thinking:   thinking,
 			MaxDeaths:  maxDeaths,
 		}
 	}

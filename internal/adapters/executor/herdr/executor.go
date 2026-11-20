@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,15 +61,18 @@ func (e Executor) Execute(ctx context.Context, run domain.TaskRun, runDir string
 		return e.coordinateRun(ctx, run, runDir)
 	}
 
-	session, err := e.session(ctx, run, runDir)
-	if err != nil {
-		return app.ExecutionOutcome{}, err
-	}
-
 	outcome := app.ExecutionOutcome{}
 	for position := run.CurrentStep; position < len(run.Steps); position++ {
 		step := &run.Steps[position]
 		definition := e.stepDefinition(run, step.StepID)
+
+		// The session matches the step's harness settings: a model or
+		// thinking change splits the conversation, because a running pi
+		// session cannot be retuned remotely.
+		session, err := e.session(ctx, run, runDir, definition)
+		if err != nil {
+			return app.ExecutionOutcome{}, err
+		}
 
 		stepOutcome, needsUser, err := e.executeStep(ctx, run, session, definition)
 		if err != nil {
@@ -84,12 +88,40 @@ func (e Executor) Execute(ctx context.Context, run domain.TaskRun, runDir string
 	return outcome, nil
 }
 
-// session reuses a persisted Herdr session when the run already has one, or
-// creates the project workspace, the tab, and the pi agent and persists their
-// identifiers before the first prompt ever is sent.
-func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string) (sessionInfo, error) {
-	if agentName, ok := run.Metadata["agent_name"]; ok && agentName != "" {
-		return sessionInfo{agentName: agentName, reused: true}, nil
+// session reuses the persisted Herdr session when it matches the step's
+// harness settings, or creates a fresh one: the workspace, the tab, and the
+// pi agent, launched through the harness adapter. Identifiers and settings
+// are persisted before the first prompt ever is sent.
+func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string, definition domain.WorkflowStep) (sessionInfo, error) {
+	if run.Metadata == nil {
+		run.Metadata = map[string]string{}
+	}
+	model, thinking := e.stepSettings(definition)
+	if agentName, ok := run.Metadata["agent_name"]; ok && agentName != "" &&
+		run.Metadata["session_model"] == model && run.Metadata["session_thinking"] == thinking {
+		return sessionInfo{agentName: agentName, reused: true, model: model, thinking: thinking}, nil
+	}
+
+	launchArgs, err := HarnessLaunchArgs("pi", model, thinking)
+	if err != nil {
+		return sessionInfo{}, fmt.Errorf("resolve launch settings for step %q: %w", definition.ID, err)
+	}
+
+	// Split sessions need their own agent name while the previous session's
+	// agent may still be alive: names are unique among live agents.
+	sessionCount := 0
+	if count := run.Metadata["session_count"]; count != "" {
+		sessionCount, _ = strconv.Atoi(count)
+	}
+	sessionCount++
+	run.Metadata["session_count"] = strconv.Itoa(sessionCount)
+	agentName := agentNameFor(run.ID)
+	if sessionCount > 1 {
+		digits := strings.ReplaceAll(run.ID, "-", "")
+		if len(digits) > 20 {
+			digits = digits[:20]
+		}
+		agentName = "collie-" + digits + fmt.Sprintf("-s%d", sessionCount)
 	}
 
 	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
@@ -104,20 +136,23 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 		return sessionInfo{}, fmt.Errorf("create tab for run %q: %w", run.ID, err)
 	}
 
-	agentName := agentNameFor(run.ID)
-	if err := e.client.StartAgent(ctx, agentName, paneID, nil); err != nil {
+	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
 
 	// The identifiers survive restarts, so a crashed run can always be
-	// attached to; prompts are never replayed.
+	// attached to; prompts are never replayed. The session settings ride
+	// along, so a later step with different settings knows to split.
 	run.Metadata = map[string]string{
-		"executor":     "herdr",
-		"workspace_id": workspace.ID,
-		"agent_name":   agentName,
+		"executor":         "herdr",
+		"workspace_id":     workspace.ID,
+		"agent_name":       agentName,
+		"session_model":    model,
+		"session_thinking": thinking,
+		"session_count":    strconv.Itoa(sessionCount),
 	}
 	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
-		ID:        "execution-" + run.ID,
+		ID:        fmt.Sprintf("session-%s-%d", run.ID, sessionCount),
 		TaskRunID: run.ID,
 		Type:      "execution_started",
 		Data:      []byte(`{}`),
@@ -199,6 +234,16 @@ func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.Workf
 	return domain.WorkflowStep{ID: stepID}
 }
 
+// stepSettings resolves a step's harness settings: the step's own values,
+// with the configured default model as fallback. Thinking has no default.
+func (e Executor) stepSettings(definition domain.WorkflowStep) (string, string) {
+	model := definition.Model
+	if model == "" {
+		model = e.projects.Defaults.Model
+	}
+	return model, definition.Thinking
+}
+
 func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
 	summaries := map[string]string{}
 	for _, step := range run.Steps {
@@ -249,6 +294,10 @@ func TranscriptSummary(transcript string) string {
 type sessionInfo struct {
 	agentName string
 	reused    bool
+	// model and thinking are the settings this session was launched with;
+	// empty strings mean the harness defaults.
+	model    string
+	thinking string
 }
 
 // coordinatorBriefing assembles one coordinator message: the protocol with
@@ -489,7 +538,11 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 		return sessionInfo{}, err
 	}
 	agentName := coordinatorAgentName(run.ID, 0)
-	if err := e.client.StartAgent(ctx, agentName, paneID, nil); err != nil {
+	launchArgs, err := e.coordinatorLaunchArgs(run)
+	if err != nil {
+		return sessionInfo{}, err
+	}
+	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
@@ -519,7 +572,11 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 		return sessionInfo{}, err
 	}
 	agentName := coordinatorAgentName(run.ID, deaths)
-	if err := e.client.StartAgent(ctx, agentName, paneID, nil); err != nil {
+	launchArgs, err := e.coordinatorLaunchArgs(run)
+	if err != nil {
+		return sessionInfo{}, err
+	}
+	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
@@ -539,6 +596,18 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 		return sessionInfo{}, fmt.Errorf("persist coordinator replacement: %w", err)
 	}
 	return sessionInfo{agentName: agentName}, nil
+}
+
+// coordinatorLaunchArgs resolves the referenced coordinator's harness
+// settings; the built-in persona runs on the configured defaults.
+func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
+	model, thinking := e.projects.Defaults.Coordinator.Model, e.projects.Defaults.Coordinator.Thinking
+	if project, ok := e.projects.Projects[run.Project]; ok && project.Coordinator != "" {
+		if coordinator, ok := e.projects.Coordinators[project.Coordinator]; ok {
+			model, thinking = coordinator.Model, coordinator.Thinking
+		}
+	}
+	return HarnessLaunchArgs("pi", model, thinking)
 }
 
 // CoordinatorReplacedEvent records a coordinator death in the ledger.
