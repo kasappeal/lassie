@@ -1,157 +1,123 @@
 # Collie
 
-Collie is a developer-focused, self-hosted software factory control plane. Each developer defines workflows while keeping their preferred agent harness: Collie orchestrates tasks, runs, and execution, and drives coding agents through the interactive tools you already use (pi through Herdr today).
+**A self-hosted software factory for developers who already have a favorite coding agent.**
+
+Collie turns your terminal into an engineering department: describe a task, and a **coordinator** — a coding-agent session acting as the engineering manager — picks the right plan from your workflow library, briefs worker agents to do the work in isolated git worktrees, verifies what they produced, and reports back. You watch it happen live in your terminal, step in when you want to, and integrate the results when you're satisfied.
+
+You keep the agents you already use. Collie is the manager, the ledger, and the floor plan.
+
+```bash
+collie run "Fix the count of changes: it only shows the number of programs
+that changed, not the total number of changes detected"
+```
+
+That single command spawns an engineering manager that reads the task, chooses a workflow, and delegates — while you watch it think, delegate, and verify, in your own terminal.
+
+## Why
+
+Coding agents are brilliant workers and terrible employees: they forget the plan, skip verification, and never file a report. Collie gives them an employer:
+
+- **A workflow library you author** — each workflow declares its steps and their intent. The coordinator triages your task against the descriptions and picks the right plan.
+- **Isolation by default** — every run happens in its own git worktree created from the project's committed HEAD. Your checkout is never touched; integrating a run's result is always your decision.
+- **A ledger that never lies** — every decision, spawn, report, and human answer is an event in an append-only history. Ask any run "what happened and why" and read the answer.
+- **Judgment where it belongs** — the LLM coordinator decides *how* to brief and whether work is done; deterministic Collie code owns the state machine, the capacity limits, and the crash recovery. A coordinator that dies is replaced by one briefed from the ledger — the event log is the manager's memory.
+- **No special privileges for agents** — workers never write report files or run privileged commands; Collie reads their own final words from the session transcript and writes the durable record itself. Guardrailed harnesses work exactly like unrestricted ones.
+- **Human in the loop, only when needed** — when a coordinator is blocked or wants a decision, the run waits for you. `collie attach` drops you into any session; `collie answer` resumes the run with your reply.
 
 ## How it works
 
-- A background service owns all state: SQLite for tasks, runs, steps, and an append-only event history.
-- Developers talk to it with a thin CLI over a Unix socket.
-- `collie run "<task>"` spawns a **coordinator** — a coding-agent session that acts as the engineering manager: it picks the workflow (triage), spawns a worker agent per step in its own git worktree, verifies the work, and reports the outcome. Collie owns the state machine and the ledger; the coordinator owns judgment. Every decision lands in the event log.
-- `collie run -w <workflow> "<task>"` executes a workflow directly, step by step, without a coordinator.
-- Execution runs through a pluggable executor per environment: `fake` (deterministic, for testing the machinery) and `herdr` (real pi sessions today; the port keeps the door open for other environments).
-- Agents never need filesystem permissions for reporting: the executor reads each agent's transcript through the environment's CLI — the agent's own final words are the step summary, and the durable `result-<step>.json` artifact is written by Collie.
-
-## Usage
-
-Build the binary and point it at a scratch environment (the script is a local development helper and is not part of the repository):
-
-```bash
-eval "$(bash scripts/collie-env.sh /tmp/collie-env /path/to/your/git/project)"
+```
+                    ┌──────────────────────────── Collie (the employer) ────────────────────────────┐
+ user ──collie run──▶  ledger (state machine + events)   floor (worktrees, workspaces, sessions)     │
+                    │         ▲ validate & log                    ▲                                  │
+                    │         │                                   │                                  │
+                    │  ┌──────┴──────── coordinator ───────────────┴──────┐                          │
+                    │  │  (a harness instance, one per run)               │                          │
+                    │  │  triage → brief → wait → verify → report         │                          │
+                    │  └───────────────────────────────────────────────────┘                          │
+                    │         ▲ spawns & watches workers through                                       │
+                    │         │ the executor port                                                      │
+                    │  ┌──────┴───────────────────────────┐                                            │
+                    │  │ executor per environment:        │   ← swap Herdr for anything else here      │
+                    │  │   Herdr + pi (today)             │                                            │
+                    │  └──────────────────────────────────┘                                            │
+                    └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Manually, the same effect is: `go build -o <dir>/collie ./cmd/collie`, then export `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_RUNTIME_DIR` pointing at your development roots, and put the binary's directory on `PATH`.
+- A background **service** owns all state (SQLite: runs, steps, events) and talks to agents through an **executor port**. Today's executor drives [Herdr](https://herdr.dev) and [pi](https://github.com/badlogic/pi-mono); the port is the seam for other environments.
+- A thin **CLI** over a Unix socket is the only interface you touch: `collie run`, `status`, `events`, `attach`, `answer`, `cancel`.
+- **Per-step model and thinking level** are part of the workflow schema; sessions are launched with the right harness flags and split cleanly when a step needs a different model.
 
-Full reference documentation lives in [docs/configuration.md](docs/configuration.md) (config files and workflows) and [docs/cli.md](docs/cli.md) (CLI and HTTP API).
+## Quick start
 
-### Configuration
+Requirements: a Linux machine, Go (the version in [`go.mod`](go.mod)), `git`, and [Herdr](https://herdr.dev) with [pi](https://github.com/badlogic/pi-mono) for real execution.
 
-`$XDG_CONFIG_HOME/collie/config.yaml` (the scaffolding script creates a template):
+```bash
+# build and install
+go build -o ~/.local/bin/collie ./cmd/collie
 
-```yaml
+# describe your factory: projects, defaults, workflow allowlists
+mkdir -p ~/.config/collie/workflows
+cat > ~/.config/collie/config.yaml <<'EOF'
 version: 1
 
 limits:
   max_parallel_runs: 2
 
 defaults:
-  executor: herdr   # fake | herdr; fake is the default until you opt in
+  executor: herdr
 
 projects:
-  programaselectorales.es:
-    path: /home/kas/Projects/programaselectorales.es
-```
+  my-project:
+    path: /home/you/Projects/my-project
+    workflows: [quick-fix]
+EOF
 
-Project paths must be absolute. The optional `worktree` setting controls where a run executes: unset means automatic (git repositories run in their own worktree, projects without git run directly in their path), `false` runs directly in the path, `true` requires a git repository. Collie never resets or checks out an existing worktree, so manual changes are never overwritten.
-
-### Workflows
-
-`$XDG_CONFIG_HOME/collie/workflows/<name>.yaml`, the file name being the workflow name. The `description` is load-bearing: it is what the coordinator triages on, so write it for an LLM choosing between plans:
-
-```yaml
+# your first workflow: one focused worker, then a verification pass
+cat > ~/.config/collie/workflows/quick-fix.yaml <<'EOF'
 version: 1
 name: quick-fix
-
+description: 'Fix a small, well-understood problem with one focused change and a verification pass.'
 steps:
   - id: implement
     type: agent
-    prompt: Fix {{ task.input }}
+    prompt: |
+      Fix the following problem: {{ task.input }}
+EOF
+
+# start the factory
+collie up -d
+
+# describe a task and watch the manager work
+cd /home/you/Projects/my-project
+collie run "Fix the off-by-one in the pagination"
 ```
 
-Prompts may reference `{{ task.input }}`, `{{ project.name }}`, and `{{ steps.<id>.summary }}` for previous steps. `prompt_file` is supported and resolved when the run is created (the run keeps an immutable snapshot; later edits only affect new runs). In coordinated runs the coordinator sees each step's rendered prompt and adapts it into the worker briefing. Per-step `model`, review gates, command steps, and approvals are the next milestone.
+`collie run` takes the coordinator session over into your terminal. Detach any time — the run continues under the service's supervision, and `collie attach <run-id>` puts you back in.
 
-### Driving runs
+## The command surface
 
 ```bash
-collie up -d                                   # start the service (up stays in the foreground)
-collie projects                                # registered projects
-collie workflows                               # available workflows
-cd <registered-project> && collie run "Fix the validation error"    # coordinated: the manager triages
-collie run -w quick-fix "Fix the validation error"                  # direct: skip the manager
-collie status <run-id>                         # queued → running → succeeded/failed/waiting_for_user/cancelled
-collie events <run-id>                         # full event history — the coordinator's decision trail
-collie attach <run-id> [--takeover]            # step into the run's agent session
-collie answer <run-id> "Approach B"            # resume a waiting coordinated run
-collie cancel <run-id>                         # stop a queued, running, or waiting run
-collie down                                    # SIGTERM via pidfile, bounded drain
+collie run [-w <workflow>] <task input...>   # coordinated by default; -w is the direct escape hatch
+collie status <run-id>                       # state, steps, metadata
+collie events <run-id>                       # the full decision trail
+collie attach <run-id> [--takeover]          # step into any session
+collie answer <run-id> <reply...>            # resume a run that waits for you
+collie cancel <run-id>                       # stop a run
+collie down                                  # shut the factory (bounded drain, nothing hangs)
+collie help                                  # everything, with flags
 ```
 
-A coordinated run: the coordinator loads its briefing (task, workflow catalog with descriptions, step intents, event history — all injected into its prompt), selects the workflow, spawns a worker per step, waits, verifies the diff, and reports. If it dies or stalls, a fresh coordinator is briefed from the event history (a handoff, capped by `max_deaths`); when it needs you, the run waits and `collie answer` continues it. See [docs/coordinator.md](docs/coordinator.md) for the full contract.
+## Status
 
-With `executor: herdr`, submitting a run creates (or finds) a Herdr workspace named `collie/<project>`: the coordinator works in the workspace's first tab, each worker gets its own tab, and the session identifiers are persisted before the first prompt is ever sent — so a crash never loses the ability to attach, and prompts are never replayed. Ambiguity (a blocked agent, an empty transcript) sends the run to `waiting_for_user` with a tagged `run_needs_user` event instead of a guess; only infrastructure failures fail runs.
+Collie is young, single-user, and local-first. It is already driving real changes on real projects — including, recursively, its own — but expect rough edges, and expect the workflow authoring surface to grow. The [docs](docs/) are the source of truth for how it behaves today:
 
-## Development setup
+- [Glossary](docs/glossary.md) — the vocabulary
+- [Architecture](docs/architecture.md) — how it works, layer by layer
+- [Configuration](docs/configuration.md) — projects, coordinators, workflows
+- [CLI reference](docs/cli.md) — every command and flag
+- [HTTP API](docs/http-api.md) — the socket API the CLI and coordinators use
 
-Install a Go version compatible with `go.mod` and `git` on the `PATH`. Download the module dependencies:
+## Contributing
 
-```bash
-go mod download
-```
-
-## Run tests
-
-The test suite is split in two groups.
-
-**Unit tests** are the default. They have no external software requirements beyond Go and the module dependencies. Adapters keep their external interaction behind a small interface, so unit tests provide canned responses instead of invoking the real tool:
-
-```bash
-go test ./...
-```
-
-**Integration tests** are guarded by the `//go:build integration` tag and talk to real external software. The git adapter tests, for example, run real `git` commands in temporary repositories, so they require `git` on the `PATH`:
-
-```bash
-go test -tags integration ./...
-```
-
-Run both groups:
-
-```bash
-go test ./... && go test -tags integration ./...
-```
-
-Other useful variations:
-
-```bash
-go test ./... -v                                            # individual test names and output
-go test ./... -count=1                                     # bypass the test cache
-go test ./internal/adapters/config                        # one package
-go test ./internal/app -run TestMilestoneOneWorkflowToPersistentRun -v   # one test
-go vet ./...                                              # static checks
-go vet -tags integration ./...                            # static checks including integration files
-```
-
-Tests that use `t.TempDir()` store their files in unique temporary directories. Go removes those directories automatically after each test, so no manual cleanup is required.
-
-## Make shortcuts
-
-These targets are optional shortcuts for the plain Go commands:
-
-```bash
-make unit-tests        # go test ./...
-make integration-tests # go test -tags integration ./...
-make test              # unit-tests then integration-tests
-make check             # go vet ./... && go test ./...
-```
-
-## Project layout
-
-```text
-cmd/collie/                          collie binary: service lifecycle and thin client
-internal/
-├── domain/                          Core entities, lifecycle rules, prompt rendering
-├── app/                             Use cases, ports (submission, scheduler, coordinator control)
-├── prompts/                         Embedded prompt texts (persona, protocols)
-└── adapters/
-    ├── config/                      Global YAML configuration
-    ├── workflow/                    YAML workflows, snapshots, workflow directory
-    ├── executor/
-    │   ├── fake/                    Deterministic fake executor
-    │   └── herdr/                   Herdr CLI client and pi executor
-    ├── git/                         Git inspection and run worktrees
-    ├── httpapi/                     HTTP API over a Unix socket
-    └── persistence/sqlite/          SQLite repositories and migrations
-```
-
-Dependencies point inward. Domain code does not depend on adapters or external libraries.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture, Go conventions, and verification requirements.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for the architecture rules, Go conventions, and the test discipline (unit tests by default, real-tool integration tests behind a build tag). The test suite is the contract: `make check`.

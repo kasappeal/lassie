@@ -1,0 +1,108 @@
+# HTTP API
+
+The CLI is a thin client; everything it does is a call to this API over a Unix socket, and the coordinator sessions drive the same verbs. The socket path is `$XDG_RUNTIME_DIR/collie/collie.sock`:
+
+```bash
+curl --unix-socket "$XDG_RUNTIME_DIR/collie/collie.sock" http://localhost/v1/health
+```
+
+Responses are JSON. Errors carry a message; contract violations map to 404 (missing), 409 (illegal state), 400 (malformed), 500 (infrastructure).
+
+## Run lifecycle
+
+### `POST /v1/runs`
+
+Submit a run.
+
+```json
+{"project": "my-project", "workflow": "", "input": "Fix the pagination"}
+```
+
+- `workflow` empty (or omitted): a **coordinated** run — no workflow at submission, the coordinator triages.
+- `workflow` set: a **direct** run; the workflow must exist, and outside the project allowlist only produces a warning (returned in the response).
+
+`201` with the run (id, state, steps, warnings) · `404` unknown project or workflow · `409` the project already has an active run (path-running projects allow one run at a time).
+
+### `GET /v1/runs/{id}`
+
+Run header (id, state, project, base commit, timestamps), steps with states and summaries, execution metadata (session identifiers, harness settings).
+
+### `GET /v1/runs/{id}/events`
+
+The append-only event history, ordered: every transition, spawn, triage decision, report, and human answer, with JSON payloads.
+
+### `POST /v1/runs/{id}/cancel`
+
+Stop a `queued`, `running`, or `waiting_for_user` run. Records `run_cancelled`, frees capacity; a coordinator mid-turn observes it on its next reload. `409` when the run is already settled.
+
+## Coordinator contract
+
+One verb per contract operation (see [architecture](architecture.md) for the full contract). Each is validated against the state machine and recorded as exactly one event; an illegal call never silently passes.
+
+### `POST /v1/runs/{id}/workflow`
+
+Triage — exactly once per run, only while `running`, only within the project allowlist, only for workflows that have a description.
+
+```json
+{"workflow": "quick-fix", "reason": "single-file display bug"}
+```
+
+Takes the immutable workflow snapshot, creates the step plan, records `workflow_selected` with the reason.
+
+### `POST /v1/runs/{id}/steps/{step}/start`
+
+Spawn the step's worker agent and deliver the coordinator's briefing to it.
+
+```json
+{"prompt": "your briefing for the worker"}
+```
+
+The state moves first (saved before the session exists — a crash leaves a reconcilable run, not a lost one), the session identifiers are persisted, then the briefing is delivered. Returns the session (`agent_name`, `workspace_id`). `409` when the step is not pending.
+
+### `GET /v1/runs/{id}/steps/{step}/wait`
+
+Long-poll: blocks until the step's agent settles, returns `{"step": "...", "state": "done|idle|blocked|unknown"}`. The coordinator monitors workers through this — never through the environment directly.
+
+### `POST /v1/runs/{id}/steps/{step}/report`
+
+The coordinator's judgment of a finished step.
+
+```json
+{"status": "succeeded", "summary": "what happened"}
+```
+
+Only `succeeded` and `failed` are accepted. The result artifact is written **before** any state change; a failed step fails the run; the last report settles the run as `succeeded` and frees capacity. `409` when the step never started or was already reported.
+
+### `POST /v1/runs/{id}/user-request`
+
+The manager-detected wait: the coordinator needs the human.
+
+```json
+{"question": "which approach?", "step": "implement"}
+```
+
+Run → `waiting_for_user` with a `run_needs_user` event tagged `door: "manager"`.
+
+### `POST /v1/runs/{id}/answer`
+
+The user's reply (CLI: `collie answer`).
+
+```json
+{"answer": "Approach B"}
+```
+
+Delivered to the coordinator session as a new prompt **before** the state changes — a failed delivery leaves the run waiting for a retry. On success: `user_answered`, run → `running`. Only coordinated runs can be resumed; direct runs have no supervisor to receive the answer.
+
+## Unrelated queries
+
+### `GET /v1/health`
+
+`{"status": "ok"}` — liveness for `collie up -d` and monitoring.
+
+### `GET /v1/projects`
+
+Registered projects: name, path, resolved worktree mode.
+
+### `GET /v1/workflows`
+
+Registered workflow names.

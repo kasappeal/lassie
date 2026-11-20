@@ -1,150 +1,98 @@
-# The collie CLI
+# CLI reference
 
-The `collie` binary has two halves: a **service** (`serve`, `up`, `down`) that
-owns all state, and a **thin client** (`projects`, `workflows`, `run`,
-`status`, `events`, `attach`) that talks to it over a Unix socket. The service
-is the only process that touches the database, spawns agents, or writes
-artifacts; the client only sends requests and prints answers.
+Every `collie` command and flag. The binary has two halves: a **service** (`serve`, started for you by `up`) and a thin **client** — everything else talks to the service over a Unix socket. Filesystem locations are in [configuration](configuration.md); the vocabulary in the [glossary](glossary.md).
 
-## Filesystem locations
-
-Everything derives from the standard XDG directories (see
-[configuration](configuration.md) for the config files themselves):
-
-| Content                  | Location                                      |
-| ------------------------ | --------------------------------------------- |
-| Main configuration       | `$XDG_CONFIG_HOME/collie/config.yaml`         |
-| Workflow definitions     | `$XDG_CONFIG_HOME/collie/workflows/<name>.yaml` |
-| Database (runs, events)  | `$XDG_DATA_HOME/collie/collie.db`             |
-| Run artifacts (results)  | `$XDG_DATA_HOME/collie/artifacts/<run-id>/`   |
-| Run worktrees            | `$XDG_DATA_HOME/collie/worktrees/<run-id>/`   |
-| Service log              | `$XDG_DATA_HOME/collie/collie.log`            |
-| Socket                   | `$XDG_RUNTIME_DIR/collie/collie.sock`         |
-| PID file                 | `$XDG_RUNTIME_DIR/collie/collie.pid`          |
-
-On a normal desktop these are `~/.config`, `~/.local/share`, and `/run/user/<uid>`.
-Every path changes when you redirect the XDG variables, which is how you get a
-completely separate Collie installation for testing.
+```bash
+collie help        # this list, any time (--help and -h work too)
+```
 
 ## Service lifecycle
 
-```bash
-collie up          # start the service in the foreground (Ctrl+C stops it)
-collie up -d       # start it in the background; exits once the socket answers
-collie down        # SIGTERM via the pid file, waits for the drain to finish
-```
+### `collie up [-d]`
 
-- `up` refuses to start a second instance (`collie is already running`).
-- A clean shutdown waits for in-flight work; runs mid-step settle into a
-  well-defined state and are reconciled on the next start (a run that was
-  `running` when the service died becomes `waiting_for_user` with a
-  `run_recovered` event, never silently lost).
-- Logs go to the log file above, both in foreground and background mode.
+Starts the service. The configuration is validated **before** anything spawns — a broken setup fails here with the exact reason, not in a detached child's log.
 
-## Driving runs
+- without `-d`: runs in the foreground of this terminal; Ctrl+C stops it.
+- `-d`: spawns the service detached and returns once the socket answers.
 
-```bash
-cd /path/to/registered/project
-collie run "Fix the validation error in the sidebar"    # coordinated: the manager triages
-collie run -w quick-fix "Fix the validation error"      # direct: skip the manager
-collie run --detach "Fix the validation error"          # submit and return; manager stays in Herdr
-collie status <run-id>
-collie events <run-id>
-collie attach <run-id> [--takeover]
-collie answer <run-id> "Approach B"                     # resume a waiting coordinated run
-```
+Refuses to start a second instance. On start, interrupted runs are reconciled (see `run_recovered` in the event history).
 
-### `collie run [-w <workflow>] [task input...]`
+### `collie down`
 
-Submits a run. Two invocation shapes:
+SIGTERM via the pid file, waits for the drain (bounded — a coordinator finishing its summary turn can never hold the shutdown hostage), removes the socket.
 
-- **Coordinated** (no `-w`): the run is created with no workflow; the
-  project's coordinator (see [coordinator](coordinator.md)) is spawned,
-  loads its briefing, and triages among the project's allowlisted
-  workflows. This is the default. The CLI then **takes the coordinator
-  session over into your terminal** — you watch the manager work live.
-  Detach any time and the run continues under the service's supervision
-  (`collie attach <run-id>` returns; `--detach` submits without attaching).
-- **Direct** (`-w <workflow>` / `--workflow=<name>`): the workflow is known
-  at submission and the run executes it step by step with no coordinator. A
-  workflow outside the project's allowlist still runs, but submission prints
-  a warning.
+### `collie serve`
 
-Flags: `--project <name>` (run against a registered project other than the
-one containing the current directory), `--json` (raw API response). The task
-input is all remaining words joined with spaces and becomes the run's input,
-rendered into every step prompt that references `{{ task.input }}`.
-Submission validates the project (and workflow, for direct runs) and creates
-the run in state `queued`; the scheduler claims it as capacity allows
-(`limits.max_parallel_runs`).
+Internal: the foreground service process `up` spawns. Not meant to be called directly.
 
-### Run states
+## Runs
 
-```text
-queued ─▶ running ─▶ succeeded
-                 └─▶ failed            (infrastructure errors only)
-                 └─▶ waiting_for_user ─▶ running (after resolution, future) 
-                     │
-                     └─▶ failed / cancelled
-```
+### `collie run [-w <workflow>] [--project <name>] [--detach] [--json] <task input...>`
 
-- `waiting_for_user` is the designed destination for anything ambiguous: the
-  agent is blocked, its session is gone, or no valid structured result was
-  produced. It never times out into a guess. Use `collie events <run-id>` to
-  see the `run_needs_user` reason.
-- **Resuming a `waiting_for_user` run**: coordinated runs resume through
-  `collie answer <run-id> <answer>` — the reply is delivered to the
-  coordinator as a new message and the run continues. Direct runs cannot be
-  resumed this way yet (their executor is no longer watching); the remedy is
-  a new run.
+Submits a task and (for coordinated runs) takes the coordinator session over into your terminal.
 
-### `collie attach <run-id>`
+| Flag | Meaning |
+| --- | --- |
+| `-w`, `--workflow <name>` | run this workflow directly, step by step, without a coordinator |
+| `--project <name>` | run against a registered project other than the one containing the working directory (the longest registered path containing the cwd wins by default) |
+| `--detach` | submit and return; the coordinator keeps running in its Herdr tab |
+| `--json` | print the raw API response |
 
-Connects your terminal to the run's agent session through Herdr
-(`herdr agent attach <agent-name>`). Requires the run's metadata to contain a
-session (i.e. `executor: herdr` and a started agent).
+The task input is all remaining words, joined with spaces. Submission creates the run `queued` with its worktree pinned to the committed HEAD; the scheduler claims it as capacity allows.
 
-- `--takeover` moves the session out of Herdr's window into the calling
-  terminal.
+Behavior by invocation:
+
+- **Coordinated** (no `-w`): no workflow at submission; the coordinator spawns, is briefed, and triages among the project's allowlist. The CLI waits for the coordinator session and **takes it over into this terminal** — watch the manager work live; detach any time and the run continues (re-attach with `collie attach`). A workflow outside the project allowlist cannot be triaged; direct runs may still use it with a warning.
+- **Direct** (`-w`): the workflow is known immediately; no coordinator. The run executes step by step; each step's agent is prompted directly and its own words become the step summary.
+
+### `collie status <run-id> [--json]`
+
+The run header (state, project, workflow) and the per-step table (state, error, result summary), plus the run's execution metadata (session identifiers, settings).
+
+### `collie events <run-id> [--json]`
+
+The append-only event history — the complete chronological truth: every transition, spawn, triage decision, report, and human answer, with payloads.
+
+### `collie attach <run-id> [--takeover]`
+
+Connects your terminal to the run's current agent session (for coordinated runs: the coordinator, always the latest session after splits).
+
+- `--takeover` moves the session out of Herdr's window into this terminal.
 - Fails cleanly when the run has no attachable session yet.
 
-### `collie status <run-id>` and `collie events <run-id>`
+### `collie answer <run-id> <reply...>`
 
-`status` prints the run header (state, project, workflow) and a per-step table
-(step id, state, error or result summary). `events` prints the append-only
-event history — the complete, chronological truth of what happened. Both
-accept `--json` for the raw API payload.
+Delivers your reply to a **coordinated** run in `waiting_for_user`. The reply travels to the coordinator as a new prompt ("The user answered your question: … — Continue the run"), the run returns to `running`, and a `user_answered` event is recorded. Direct runs cannot be resumed this way (their executor has returned); the remedy is a new run.
 
-### `collie projects` and `collie workflows`
+### `collie cancel <run-id>`
 
-List the registered projects (name, path) and the available workflows (name,
-description). Both accept `--json`.
+Stops a `queued`, `running`, or `waiting_for_user` run. The state change and a `run_cancelled` event are recorded immediately and capacity is freed; a coordinator still mid-turn observes the cancellation when its supervision reloads the run. Worker sessions it spawned stay open in Herdr for you to close deliberately.
 
-## HTTP API (over the Unix socket)
+## Catalog
 
-The client above is a thin wrapper; the same API is scriptable:
+### `collie projects [--json]`
+
+Registered projects: name, path, worktree mode.
+
+### `collie workflows [--json]`
+
+Available workflows: name and description.
+
+## Coordinator control
 
 ```bash
-curl --unix-socket "$XDG_RUNTIME_DIR/collie/collie.sock" http://localhost/v1/runs
+collie coordinator select-workflow --workflow <name> [--reason "..."] [--run <id>]
+collie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]
+collie coordinator wait-step --step <id> [--run <id>]
+collie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--run <id>]
+collie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]
 ```
 
-```text
-GET  /v1/health            service liveness
-GET  /v1/projects          registered projects
-GET  /v1/workflows         available workflows
-POST /v1/runs              {"project", "workflow"?, "input"} → 201 with the run
-                           (empty workflow = coordinated run)
-GET  /v1/runs/{id}         run header + steps (+ execution metadata)
-GET  /v1/runs/{id}/events  the event history
+The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$COLLIE_RUN_ID`, which coordinator sessions carry. `wait-step` is a long poll that blocks until the step's agent settles and prints its state. You normally never type these — but they are the same API, useful for debugging a live run.
 
-Coordinator control (see [coordinator.md](coordinator.md) for the contract):
-POST /v1/runs/{id}/workflow             triage (once, running, allowlisted)
-POST /v1/runs/{id}/steps/{step}/start   {"prompt"} spawns + briefs the worker
-GET  /v1/runs/{id}/steps/{step}/wait    long-poll until the worker settles
-POST /v1/runs/{id}/steps/{step}/report  {"status", "summary"} judgment
-POST /v1/runs/{id}/user-request         {"question"} the manager door
-POST /v1/runs/{id}/answer               {"answer"} the user's reply
-```
+## Global flags and conventions
 
-Errors surface as HTTP statuses with a JSON message; validation failures
-(unknown project or workflow, project already has an active run) are 4xx.
+- `help`, `--help`, `-h` print the command list.
+- Unknown commands print the error plus a pointer to `collie help`.
+- `--json` always means "print the raw API response".
+- Exit code 0 on success; errors go to stderr prefixed with `collie:`.

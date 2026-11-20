@@ -1,0 +1,79 @@
+# Glossary
+
+Collie's vocabulary, one term at a time. These names appear in the CLI, the API, the configuration, and the event log — the glossary is the contract between them.
+
+## The factory
+
+**Collie** — the control plane: a background service plus a thin CLI. It owns state, enforces the rules, and drives agents; it never does the engineering work itself.
+
+**Service** — the single background process (`collie serve`, started by `collie up`) that owns the database, spawns sessions, and answers the CLI and API. Only the service touches state.
+
+**Ledger** — the SQLite state plus the append-only event history. Every transition, spawn, report, and human answer is an event; the ledger is the only complete record of what happened and why.
+
+**Executor port** — the interface between Collie and the outside world of agent environments. One implementation per environment; today: Herdr. Swapping environments changes this layer and nothing else.
+
+**Environment** — the tool Collie drives agents through (Herdr today). Selected once at service start via `defaults.executor`.
+
+**Harness** — the agent itself: `pi` today, `claude`/`codex`/… tomorrow. The workflow schema records which harness a step wants; a **launch adapter** per harness translates settings like model and thinking level into that harness's own launch flags.
+
+## Work
+
+**Project** — a registered directory (`projects.<name>` in config.yaml) with an absolute path. Runs execute inside it — or in a worktree of it.
+
+**Workflow** — a named, versioned plan (`workflows/<name>.yaml`): ordered steps, each with an intent. Described for triage by its `description`.
+
+**Step** — one unit of a workflow. `agent` steps are done by a coding agent; `approval` and `command` steps are declared but not yet executed by any executor.
+
+**Task** — the text the developer submits with `collie run`. Rendered into step prompts as `{{ task.input }}`.
+
+**Run** — one execution of a task through a workflow: the primary object with an ID, states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history.
+
+**Snapshot** — the immutable copy of a workflow taken when a run is created, including prompt files. Later edits affect only new runs.
+
+**Direct run** — a run submitted with `-w <workflow>`: no coordinator; the executor prompts step agents directly, step by step.
+
+**Coordinated run** — a run submitted with just a task: no workflow at submission; the coordinator triages, drives the steps, and reports.
+
+## The coordinator
+
+**Coordinator** — a harness instance acting as engineering manager for one run. It triages the workflow, spawns and briefs workers, waits on them, verifies their work, and reports step outcomes. Judgment is its job; the state machine stays Collie's.
+
+**Worker / step agent** — a harness instance spawned for one step's work, briefed by the coordinator.
+
+**Persona** — the coordinator's manager text: Collie's built-in default (embedded in the binary) or a named entry from the `coordinators:` registry referenced by the project.
+
+**Briefing** — the coordinator's opening prompt: protocol (the CLI contract, with the binary path and run id already substituted), run facts (task, catalog, step intents and states, event history — injected directly, nothing fetched), and the persona.
+
+**Triage** — the coordinator's choice of workflow, recorded as a `workflow_selected` event with its reason. Allowed once, only within the project's allowlist, only for workflows that have a description.
+
+**Handoff** — what happens when a coordinator dies or stops early: a fresh coordinator is spawned and briefed from the event history ("your predecessor ended; continue where it says"). After `max_deaths` consecutive failures the run waits for the user.
+
+**Takeover** — `collie run` moving the coordinator's session into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running.
+
+## Where agents live
+
+**Workspace** — the Herdr workspace for one project (`collie/<project>`), found by label or created on demand. Home of the coordinator and the workers.
+
+**Root pane** — the first tab's pane of a workspace: the coordinator's desk. Occupied panes make replacements open their own tab instead.
+
+**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach.
+
+**Session split** — a step whose model or thinking level differs from the current session's spawns a fresh session with a variant name; a running session cannot be retuned remotely.
+
+**Attach** — connecting your terminal to a session (`collie attach`), optionally with takeover (moving it out of Herdr's window).
+
+## Rules and artifacts
+
+**Worktree** — a run's private checkout (`~/.local/share/collie/worktrees/<run-id>/`), created from the project's committed HEAD (`base_commit`) at submission. Collie never resets or checks out an existing worktree; recreating a deleted one is a human decision.
+
+**Artifact** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Collie from the agent's transcript (or the coordinator's report). Never written by agents.
+
+**Transcript** — an agent's terminal output, read through the environment CLI (`herdr agent read`). The agent's own final words are the summary; no files, no markers.
+
+**`waiting_for_user`** — the designed holding state for anything ambiguous: a blocked agent, a dead coordinator past its budget, an empty transcript. Never a guess.
+
+**Door** — where a wait came from, tagged in the `run_needs_user` event: `manager` (the coordinator asked), `agent` (the environment reported blocked), or `result` (no usable outcome).
+
+**`max_deaths`** — how many consecutively dead coordinators a run tolerates before waiting for the user. Coordinator-level setting, inheriting from the defaults.
+
+**Allowlist** — the workflows a project's coordinator may triage among (`projects.<name>.workflows`). Direct `-w` runs may use any registered workflow, with a warning when outside the list.
