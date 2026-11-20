@@ -11,6 +11,7 @@ import (
 
 	"github.com/kasappeal/Collie/internal/app"
 	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/Collie/internal/prompts"
 )
 
 // promptTimeout bounds one agent interaction. A hung agent must not hold a
@@ -223,19 +224,10 @@ func agentNameFor(runID string) string {
 	return name
 }
 
-// resultMarkerProtocol is this executor's conversation protocol: the agent
-// declares its outcome in plain text at the end of its final message. No
-// file writes, no special tooling — every harness can end a message with a
-// line, which keeps the contract guardrail-proof across pi, claude, codex,
-// and friends.
-const resultMarkerProtocol = `
-
-When you finish this step, end your final message with exactly one line:
-COLLIE-RESULT: succeeded
-or
-COLLIE-RESULT: failed
-Use succeeded when the step's goal is achieved, failed when it is not.
-Always print the line, even when blocked or unsuccessful.`
+// resultMarkerProtocol is this executor's conversation protocol, sourced
+// from internal/prompts: the agent declares its outcome in plain text at the
+// end of its final message — guardrail-proof across harnesses.
+var resultMarkerProtocol = prompts.ResultProtocol()
 
 // readTranscriptResult settles a finished step from the agent's own voice:
 // the last outcome marker names the status, the transcript tail is the
@@ -290,54 +282,16 @@ type sessionInfo struct {
 	reused    bool
 }
 
-// coordinatorProtocol is the protocol layer of the coordinator briefing:
-// code-owned, never overridable, and the only place that teaches the agent
-// how to drive Collie. It travels with every coordinator message.
-func coordinatorProtocol() string {
-	return `
-## Protocol
-
-You control the run with the collie CLI (the binary is at $COLLIE_BIN). Your
-run id is already set in $COLLIE_RUN_ID, so the commands need no arguments
-beyond what they show:
-
-$COLLIE_BIN coordinator briefing
-      Your facts: task input, project, step states, event history. Load it first.
-
-$COLLIE_BIN coordinator select-workflow <workflow> --reason "<why this plan>"
-      Once, before any step.
-
-$COLLIE_BIN coordinator start-step <step> --prompt "<your briefing for the worker>"
-      Spawns the step's agent and delivers your prompt to it.
-
-$COLLIE_BIN coordinator wait-step <step>
-      Blocks until the worker settles; prints its state. Use it to monitor
-      before judging the work.
-
-$COLLIE_BIN coordinator report-step <step> --status succeeded --summary "<what happened>"
-      Your judgment of the step. The last report finishes the run.
-      --status failed ends the run as failed; tell the user why in the summary.
-
-$COLLIE_BIN coordinator request-user "<question>"
-      The run waits for the user; you will receive the answer as a new
-      message. You can then continue.
-
-Sequence: briefing, select-workflow, then for each step in order: start-step,
-wait-step, inspect the work (read the diff, run the checks), report-step.
-The run must end through a report. Do not stop early: when you have nothing
-pending, the run is either reported or asked for.`
-}
-
 // coordinatorBriefing assembles one coordinator message: protocol, persona,
 // and the situation. Replacements and reused sessions get the handoff note,
 // because their memory is the event history, not their own.
 func (e Executor) coordinatorBriefing(persona string, handoff bool) string {
 	if handoff {
-		return coordinatorProtocol() + "\n## Handoff\n\nYour predecessor ended before the run settled." +
+		return prompts.CoordinatorProtocol() + "\n## Handoff\n\nYour predecessor ended before the run settled." +
 			" Reload the briefing through the protocol, read the event history," +
 			" and continue exactly where the history says.\n\n" + persona
 	}
-	return coordinatorProtocol() + "\n" + persona
+	return prompts.CoordinatorProtocol() + "\n" + persona
 }
 
 // coordinatorFor resolves the persona and replacement budget of a run's
