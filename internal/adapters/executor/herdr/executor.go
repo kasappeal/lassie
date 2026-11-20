@@ -105,7 +105,7 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 	}
 
 	agentName := agentNameFor(run.ID)
-	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
+	if err := e.client.StartAgent(ctx, agentName, paneID, nil); err != nil {
 		return sessionInfo{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
 
@@ -489,7 +489,7 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 		return sessionInfo{}, err
 	}
 	agentName := coordinatorAgentName(run.ID, 0)
-	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
+	if err := e.client.StartAgent(ctx, agentName, paneID, nil); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
@@ -519,7 +519,7 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 		return sessionInfo{}, err
 	}
 	agentName := coordinatorAgentName(run.ID, deaths)
-	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
+	if err := e.client.StartAgent(ctx, agentName, paneID, nil); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
@@ -583,7 +583,7 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 		return app.StepSession{}, fmt.Errorf("create tab for step %q: %w", stepID, err)
 	}
 	agentName := stepAgentName(run.ID, stepID)
-	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
+	if err := e.client.StartAgent(ctx, agentName, paneID, nil); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
 	return app.StepSession{AgentName: agentName, WorkspaceID: workspace.ID}, nil

@@ -27,11 +27,20 @@ type WorkflowStep struct {
 	Type       StepType
 	Harness    string
 	Model      string
+	Thinking   string
 	Prompt     string
 	PromptFile string
 	Title      string
 	Message    string
 	Run        string
+}
+
+// piThinkingLevels are the thinking levels pi accepts on its CLI. They live
+// here because pi is the only harness the schema admits today; the harness
+// launch adapters translate them per kind.
+var piThinkingLevels = map[string]bool{
+	"off": true, "minimal": true, "low": true, "medium": true,
+	"high": true, "xhigh": true, "max": true,
 }
 
 type WorkflowSnapshot struct {
@@ -83,21 +92,24 @@ func (w Workflow) Validate() error {
 			if step.Harness != "" && step.Harness != DefaultHarness {
 				return fmt.Errorf("step %q: unsupported harness %q", step.ID, step.Harness)
 			}
+			if step.Thinking != "" && !piThinkingLevels[step.Thinking] {
+				return fmt.Errorf("step %q: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", step.ID, step.Thinking, DefaultHarness)
+			}
 			templateText = step.Prompt
 		case StepTypeApproval:
 			if step.Title == "" {
 				return fmt.Errorf("step %q: approval title is required", step.ID)
 			}
-			if step.Harness != "" || step.Model != "" || step.Prompt != "" || step.PromptFile != "" {
-				return fmt.Errorf("step %q: harness, model, and prompts are only valid for agent steps", step.ID)
+			if step.Harness != "" || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
+				return fmt.Errorf("step %q: harness, model, thinking, and prompts are only valid for agent steps", step.ID)
 			}
 			templateText = step.Message
 		case StepTypeCommand:
 			if step.Run == "" {
 				return fmt.Errorf("step %q: command run value is required", step.ID)
 			}
-			if step.Harness != "" || step.Model != "" || step.Prompt != "" || step.PromptFile != "" {
-				return fmt.Errorf("step %q: harness, model, and prompts are only valid for agent steps", step.ID)
+			if step.Harness != "" || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
+				return fmt.Errorf("step %q: harness, model, thinking, and prompts are only valid for agent steps", step.ID)
 			}
 		default:
 			return fmt.Errorf("step %q: unsupported type %q", step.ID, step.Type)

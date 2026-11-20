@@ -15,6 +15,7 @@ type fileStep struct {
 	Type       string `yaml:"type"`
 	Harness    string `yaml:"harness"`
 	Model      string `yaml:"model"`
+	Thinking   string `yaml:"thinking"`
 	Prompt     string `yaml:"prompt"`
 	PromptFile string `yaml:"prompt_file"`
 	Title      string `yaml:"title"`
@@ -42,6 +43,7 @@ func (raw fileWorkflow) domainWorkflow() domain.Workflow {
 			Type:       domain.StepType(step.Type),
 			Harness:    step.Harness,
 			Model:      step.Model,
+			Thinking:   step.Thinking,
 			Prompt:     step.Prompt,
 			PromptFile: step.PromptFile,
 			Title:      step.Title,

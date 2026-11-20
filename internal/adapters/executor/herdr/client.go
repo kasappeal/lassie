@@ -176,10 +176,18 @@ func (c Client) CreateTab(ctx context.Context, workspaceID, cwd, label string, e
 }
 
 // StartAgent installs the pi agent in a pane that sits at its shell prompt.
-func (c Client) StartAgent(ctx context.Context, name, paneID string) error {
+// StartAgent installs a pi agent into a pane. launchArgs, when present, are
+// passed through `--` unchanged to the agent executable — the harness
+// adapter owns their translation.
+func (c Client) StartAgent(ctx context.Context, name, paneID string, launchArgs []string) error {
 	runner := c.runnerOrDefault()
 
-	if _, err := runner.Output(ctx, "agent", "start", name, "--kind", "pi", "--pane", paneID); err != nil {
+	args := []string{"agent", "start", name, "--kind", "pi", "--pane", paneID}
+	if len(launchArgs) > 0 {
+		args = append(args, "--")
+		args = append(args, launchArgs...)
+	}
+	if _, err := runner.Output(ctx, args...); err != nil {
 		return fmt.Errorf("start agent %q: %w", name, err)
 	}
 	return nil

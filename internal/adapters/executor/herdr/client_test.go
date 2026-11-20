@@ -85,16 +85,29 @@ func TestCreateTab(t *testing.T) {
 
 func TestStartAgent(t *testing.T) {
 	ctx := context.Background()
-	runner := &fakeRunner{responses: []response{{
-		output: `{"id":"cli:agent:start","result":{"type":"agent_result","status":"ready"}}`,
-	}}}
+	runner := &fakeRunner{responses: []response{
+		{output: `{"id":"cli:agent:start","result":{"type":"agent_result","status":"ready"}}`},
+		{output: `{"id":"cli:agent:start","result":{"type":"agent_result","status":"ready"}}`},
+	}}
 
-	if err := herdr.NewClient(runner).StartAgent(ctx, "collie-run-1", "w5B:t1"); err != nil {
+	if err := herdr.NewClient(runner).StartAgent(ctx, "collie-run-1", "w5B:t1", nil); err != nil {
 		t.Fatalf("StartAgent() unexpected error: %v", err)
 	}
 	wantArgs := []string{"agent", "start", "collie-run-1", "--kind", "pi", "--pane", "w5B:t1"}
 	if strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
 		t.Errorf("args = %v, want %v", runner.calls[0].args, wantArgs)
+	}
+
+	// Launch args travel after `--`, unchanged, in the harness's own flag
+	// language.
+	if err := herdr.NewClient(runner).StartAgent(ctx, "collie-run-2", "w5B:t2",
+		[]string{"--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}); err != nil {
+		t.Fatalf("StartAgent() with launch args: %v", err)
+	}
+	wantArgs = []string{"agent", "start", "collie-run-2", "--kind", "pi", "--pane", "w5B:t2",
+		"--", "--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}
+	if strings.Join(runner.calls[1].args, " ") != strings.Join(wantArgs, " ") {
+		t.Errorf("args = %v, want %v", runner.calls[1].args, wantArgs)
 	}
 }
 
