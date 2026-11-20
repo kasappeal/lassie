@@ -335,7 +335,7 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 		return fmt.Errorf("%w: %q is %q", ErrStepNotRunning, stepID, step.Status)
 	}
 
-	if err := writeResultArtifact(s.artifacts, run.ID, stepID, status, summary); err != nil {
+	if err := WriteResultArtifact(s.artifacts, run.ID, stepID, status, summary); err != nil {
 		return err
 	}
 
@@ -580,10 +580,10 @@ func metadataAgentKey(stepID string) string {
 	return "agent_name." + stepID
 }
 
-// writeResultArtifact persists the structured outcome of a step. The file
-// contract stays the control plane's durable record of what concluded; only
-// the writing moved server-side with the coordinator.
-func writeResultArtifact(artifactsDir, runID, stepID, status, summary string) error {
+// WriteResultArtifact persists the structured outcome of a step. The file
+// contract stays the control plane's durable record of what concluded; the
+// executors write it server-side, so agents never need filesystem access.
+func WriteResultArtifact(artifactsDir, runID, stepID, status, summary string) error {
 	dir := filepath.Join(artifactsDir, runID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create artifacts directory for run %s: %w", runID, err)

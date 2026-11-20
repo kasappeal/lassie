@@ -144,7 +144,19 @@ func (h *serviceHandle) Stop() error {
 	if err := h.api.Shutdown(shutdownCtx); err != nil {
 		log.Printf("drain API connections: %v", err)
 	}
-	h.scheduler.Wait()
+	// A run's executor can outlive its settlement: a coordinator finishes
+	// its summary turn after the ledger already recorded the outcome. The
+	// drain waits politely, but never holds the shutdown hostage to a turn.
+	drained := make(chan struct{})
+	go func() {
+		h.scheduler.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(10 * time.Second):
+		log.Printf("drain timeout: a run's executor turn is still settling")
+	}
 	if err := h.store.Close(); err != nil {
 		log.Printf("close state database: %v", err)
 	}

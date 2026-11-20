@@ -179,6 +179,20 @@ func (c Client) Submit(ctx context.Context, target, text string) error {
 	return nil
 }
 
+// Read returns the agent's recent terminal output: the transcript tail the
+// agent itself produced. The CLI prints plain text (ANSI stripped), so the
+// output is used verbatim.
+func (c Client) Read(ctx context.Context, target string, lines int) (string, error) {
+	runner := c.runnerOrDefault()
+
+	output, err := runner.Output(ctx, "agent", "read", target,
+		"--source", "recent-unwrapped", "--lines", fmt.Sprint(lines))
+	if err != nil {
+		return "", fmt.Errorf("read agent %q: %w", target, err)
+	}
+	return string(output), nil
+}
+
 // Wait waits for the agent to reach one of the requested states without
 // submitting anything. Restarted runs re-observe their existing session this
 // way; prompts are never resent.

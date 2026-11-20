@@ -2,9 +2,7 @@ package herdr_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,21 +51,10 @@ func newExecutorRun(t *testing.T, store *sqlite.Store, metadata map[string]strin
 	return run
 }
 
-func writeResultFile(t *testing.T, artifactsDir, dirRunID string, result herdr.StepResult) {
-	t.Helper()
-
-	directory := filepath.Join(artifactsDir, dirRunID)
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		t.Fatalf("create artifacts directory: %v", err)
-	}
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		t.Fatalf("encode result: %v", err)
-	}
-	path := filepath.Join(directory, "result-implement.json")
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		t.Fatalf("write result file: %v", err)
-	}
+// transcriptResponse builds the canned `agent read` output for an agent that
+// declared its outcome in the conversation protocol.
+func transcriptResponse(summary, status string) response {
+	return response{output: summary + "\nCOLLIE-RESULT: " + status}
 }
 
 func TestExecutorExecute(t *testing.T) {
@@ -88,32 +75,35 @@ func TestExecutorExecute(t *testing.T) {
 		defer store.Close()
 		artifacts := filepath.Join(dir, "artifacts")
 		run := newExecutorRun(t, store, nil)
-		writeResultFile(t, artifacts, run.ID, herdr.StepResult{
-			RunID: run.ID, StepID: "implement", Status: "succeeded", Summary: "fixed the validation",
-		})
 
-		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
-			output: `{"id":"x","result":{"type":"agent_status","status":"done"}}`,
-		})}
+		runner := &fakeRunner{responses: append(append(append([]response{}, createdSession...),
+			promptResponse("done")), transcriptResponse("Fixed the validation by trimming the input.", "succeeded"))}
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
 			t.Fatalf("Execute() unexpected error: %v", err)
 		}
-		if len(outcome.Steps) != 1 || outcome.Steps[0].Summary != "fixed the validation" {
-			t.Errorf("outcome = %+v, want the implement summary", outcome)
+		if len(outcome.Steps) != 1 || outcome.Steps[0].Summary != "Fixed the validation by trimming the input." {
+			t.Errorf("outcome = %+v, want the transcript summary", outcome)
 		}
 
-		if len(runner.calls) != 5 {
-			t.Fatalf("herdr calls = %d, want workspace list, create, tab, agent start, prompt", len(runner.calls))
+		if len(runner.calls) != 6 {
+			t.Fatalf("herdr calls = %d, want workspace list, create, tab, agent start, prompt, read", len(runner.calls))
 		}
 		promptCall := runner.calls[4]
 		if !strings.Contains(promptCall.args[3], "Fix the validation error") {
 			t.Errorf("prompt text = %q, want the rendered task input", promptCall.args[3])
 		}
+		if !strings.Contains(promptCall.args[3], "COLLIE-RESULT: succeeded") {
+			t.Errorf("prompt text = %q, want the outcome marker protocol", promptCall.args[3])
+		}
 		if !containsAll(promptCall.args, []string{"--wait", "--until", "done", "idle", "blocked", "unknown"}) {
 			t.Errorf("prompt args = %v, want wait with until states", promptCall.args)
+		}
+		readCall := runner.calls[5]
+		if !containsAll(readCall.args, []string{"agent", "read", "--source", "recent-unwrapped", "--lines", "60"}) {
+			t.Errorf("read args = %v, want the transcript read", readCall.args)
 		}
 
 		stored, err := store.GetTaskRun(ctx, run.ID)
@@ -166,21 +156,20 @@ func TestExecutorExecute(t *testing.T) {
 		artifacts := filepath.Join(dir, "artifacts")
 		run := newExecutorRun(t, store, nil)
 
-		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
-			output: `{"id":"x","result":{"type":"agent_status","status":"done"}}`,
-		})}
+		runner := &fakeRunner{responses: append(append(append([]response{}, createdSession...),
+			promptResponse("done")), response{output: "Worked on it, then the turn ended."})}
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
 			t.Fatalf("Execute() unexpected error: %v", err)
 		}
-		if outcome.NeedsUser == nil || !strings.Contains(outcome.NeedsUser.Reason, "no valid result") {
-			t.Fatalf("outcome = %+v, want NeedsUser for the missing result", outcome)
+		if outcome.NeedsUser == nil || !strings.Contains(outcome.NeedsUser.Reason, "never declared an outcome") {
+			t.Fatalf("outcome = %+v, want NeedsUser for the missing marker", outcome)
 		}
 	})
 
-	t.Run("rejects results that do not match the run", func(t *testing.T) {
+	t.Run("sends an outcome-less transcript to the user", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
 		if err != nil {
@@ -189,21 +178,17 @@ func TestExecutorExecute(t *testing.T) {
 		defer store.Close()
 		artifacts := filepath.Join(dir, "artifacts")
 		run := newExecutorRun(t, store, nil)
-		writeResultFile(t, artifacts, run.ID, herdr.StepResult{
-			RunID: "other-run", StepID: "implement", Status: "succeeded", Summary: "stale",
-		})
 
-		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
-			output: `{"id":"x","result":{"type":"agent_status","status":"done"}}`,
-		})}
+		runner := &fakeRunner{responses: append(append(append([]response{}, createdSession...),
+			promptResponse("done")), response{output: "I did some work but forgot the marker."})}
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
 			t.Fatalf("Execute() unexpected error: %v", err)
 		}
-		if outcome.NeedsUser == nil || !strings.Contains(outcome.NeedsUser.Reason, "other-run") {
-			t.Fatalf("outcome = %+v, want NeedsUser naming the mismatch", outcome)
+		if outcome.NeedsUser == nil || !strings.Contains(outcome.NeedsUser.Reason, "never declared an outcome") {
+			t.Fatalf("outcome = %+v, want NeedsUser for the missing marker", outcome)
 		}
 	})
 
@@ -216,17 +201,13 @@ func TestExecutorExecute(t *testing.T) {
 		defer store.Close()
 		artifacts := filepath.Join(dir, "artifacts")
 		run := newExecutorRun(t, store, nil)
-		writeResultFile(t, artifacts, run.ID, herdr.StepResult{
-			RunID: run.ID, StepID: "implement", Status: "failed", Summary: "tests still fail",
-		})
 
-		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
-			output: `{"id":"x","result":{"type":"agent_status","status":"done"}}`,
-		})}
+		runner := &fakeRunner{responses: append(append(append([]response{}, createdSession...),
+			promptResponse("done")), transcriptResponse("Tests still fail after my change.", "failed"))}
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		_, err = executor.Execute(ctx, run, "/worktree")
-		if err == nil || !strings.Contains(err.Error(), "tests still fail") {
+		if err == nil || !strings.Contains(err.Error(), "Tests still fail") {
 			t.Fatalf("Execute() error = %v, want the agent failure", err)
 		}
 	})
@@ -240,12 +221,10 @@ func TestExecutorExecute(t *testing.T) {
 		defer store.Close()
 		artifacts := filepath.Join(dir, "artifacts")
 		run := newExecutorRun(t, store, map[string]string{"agent_name": "collie-run-1"})
-		writeResultFile(t, artifacts, run.ID, herdr.StepResult{
-			RunID: run.ID, StepID: "implement", Status: "succeeded", Summary: "recovered work",
-		})
 
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
+			transcriptResponse("Recovered work from the persisted session.", "succeeded"),
 		}}
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
@@ -253,11 +232,11 @@ func TestExecutorExecute(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Execute() unexpected error: %v", err)
 		}
-		if len(outcome.Steps) != 1 || outcome.Steps[0].Summary != "recovered work" {
+		if len(outcome.Steps) != 1 || outcome.Steps[0].Summary != "Recovered work from the persisted session." {
 			t.Errorf("outcome = %+v, want the recovered summary", outcome)
 		}
-		if len(runner.calls) != 1 || runner.calls[0].args[0] != "agent" || runner.calls[0].args[1] != "wait" {
-			t.Errorf("calls = %+v, want a single agent wait without prompting", runner.calls)
+		if len(runner.calls) != 2 || runner.calls[0].args[1] != "wait" || runner.calls[1].args[1] != "read" {
+			t.Errorf("calls = %+v, want one wait and one read without prompting", runner.calls)
 		}
 	})
 }
@@ -646,4 +625,64 @@ func eventNames(events []domain.Event) []string {
 		names = append(names, event.Type)
 	}
 	return names
+}
+
+func TestReadTranscriptResult(t *testing.T) {
+	tests := []struct {
+		name       string
+		transcript string
+		wantOK     bool
+		wantStatus string
+		wantSum    string
+	}{
+		{
+			name:       "marker at the end with a summary above",
+			transcript: "I trimmed the input validation.\nCOLLIE-RESULT: succeeded",
+			wantOK:     true, wantStatus: "succeeded", wantSum: "I trimmed the input validation.",
+		},
+		{
+			name:       "the last marker wins",
+			transcript: "COLLIE-RESULT: failed\nI fixed it anyway.\nCOLLIE-RESULT: succeeded",
+			wantOK:     true, wantStatus: "succeeded", wantSum: "I fixed it anyway.",
+		},
+		{
+			name:       "unknown status values reach the caller",
+			transcript: "Hmm.\nCOLLIE-RESULT: mostly-done",
+			wantOK:     true, wantStatus: "mostly-done", wantSum: "Hmm.",
+		},
+		{
+			// A mid-line mention is not a marker; it is part of the story.
+			name:       "mid-line mentions do not count as markers",
+			transcript: "The protocol says print COLLIE-RESULT: succeeded.\nWork done.\nCOLLIE-RESULT: failed",
+			wantOK:     true, wantStatus: "failed",
+			wantSum: "The protocol says print COLLIE-RESULT: succeeded.\nWork done.",
+		},
+		{
+			name:       "no marker at all",
+			transcript: "Worked on it, then the turn ended.",
+			wantOK:     false,
+		},
+		{
+			name:       "empty transcript",
+			transcript: "",
+			wantOK:     false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			result, ok := herdr.ReadTranscriptResult(test.transcript)
+			if ok != test.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, test.wantOK)
+			}
+			if ok {
+				if result.Status != test.wantStatus {
+					t.Errorf("status = %q, want %q", result.Status, test.wantStatus)
+				}
+				if result.Summary != test.wantSum {
+					t.Errorf("summary = %q, want %q", result.Summary, test.wantSum)
+				}
+			}
+		})
+	}
 }

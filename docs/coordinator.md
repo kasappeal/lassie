@@ -90,6 +90,13 @@ contract survives; only the writing moved server-side), records
 failed → `failed`, otherwise the next step becomes `pending`. The
 coordinator does **not** write result files itself.
 
+Step agents never touch the filesystem for results. In direct (non-coordinated)
+execution the executor's prompt carries the outcome protocol: the agent ends
+its final message with a `COLLIE-RESULT: succeeded|failed` line, the executor
+reads the transcript tail through the executor port, validates it, and writes
+the result artifact server-side — the durable file contract survives, only the
+writing moved off the agent.
+
 A step with `review: true` requires an extra round trip: the coordinator
 must first `POST .../review` with its assessment; the run goes to
 `waiting_for_user` with the assessment attached, and the user's answer

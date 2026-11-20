@@ -1,0 +1,264 @@
+//go:build integration
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestHerdrRealExecution drives the real service against the real Herdr CLI
+// and real pi sessions. It is opt-in because it creates actual workspaces,
+// tabs, and agent turns (and costs a little token money):
+//
+//	COLLIE_E2E_HERDR=1 go test -tags integration ./cmd/collie/ -run TestHerdrRealExecution -v
+//
+// Every workspace the test creates is closed again in the cleanup.
+func TestHerdrRealExecution(t *testing.T) {
+	if os.Getenv("COLLIE_E2E_HERDR") != "1" {
+		t.Skip("set COLLIE_E2E_HERDR=1 to run the real-herdr end-to-end test")
+	}
+
+	started := time.Now()
+	t.Logf("e2e start %s: building fixture", started.Format("15:04:05"))
+
+	root := t.TempDir()
+	paths := herdrServicePaths(t, root)
+
+	handle, err := startService(paths)
+	if err != nil {
+		t.Fatalf("start service: %v", err)
+	}
+	t.Logf("e2e: service up after %v, socket %s", time.Since(started), paths.socket)
+	t.Cleanup(func() {
+		if err := handle.Stop(); err != nil {
+			t.Logf("service stop: %v", err)
+		}
+	})
+
+	client := newAPIClient(paths.socket)
+
+	var workspaceIDs []string
+	t.Cleanup(func() {
+		for _, id := range workspaceIDs {
+			exec.Command("herdr", "workspace", "close", id).Run()
+		}
+	})
+	trackWorkspaces := func() {
+		list, err := exec.Command("herdr", "workspace", "list").Output()
+		if err != nil {
+			return
+		}
+		var response struct {
+			Result struct {
+				Workspaces []struct {
+					WorkspaceID string `json:"workspace_id"`
+					Label       string `json:"label"`
+				} `json:"workspaces"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(list, &response) != nil {
+			return
+		}
+		for _, workspace := range response.Result.Workspaces {
+			if strings.HasPrefix(workspace.Label, "collie/") {
+				workspaceIDs = append(workspaceIDs, workspace.WorkspaceID)
+			}
+		}
+	}
+
+	waitForStatus := func(t *testing.T, runID string, statuses ...string) runEntry {
+		t.Helper()
+		deadline := 6 * time.Minute
+		timeout := time.After(deadline)
+		for {
+			run, err := fetchRun(paths, runID)
+			if err != nil {
+				t.Fatalf("fetch run: %v", err)
+			}
+			for _, status := range statuses {
+				if run.Status == status {
+					return run
+				}
+			}
+			select {
+			case <-timeout:
+				t.Fatalf("run %s did not reach %v within %v (status %q)", runID, statuses, deadline, run.Status)
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+	eventSummaries := func(runID string) ([]string, []string) {
+		var events []map[string]any
+		status, raw, err := client.do(http.MethodGet, "/v1/runs/"+runID+"/events", nil, &events)
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("events request = status %d, raw %s, err %v", status, raw, err)
+		}
+		var types, details []string
+		for _, event := range events {
+			encoded, _ := json.Marshal(event["data"])
+			types = append(types, fmt.Sprint(event["type"]))
+			details = append(details, fmt.Sprintf("%s %s", event["type"], encoded))
+		}
+		return types, details
+	}
+	eventTypes := func(runID string) []string {
+		types, _ := eventSummaries(runID)
+		return types
+	}
+	submit := func(t *testing.T, workflow, input string) runEntry {
+		t.Helper()
+		t.Logf("e2e %s: submitting (workflow %q)", time.Since(started), workflow)
+		var run runEntry
+		request := map[string]string{"project": "demo", "input": input}
+		if workflow != "" {
+			request["workflow"] = workflow
+		}
+		status, raw, err := client.do(http.MethodPost, "/v1/runs", request, &run)
+		if err != nil || status != http.StatusCreated {
+			t.Fatalf("submit response = status %d, raw %s, err %v", status, raw, err)
+		}
+		return run
+	}
+
+	t.Run("a direct run settles succeeded through a real pi session", func(t *testing.T) {
+		run := submit(t, "ok-fix", `Say the word ok.`)
+
+		trackWorkspaces()
+		final := waitForStatus(t, run.ID, "succeeded", "failed", "waiting_for_user")
+		if final.Status != "succeeded" {
+			_, details := eventSummaries(run.ID)
+			t.Fatalf("run settled as %q; events: %v", final.Status, details)
+		}
+
+		content, err := os.ReadFile(filepath.Join(paths.artifacts, run.ID, "result-implement.json"))
+		if err != nil {
+			t.Fatalf("read result artifact: %v", err)
+		}
+		var result map[string]string
+		if err := json.Unmarshal(content, &result); err != nil {
+			t.Fatalf("decode result artifact %s: %v", content, err)
+		}
+		if result["status"] != "succeeded" || result["run_id"] != run.ID {
+			t.Errorf("result artifact = %v, want the reported outcome for run %s", result, run.ID)
+		}
+		t.Logf("e2e %v: direct-succeeded subtest complete", time.Since(started))
+	})
+
+	t.Run("a direct run whose agent reports failure settles failed", func(t *testing.T) {
+		run := submit(t, "ok-fix", `Try to make 1 equal 2 without changing any file. It cannot be done: report the outcome truthfully.`)
+
+		trackWorkspaces()
+		final := waitForStatus(t, run.ID, "succeeded", "failed", "waiting_for_user")
+		if final.Status != "failed" {
+			t.Fatalf("run settled as %q; events: %v", final.Status, eventTypes(run.ID))
+		}
+		found := false
+		for _, eventType := range eventTypes(run.ID) {
+			if eventType == "run_failed" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("events = %v, want run_failed", eventTypes(run.ID))
+		}
+		t.Logf("e2e %v: direct-failed subtest complete", time.Since(started))
+	})
+
+	t.Run("a coordinated run gets its workflow selected by the coordinator", func(t *testing.T) {
+		run := submit(t, "", "Say the word ok. Nothing else to build: pick the fitting workflow and finish the run.")
+
+		trackWorkspaces()
+		final := waitForStatus(t, run.ID, "succeeded", "failed", "waiting_for_user")
+
+		types := eventTypes(run.ID)
+		selected := false
+		for _, eventType := range types {
+			if eventType == "workflow_selected" {
+				selected = true
+			}
+		}
+		if !selected {
+			t.Fatalf("coordinated run %s settled as %q with events %v, want workflow_selected", run.ID, final.Status, types)
+		}
+		t.Logf("coordinated run %s settled as %q (events: %v)", run.ID, final.Status, types)
+	})
+}
+
+// herdrServicePaths builds a real service fixture with the herdr executor,
+// a plain (non-git) project directory, and a prompt library with two
+// workflows: one single-step worker workflow and a tiny two-workflow
+// catalog for triage.
+func herdrServicePaths(t *testing.T, root string) runtimePaths {
+	t.Helper()
+
+	configDir := filepath.Join(root, "config", "collie")
+	if err := os.MkdirAll(filepath.Join(configDir, "workflows"), 0o755); err != nil {
+		t.Fatalf("create config directories: %v", err)
+	}
+	projectDir := filepath.Join(root, "project")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatalf("create project directory: %v", err)
+	}
+	// A git project gives every run its own worktree, so subtests do not
+	// fight over the single-active-run limit of path-running projects.
+	for _, args := range [][]string{
+		{"init", "-q"}, {"config", "user.email", "collie@example.com"},
+		{"config", "user.name", "Collie"}, {"add", "-A"},
+		{"commit", "-q", "-m", "fixture", "--allow-empty"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = projectDir
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
+
+	configYAML := fmt.Sprintf(`version: 1
+limits:
+  max_parallel_runs: 2
+defaults:
+  executor: herdr
+projects:
+  demo:
+    path: %q
+    workflows: [ok-fix, noop]
+`, filepath.Join(root, "project"))
+	if err := os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte(configYAML), 0o600); err != nil {
+		t.Fatalf("write config fixture: %v", err)
+	}
+
+	okFix := `version: 1
+name: ok-fix
+description: 'A trivial task for exercising the machinery: one agent says ok and reports.'
+steps:
+  - id: implement
+    type: agent
+    prompt: |
+      {{ task.input }}
+`
+	noOp := `version: 1
+name: noop
+description: 'Do nothing at all: one agent acknowledges the task and reports succeeded.'
+steps:
+  - id: implement
+    type: agent
+    prompt: |
+      Acknowledge this task briefly, then say ok.
+`
+	if err := os.WriteFile(filepath.Join(configDir, "workflows", "ok-fix.yaml"), []byte(okFix), 0o600); err != nil {
+		t.Fatalf("write workflow fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "workflows", "noop.yaml"), []byte(noOp), 0o600); err != nil {
+		t.Fatalf("write workflow fixture: %v", err)
+	}
+
+	return deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
+}

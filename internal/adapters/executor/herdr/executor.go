@@ -124,12 +124,12 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 }
 
 func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session sessionInfo, definition domain.WorkflowStep) (*app.StepOutcome, *app.NeedsUser, error) {
-	prompt, err := domain.RenderPrompt(definition.Prompt, e.promptContext(run))
+	rendered, err := domain.RenderPrompt(definition.Prompt, e.promptContext(run))
 	if err != nil {
 		return nil, nil, fmt.Errorf("render prompt for step %q: %w", definition.ID, err)
 	}
+	prompt := rendered + resultMarkerProtocol
 
-	resultPath := e.resultPath(run.ID, definition.ID)
 	state, err := e.interact(ctx, session, prompt)
 	if err != nil {
 		return nil, nil, err
@@ -142,24 +142,22 @@ func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session s
 		}, nil
 	}
 
-	result, err := readResult(resultPath)
+	transcript, err := e.client.Read(ctx, session.agentName, 60)
 	if err != nil {
+		return nil, nil, fmt.Errorf("read transcript of step %q: %w", definition.ID, err)
+	}
+	result, ok := ReadTranscriptResult(transcript)
+	if !ok {
 		return nil, &app.NeedsUser{
-			Reason:    fmt.Sprintf("step %q ended with state %q but no valid result file: %v", definition.ID, state, err),
+			Reason:    fmt.Sprintf("step %q ended with state %q but the agent never declared an outcome (no COLLIE-RESULT line)", definition.ID, state),
 			AgentName: session.agentName,
 			Door:      "result",
 		}, nil
 	}
-	if result.RunID != run.ID || result.StepID != definition.ID {
-		return nil, &app.NeedsUser{
-			Reason: fmt.Sprintf(
-				"result for step %q reports run %q step %q, want run %q",
-				definition.ID, result.RunID, result.StepID, run.ID,
-			),
-			AgentName: session.agentName,
-			Door:      "result",
-		}, nil
+	if err := app.WriteResultArtifact(e.artifactsDir, run.ID, definition.ID, result.Status, result.Summary); err != nil {
+		return nil, nil, fmt.Errorf("record result of step %q: %w", definition.ID, err)
 	}
+
 	if result.Status == "failed" {
 		return nil, nil, fmt.Errorf("step %q failed: %s", definition.ID, result.Summary)
 	}
@@ -211,10 +209,6 @@ func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
 	}
 }
 
-func (e Executor) resultPath(runID, stepID string) string {
-	return filepath.Join(e.artifactsDir, runID, "result-"+stepID+".json")
-}
-
 // agentNameFor derives the Herdr agent name for a run: lowercase letters,
 // digits, and hyphens only, at most 32 characters. The UUID dashes are
 // dropped and the digits truncated to fit; version 7 UUIDs are time-ordered,
@@ -227,27 +221,66 @@ func agentNameFor(runID string) string {
 	return name
 }
 
-// StepResult is the structured contract an agent writes to COLLIE_RESULT_PATH.
-type StepResult struct {
-	RunID   string `json:"run_id"`
-	StepID  string `json:"step_id"`
-	Status  string `json:"status"`
-	Summary string `json:"summary"`
+// resultMarkerProtocol is this executor's conversation protocol: the agent
+// declares its outcome in plain text at the end of its final message. No
+// file writes, no special tooling — every harness can end a message with a
+// line, which keeps the contract guardrail-proof across pi, claude, codex,
+// and friends.
+const resultMarkerProtocol = `
+
+When you finish this step, end your final message with exactly one line:
+COLLIE-RESULT: succeeded
+or
+COLLIE-RESULT: failed
+Use succeeded when the step's goal is achieved, failed when it is not.
+Always print the line, even when blocked or unsuccessful.`
+
+// readTranscriptResult settles a finished step from the agent's own voice:
+// the last outcome marker names the status, the transcript tail is the
+// summary. Identity needs no verification: the transcript is read from the
+// exact session the executor spawned for this step.
+func ReadTranscriptResult(transcript string) (Result, bool) {
+	const marker = "COLLIE-RESULT:"
+	lines := strings.Split(transcript, "\n")
+	status := ""
+	markerAt := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, marker) {
+			// Whatever follows the marker is the agent's claim; the caller
+			// decides whether the value is acceptable. An unknown value must
+			// reach the user, not silently count as missing.
+			status = strings.TrimSpace(strings.TrimPrefix(line, marker))
+			markerAt = i
+			break
+		}
+	}
+	if markerAt < 0 {
+		return Result{}, false
+	}
+	var summary []string
+	for _, line := range lines[:markerAt] {
+		// Earlier marker lines are protocol noise, never part of the story.
+		if strings.HasPrefix(strings.TrimSpace(line), marker) {
+			continue
+		}
+		trimmed := strings.TrimRight(line, " \t")
+		if trimmed != "" || len(summary) > 0 {
+			summary = append(summary, trimmed)
+		}
+	}
+	text := strings.TrimSpace(strings.Join(summary, "\n"))
+	if len(text) > 800 {
+		text = text[len(text)-800:]
+	}
+	return Result{Status: status, Summary: text}, true
 }
 
-func readResult(path string) (StepResult, error) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return StepResult{}, err
-	}
-	var result StepResult
-	if err := json.Unmarshal(content, &result); err != nil {
-		return StepResult{}, fmt.Errorf("decode result file: %w", err)
-	}
-	if result.Status == "" {
-		return StepResult{}, fmt.Errorf("result file has no status")
-	}
-	return result, nil
+// Result is the outcome an agent declared in its transcript. Status is the
+// agent's own word; callers decide whether it is acceptable.
+type Result struct {
+	Status  string
+	Summary string
 }
 
 type sessionInfo struct {
