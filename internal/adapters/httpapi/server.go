@@ -36,27 +36,26 @@ type RunStarter interface {
 }
 
 type Server struct {
-	submitter RunSubmitter
-	runs      RunReader
-	workflows app.WorkflowSource
-	projects  domain.Config
-	starter   RunStarter
-	http      *http.Server
+	submitter   RunSubmitter
+	runs        RunReader
+	workflows   app.WorkflowSource
+	projects    domain.Config
+	starter     RunStarter
+	coordinator RunCoordinatorAPI
+	http        *http.Server
 }
 
 // New wires the API. Pass a RunStarter in production so submissions reach the
-// scheduler immediately; tests may omit it.
-func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, projects domain.Config, starter ...RunStarter) *Server {
-	var scheduler RunStarter
-	if len(starter) > 0 {
-		scheduler = starter[0]
-	}
+// scheduler immediately, and a RunCoordinatorAPI to enable the coordinator
+// control endpoints; tests may omit both.
+func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, projects domain.Config, starter RunStarter, coordinator RunCoordinatorAPI) *Server {
 	server := &Server{
-		submitter: submitter,
-		runs:      runs,
-		workflows: workflows,
-		projects:  projects,
-		starter:   scheduler,
+		submitter:   submitter,
+		runs:        runs,
+		workflows:   workflows,
+		projects:    projects,
+		starter:     starter,
+		coordinator: coordinator,
 	}
 
 	mux := http.NewServeMux()
@@ -66,6 +65,12 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("POST /v1/runs", server.handleSubmitRun)
 	mux.HandleFunc("GET /v1/runs/{id}", server.handleGetRun)
 	mux.HandleFunc("GET /v1/runs/{id}/events", server.handleGetRunEvents)
+	mux.HandleFunc("GET /v1/runs/{id}/briefing", server.handleBriefing)
+	mux.HandleFunc("POST /v1/runs/{id}/workflow", server.handleSelectWorkflow)
+	mux.HandleFunc("POST /v1/runs/{id}/steps/{step}/start", server.handleStartStep)
+	mux.HandleFunc("POST /v1/runs/{id}/steps/{step}/report", server.handleReportStep)
+	mux.HandleFunc("POST /v1/runs/{id}/user-request", server.handleUserRequest)
+	mux.HandleFunc("POST /v1/runs/{id}/answer", server.handleAnswer)
 
 	server.http = &http.Server{Handler: mux}
 	return server

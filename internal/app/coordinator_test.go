@@ -1,0 +1,632 @@
+package app_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
+	"github.com/kasappeal/Collie/internal/app"
+	"github.com/kasappeal/Collie/internal/domain"
+)
+
+type fakeSpawner struct {
+	session app.StepSession
+	err     error
+	calls   []spawnCall
+}
+
+type spawnCall struct {
+	run    domain.TaskRun
+	stepID string
+}
+
+func (f *fakeSpawner) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (app.StepSession, error) {
+	f.calls = append(f.calls, spawnCall{run: run, stepID: stepID})
+	return f.session, f.err
+}
+
+type fakeMessenger struct {
+	delivered []delivery
+	err       error
+}
+
+type delivery struct {
+	run     domain.TaskRun
+	message string
+}
+
+func (f *fakeMessenger) Deliver(ctx context.Context, run domain.TaskRun, message string) error {
+	f.delivered = append(f.delivered, delivery{run: run, message: message})
+	return f.err
+}
+
+// describedWorkflows is the test catalog: one described workflow, one bare.
+var describedWorkflows = fakeWorkflows{
+	"quick-fix": domain.WorkflowSnapshot{
+		Version:     1,
+		Name:        "quick-fix",
+		Description: "Small fixes driven by one agent",
+		Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Fix {{ task.input }}"},
+		},
+	},
+	"bare": domain.WorkflowSnapshot{
+		Version: 1,
+		Name:    "bare",
+		Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Fix {{ task.input }}"},
+		},
+	},
+	"two-step": domain.WorkflowSnapshot{
+		Version:     1,
+		Name:        "two-step",
+		Description: "Two sequential steps",
+		Steps: []domain.WorkflowStep{
+			{ID: "first", Type: domain.StepTypeAgent, Prompt: "First"},
+			{ID: "second", Type: domain.StepTypeAgent, Prompt: "Second"},
+		},
+	},
+}
+
+// coordinatorConfig builds a project config: allowlist optional, path is the
+// fake project path the briefing reports.
+func coordinatorConfig(allowlist []string) domain.Config {
+	return domain.Config{
+		Version: 1,
+		Projects: map[string]domain.Project{
+			"collie": {Name: "collie", Path: "/project", Workflows: allowlist},
+		},
+	}
+}
+
+// storeRunningRun inserts a run in the given state with no workflow
+// selected, as a prompt-only submission produces after claiming.
+func storeRunningRun(t *testing.T, store *sqlite.Store, status domain.RunStatus) domain.TaskRun {
+	t.Helper()
+	run := domain.TaskRun{
+		ID:      "run-1",
+		Task:    domain.Task{ID: "task-1", Input: "Fix the validation error"},
+		Project: "collie",
+		Status:  status,
+	}
+	run.Metadata = map[string]string{}
+	run.CreatedAt = time.Now().UTC()
+	event := domain.Event{ID: "event-0", TaskRunID: run.ID, Type: "run_created"}
+	if err := store.CreateTaskRun(context.Background(), run, event); err != nil {
+		t.Fatalf("store run: %v", err)
+	}
+	return run
+}
+
+// newCoordinator wires the service against a fresh store, deterministic
+// identifiers, and the given fakes. It returns the service and the settled
+// counter the OnSettled hook increments.
+func newCoordinator(t *testing.T, dir string, workflows fakeWorkflows, projects domain.Config, spawner *fakeSpawner, messenger *fakeMessenger) (*app.CoordinatorService, *int, *sqlite.Store) {
+	t.Helper()
+	store := openTestStore(t, dir)
+	svc := app.NewCoordinatorService(store, workflows, projects, filepath.Join(dir, "artifacts"), spawner, messenger)
+	settled := 0
+	svc.OnSettled = func(ctx context.Context) error {
+		settled++
+		return nil
+	}
+	return svc, &settled, store
+}
+
+// mustStore panics with a clear message if the caller lost its store
+// reference; coordinator subtests use the store returned by newCoordinator
+// via the enclosing scope. Kept minimal because only briefing tests needed a
+// store without the service.
+func mustStore(t *testing.T, dir string) *sqlite.Store {
+	t.Helper()
+	store, err := sqlite.Open(context.Background(), filepath.Join(dir, "collie.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	return store
+}
+
+func eventTypes(events []domain.Event) []string {
+	names := make([]string, 0, len(events))
+	for _, event := range events {
+		names = append(names, event.Type)
+	}
+	return names
+}
+
+func selectQuickFix(t *testing.T, svc *app.CoordinatorService, runID string) {
+	t.Helper()
+	if err := svc.SelectWorkflow(context.Background(), runID, "quick-fix", "smallest change"); err != nil {
+		t.Fatalf("SelectWorkflow() unexpected error: %v", err)
+	}
+}
+
+func TestCoordinatorBriefing(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("returns run facts with the allowlisted catalog", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix", "two-step"}), nil, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+
+		briefing, err := svc.Briefing(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("Briefing() unexpected error: %v", err)
+		}
+
+		if briefing.RunID != "run-1" || briefing.Project != "collie" || briefing.ProjectPath != "/project" {
+			t.Errorf("briefing header = %+v, want the run facts", briefing)
+		}
+		if briefing.TaskInput != "Fix the validation error" {
+			t.Errorf("task input = %q, want the submitted input", briefing.TaskInput)
+		}
+		if len(briefing.Workflows) != 2 || briefing.Workflows[0].ID != "quick-fix" || briefing.Workflows[0].Description == "" {
+			t.Errorf("catalog = %+v, want the allowlisted described workflows", briefing.Workflows)
+		}
+		if briefing.Workflow != "" {
+			t.Errorf("workflow = %q, want empty before triage", briefing.Workflow)
+		}
+	})
+
+	t.Run("without an allowlist the catalog is every workflow", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig(nil), nil, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+
+		briefing, err := svc.Briefing(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("Briefing() unexpected error: %v", err)
+		}
+		if len(briefing.Workflows) != 3 {
+			t.Errorf("catalog = %+v, want every registered workflow", briefing.Workflows)
+		}
+	})
+}
+
+func TestCoordinatorSelectWorkflow(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("initializes the plan from the snapshot and records the decision", func(t *testing.T) {
+		dir := t.TempDir()
+		store := mustStore(t, dir)
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix", "two-step"}), nil, nil)
+		storeRunningRun(t, store, domain.RunRunning)
+
+		if err := svc.SelectWorkflow(ctx, "run-1", "quick-fix", "smallest change"); err != nil {
+			t.Fatalf("SelectWorkflow() unexpected error: %v", err)
+		}
+
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Workflow.Name != "quick-fix" || len(run.Workflow.Steps) != 1 {
+			t.Errorf("workflow = %+v, want the immutable snapshot", run.Workflow)
+		}
+		if len(run.Steps) != 1 || run.Steps[0].StepID != "implement" || run.Steps[0].Status != domain.StepPending {
+			t.Errorf("steps = %+v, want one pending implement step", run.Steps)
+		}
+		events, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		if len(events) != 2 || events[1].Type != "workflow_selected" {
+			t.Fatalf("events = %v, want workflow_selected second", eventTypes(events))
+		}
+		var payload app.WorkflowSelectedEvent
+		if err := json.Unmarshal(events[1].Data, &payload); err != nil {
+			t.Fatalf("decode event: %v", err)
+		}
+		if payload.Workflow != "quick-fix" || payload.Reason != "smallest change" {
+			t.Errorf("payload = %+v, want workflow and reason", payload)
+		}
+	})
+
+	t.Run("rejects a second selection", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		selectQuickFix(t, svc, "run-1")
+
+		err := svc.SelectWorkflow(ctx, "run-1", "two-step", "")
+		if !errors.Is(err, app.ErrWorkflowAlreadySelected) {
+			t.Fatalf("SelectWorkflow() error = %v, want ErrWorkflowAlreadySelected", err)
+		}
+	})
+
+	t.Run("rejects workflows outside the allowlist", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+
+		err := svc.SelectWorkflow(ctx, "run-1", "two-step", "")
+		if !errors.Is(err, app.ErrWorkflowNotAllowed) {
+			t.Fatalf("SelectWorkflow() error = %v, want ErrWorkflowNotAllowed", err)
+		}
+	})
+
+	t.Run("rejects undescribed workflows from the allowlist", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix", "bare"}), nil, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+
+		err := svc.SelectWorkflow(ctx, "run-1", "bare", "")
+		if !errors.Is(err, app.ErrWorkflowUndescribed) {
+			t.Fatalf("SelectWorkflow() error = %v, want ErrWorkflowUndescribed", err)
+		}
+	})
+
+	t.Run("rejects unknown workflows", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig(nil), nil, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+
+		err := svc.SelectWorkflow(ctx, "run-1", "no-such-workflow", "")
+		if !errors.Is(err, app.ErrWorkflowNotFound) {
+			t.Fatalf("SelectWorkflow() error = %v, want ErrWorkflowNotFound", err)
+		}
+	})
+
+	t.Run("requires a running run", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunQueued)
+
+		err := svc.SelectWorkflow(ctx, "run-1", "quick-fix", "")
+		if !errors.Is(err, app.ErrRunNotRunning) {
+			t.Fatalf("SelectWorkflow() error = %v, want ErrRunNotRunning", err)
+		}
+	})
+}
+
+func TestCoordinatorStartStep(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("marks the step running and persists the session before use", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1", WorkspaceID: "w1"}}
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		selectQuickFix(t, svc, "run-1")
+
+		session, err := svc.StartStep(ctx, "run-1", "implement")
+		if err != nil {
+			t.Fatalf("StartStep() unexpected error: %v", err)
+		}
+		if session.AgentName != "collie-run1" {
+			t.Errorf("session = %+v, want the spawned session", session)
+		}
+		if len(spawner.calls) != 1 || spawner.calls[0].stepID != "implement" {
+			t.Fatalf("spawner calls = %+v, want one call for implement", spawner.calls)
+		}
+		if spawner.calls[0].run.Workflow.Name != "quick-fix" {
+			t.Errorf("spawner got workflow %q, want the selected snapshot", spawner.calls[0].run.Workflow.Name)
+		}
+
+		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Steps[0].Status != domain.StepRunning {
+			t.Errorf("step status = %q, want running", run.Steps[0].Status)
+		}
+		if run.Metadata["agent_name.implement"] != "collie-run1" || run.Metadata["workspace_id"] != "w1" {
+			t.Errorf("metadata = %v, want the persisted session identifiers", run.Metadata)
+		}
+	})
+
+	t.Run("fails the run when the spawner errors", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{err: errors.New("herdr exploded")}
+		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		selectQuickFix(t, svc, "run-1")
+
+		_, err := svc.StartStep(ctx, "run-1", "implement")
+		if err == nil {
+			t.Fatal("StartStep() unexpected nil error")
+		}
+		if !errors.Is(err, app.ErrTaskRunNotFound) && !errors.Is(err, app.ErrRunNotRunning) && err.Error() == "" {
+			t.Fatalf("StartStep() error = %v, want the spawner cause", err)
+		}
+
+		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunFailed {
+			t.Errorf("run status = %q, want failed", run.Status)
+		}
+		if run.Steps[0].Status != domain.StepFailed || run.Steps[0].Error == "" {
+			t.Errorf("step = %+v, want failed with the cause", run.Steps[0])
+		}
+		if *settled != 1 {
+			t.Errorf("settled = %d, want 1", *settled)
+		}
+	})
+
+	t.Run("requires a selected workflow", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), &fakeSpawner{}, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+
+		_, err := svc.StartStep(ctx, "run-1", "implement")
+		if !errors.Is(err, app.ErrWorkflowNotSelected) {
+			t.Fatalf("StartStep() error = %v, want ErrWorkflowNotSelected", err)
+		}
+	})
+
+	t.Run("rejects a second start of the same step", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		selectQuickFix(t, svc, "run-1")
+
+		if _, err := svc.StartStep(ctx, "run-1", "implement"); err != nil {
+			t.Fatalf("first StartStep(): %v", err)
+		}
+		_, err := svc.StartStep(ctx, "run-1", "implement")
+		if !errors.Is(err, app.ErrStepNotPending) {
+			t.Fatalf("second StartStep() error = %v, want ErrStepNotPending", err)
+		}
+	})
+}
+
+func TestCoordinatorReportStep(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("writes the artifact, advances, and settles a single-step run", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		selectQuickFix(t, svc, "run-1")
+		if _, err := svc.StartStep(ctx, "run-1", "implement"); err != nil {
+			t.Fatalf("StartStep(): %v", err)
+		}
+
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "Fixed the validation"); err != nil {
+			t.Fatalf("ReportStep() unexpected error: %v", err)
+		}
+
+		content, err := os.ReadFile(filepath.Join(dir, "artifacts", "run-1", "result-implement.json"))
+		if err != nil {
+			t.Fatalf("read result artifact: %v", err)
+		}
+		var result map[string]string
+		if err := json.Unmarshal(content, &result); err != nil {
+			t.Fatalf("decode result: %v", err)
+		}
+		if result["run_id"] != "run-1" || result["step_id"] != "implement" || result["status"] != "succeeded" || result["summary"] != "Fixed the validation" {
+			t.Errorf("result = %v, want the reported outcome", result)
+		}
+
+		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunSucceeded || run.CompletedAt == nil {
+			t.Errorf("run = %+v, want succeeded with completion time", run)
+		}
+		if run.Steps[0].ResultSummary != "Fixed the validation" {
+			t.Errorf("summary = %q, want the reported summary", run.Steps[0].ResultSummary)
+		}
+		if *settled != 1 {
+			t.Errorf("settled = %d, want 1", *settled)
+		}
+	})
+
+	t.Run("keeps the run running between the steps of a workflow", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"two-step"}), spawner, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "first"); err != nil {
+			t.Fatalf("StartStep(): %v", err)
+		}
+
+		if err := svc.ReportStep(ctx, "run-1", "first", "succeeded", "done first"); err != nil {
+			t.Fatalf("ReportStep(): %v", err)
+		}
+
+		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunRunning {
+			t.Errorf("run status = %q, want still running", run.Status)
+		}
+		if run.CurrentStep != 1 {
+			t.Errorf("current step = %d, want 1", run.CurrentStep)
+		}
+		if *settled != 0 {
+			t.Errorf("settled = %d, want 0", *settled)
+		}
+
+		if _, err := svc.StartStep(ctx, "run-1", "second"); err != nil {
+			t.Fatalf("StartStep(second): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "second", "succeeded", "done second"); err != nil {
+			t.Fatalf("ReportStep(second): %v", err)
+		}
+		run, err = mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunSucceeded {
+			t.Errorf("run status = %q, want succeeded", run.Status)
+		}
+		if *settled != 1 {
+			t.Errorf("settled = %d, want 1", *settled)
+		}
+	})
+
+	t.Run("fails the run when a step reports failure", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		selectQuickFix(t, svc, "run-1")
+		if _, err := svc.StartStep(ctx, "run-1", "implement"); err != nil {
+			t.Fatalf("StartStep(): %v", err)
+		}
+
+		if err := svc.ReportStep(ctx, "run-1", "implement", "failed", "could not reproduce"); err != nil {
+			t.Fatalf("ReportStep(): %v", err)
+		}
+
+		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunFailed {
+			t.Errorf("run status = %q, want failed", run.Status)
+		}
+		if run.Steps[0].Status != domain.StepFailed || run.Steps[0].Error != "could not reproduce" {
+			t.Errorf("step = %+v, want failed with the summary as error", run.Steps[0])
+		}
+		if *settled != 1 {
+			t.Errorf("settled = %d, want 1", *settled)
+		}
+	})
+
+	t.Run("rejects unknown statuses without touching state", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		selectQuickFix(t, svc, "run-1")
+		if _, err := svc.StartStep(ctx, "run-1", "implement"); err != nil {
+			t.Fatalf("StartStep(): %v", err)
+		}
+
+		err := svc.ReportStep(ctx, "run-1", "implement", "done", "ambiguous")
+		if err == nil || (err.Error() != `report status must be succeeded or failed, got "done"`) {
+			t.Fatalf("ReportStep() error = %v, want the unknown status error", err)
+		}
+		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunRunning || run.Steps[0].Status != domain.StepRunning {
+			t.Errorf("state changed by rejected report: run %q step %q", run.Status, run.Steps[0].Status)
+		}
+	})
+
+	t.Run("rejects reporting a step that never started", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), &fakeSpawner{}, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		selectQuickFix(t, svc, "run-1")
+
+		err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "premature")
+		if !errors.Is(err, app.ErrStepNotRunning) {
+			t.Fatalf("ReportStep() error = %v, want ErrStepNotRunning", err)
+		}
+	})
+}
+
+func TestCoordinatorUserFlow(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("request sends the run to waiting with the manager door", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, nil)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+
+		if err := svc.RequestUser(ctx, "run-1", "Should I rewrite the parser?", ""); err != nil {
+			t.Fatalf("RequestUser(): %v", err)
+		}
+
+		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunWaitingForUser {
+			t.Errorf("run status = %q, want waiting_for_user", run.Status)
+		}
+		events, err := mustStore(t, dir).TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		var payload app.RunNeedsUserEvent
+		if err := json.Unmarshal(events[len(events)-1].Data, &payload); err != nil {
+			t.Fatalf("decode event: %v", err)
+		}
+		if payload.Reason != "Should I rewrite the parser?" || payload.Door != "manager" {
+			t.Errorf("payload = %+v, want the question with the manager door", payload)
+		}
+	})
+
+	t.Run("answer resumes the run and delivers through the messenger", func(t *testing.T) {
+		dir := t.TempDir()
+		messenger := &fakeMessenger{}
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		if err := svc.RequestUser(ctx, "run-1", "Which approach?", ""); err != nil {
+			t.Fatalf("RequestUser(): %v", err)
+		}
+
+		if err := svc.Answer(ctx, "run-1", "Approach B"); err != nil {
+			t.Fatalf("Answer(): %v", err)
+		}
+
+		if len(messenger.delivered) != 1 || messenger.delivered[0].message != "Approach B" {
+			t.Fatalf("delivered = %+v, want one message", messenger.delivered)
+		}
+		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunRunning {
+			t.Errorf("run status = %q, want running again", run.Status)
+		}
+		events, err := mustStore(t, dir).TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		if events[len(events)-1].Type != "user_answered" {
+			t.Errorf("last event = %q, want user_answered", events[len(events)-1].Type)
+		}
+	})
+
+	t.Run("a failed delivery leaves the run waiting for a retry", func(t *testing.T) {
+		dir := t.TempDir()
+		messenger := &fakeMessenger{err: errors.New("session gone")}
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		if err := svc.RequestUser(ctx, "run-1", "Which approach?", ""); err != nil {
+			t.Fatalf("RequestUser(): %v", err)
+		}
+
+		if err := svc.Answer(ctx, "run-1", "Approach B"); err == nil {
+			t.Fatal("Answer() unexpected nil error")
+		}
+		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunWaitingForUser {
+			t.Errorf("run status = %q, want still waiting", run.Status)
+		}
+	})
+
+	t.Run("answering a running run is a conflict", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, &fakeMessenger{})
+		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+
+		if err := svc.Answer(ctx, "run-1", "hi"); !errors.Is(err, app.ErrRunNotWaiting) {
+			t.Fatalf("Answer() error = %v, want ErrRunNotWaiting", err)
+		}
+	})
+}

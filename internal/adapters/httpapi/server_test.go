@@ -103,7 +103,7 @@ func TestServerRoutes(t *testing.T) {
 				workflows = test.workflows
 			}
 
-			server := httpapi.New(submitter, runs, workflows, projects)
+			server := httpapi.New(submitter, runs, workflows, projects, nil, nil)
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(test.method, test.path, bytes.NewReader([]byte(test.body)))
 			server.Handler().ServeHTTP(recorder, request)
@@ -131,7 +131,7 @@ func TestServerRoutes(t *testing.T) {
 		for _, errorCase := range errorCases {
 			submitter := &fakeSubmitter{err: errorCase.err}
 			runs, workflows := &fakeRuns{}, &fakeWorkflows{}
-			server := httpapi.New(submitter, runs, workflows, projects)
+			server := httpapi.New(submitter, runs, workflows, projects, nil, nil)
 
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodPost, "/v1/runs",
@@ -152,7 +152,7 @@ func TestServerRoutes(t *testing.T) {
 		running.Steps[0].ResultSummary = "finished step implement"
 
 		runs := &fakeRuns{runs: map[string]domain.TaskRun{"run-1": running}}
-		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
 
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1", nil)
@@ -186,7 +186,7 @@ func TestServerRoutes(t *testing.T) {
 
 	t.Run("get run reports missing runs", func(t *testing.T) {
 		runs := &fakeRuns{err: fmt.Errorf("%w: missing", app.ErrTaskRunNotFound)}
-		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
 
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/v1/runs/missing", nil)
@@ -206,7 +206,7 @@ func TestServerRoutes(t *testing.T) {
 			Data:      json.RawMessage(`{"project":"collie"}`),
 			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
 		}}
-		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
 
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/events", nil)
@@ -222,7 +222,7 @@ func TestServerRoutes(t *testing.T) {
 
 	t.Run("events report missing runs", func(t *testing.T) {
 		runs := &fakeRuns{err: fmt.Errorf("%w: missing", app.ErrTaskRunNotFound)}
-		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
 
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/v1/runs/missing/events", nil)
@@ -235,7 +235,7 @@ func TestServerRoutes(t *testing.T) {
 
 	t.Run("context flows to dependencies", func(t *testing.T) {
 		runs := &fakeRuns{runs: map[string]domain.TaskRun{"run-1": submittingRun}}
-		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects)
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
 
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1", nil).WithContext(ctx)

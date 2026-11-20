@@ -1,0 +1,166 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/kasappeal/Collie/internal/app"
+)
+
+// RunCoordinatorAPI is the slice of coordinator control the API exposes.
+// Implemented by app.CoordinatorService; tests provide fakes.
+type RunCoordinatorAPI interface {
+	Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error)
+	SelectWorkflow(ctx context.Context, runID, workflow, reason string) error
+	StartStep(ctx context.Context, runID, stepID string) (app.StepSession, error)
+	ReportStep(ctx context.Context, runID, stepID, status, summary string) error
+	RequestUser(ctx context.Context, runID, question, stepID string) error
+	Answer(ctx context.Context, runID, answer string) error
+}
+
+func (s *Server) coordinatorAvailable(w http.ResponseWriter, r *http.Request) bool {
+	if s.coordinator == nil {
+		writeMessage(w, http.StatusServiceUnavailable, "coordinator control is not enabled")
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleBriefing(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	briefing, err := s.coordinator.Briefing(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, briefing)
+}
+
+type selectWorkflowRequest struct {
+	Workflow string `json:"workflow"`
+	Reason   string `json:"reason"`
+}
+
+func (s *Server) handleSelectWorkflow(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	var body selectWorkflowRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeMessage(w, http.StatusBadRequest, "decode request: "+err.Error())
+		return
+	}
+	if body.Workflow == "" {
+		writeMessage(w, http.StatusBadRequest, "workflow is required")
+		return
+	}
+	if err := s.coordinator.SelectWorkflow(r.Context(), r.PathValue("id"), body.Workflow, body.Reason); err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "selected", "workflow": body.Workflow})
+}
+
+func (s *Server) handleStartStep(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	session, err := s.coordinator.StartStep(r.Context(), r.PathValue("id"), r.PathValue("step"))
+	if err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, session)
+}
+
+type reportStepRequest struct {
+	Status  string `json:"status"`
+	Summary string `json:"summary"`
+}
+
+func (s *Server) handleReportStep(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	var body reportStepRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeMessage(w, http.StatusBadRequest, "decode request: "+err.Error())
+		return
+	}
+	if err := s.coordinator.ReportStep(r.Context(), r.PathValue("id"), r.PathValue("step"), body.Status, body.Summary); err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "reported"})
+}
+
+type userRequestRequest struct {
+	Question string `json:"question"`
+	Step     string `json:"step"`
+}
+
+func (s *Server) handleUserRequest(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	var body userRequestRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeMessage(w, http.StatusBadRequest, "decode request: "+err.Error())
+		return
+	}
+	if body.Question == "" {
+		writeMessage(w, http.StatusBadRequest, "question is required")
+		return
+	}
+	if err := s.coordinator.RequestUser(r.Context(), r.PathValue("id"), body.Question, body.Step); err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "waiting_for_user"})
+}
+
+type answerRequest struct {
+	Answer string `json:"answer"`
+}
+
+func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	var body answerRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeMessage(w, http.StatusBadRequest, "decode request: "+err.Error())
+		return
+	}
+	if body.Answer == "" {
+		writeMessage(w, http.StatusBadRequest, "answer is required")
+		return
+	}
+	if err := s.coordinator.Answer(r.Context(), r.PathValue("id"), body.Answer); err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "running"})
+}
+
+// writeCoordinatorError maps coordinator contract violations to HTTP
+// semantics: missing things are 404, state violations are 409, malformed
+// requests are 400.
+func writeCoordinatorError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, app.ErrTaskRunNotFound), errors.Is(err, app.ErrWorkflowNotFound), errors.Is(err, app.ErrStepNotFound):
+		writeError(w, http.StatusNotFound, err)
+	case errors.Is(err, app.ErrRunNotRunning), errors.Is(err, app.ErrRunNotWaiting),
+		errors.Is(err, app.ErrWorkflowAlreadySelected), errors.Is(err, app.ErrWorkflowNotAllowed),
+		errors.Is(err, app.ErrStepNotPending), errors.Is(err, app.ErrStepNotRunning):
+		writeError(w, http.StatusConflict, err)
+	case errors.Is(err, app.ErrWorkflowUndescribed), errors.Is(err, app.ErrWorkflowNotSelected):
+		writeError(w, http.StatusBadRequest, err)
+	default:
+		writeError(w, http.StatusInternalServerError, err)
+	}
+}

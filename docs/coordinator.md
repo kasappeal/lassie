@@ -50,11 +50,9 @@ coordinator works.
 The run facts of layer 3, plus the current step states and a compact event
 summary. Used at start and after any restart or handoff. Idempotent.
 
-### `GET /v1/workflows`
-
-The allowlisted workflow catalog for this run's project: `id` and
-`description` only — the coordinator triages on descriptions, it does not
-read the step definitions.
+The triage catalog (id + description per allowlisted workflow, or every
+registered workflow when the project declares no allowlist) ships inside the
+briefing; there is no separate catalog call.
 
 ### `POST /v1/runs/{id}/workflow` — `{"workflow": "...", "reason": "..."}`
 

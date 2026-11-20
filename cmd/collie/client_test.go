@@ -84,7 +84,7 @@ func TestClientOverUnixSocket(t *testing.T) {
 			"collie": {Name: "collie", Path: "/project"},
 		},
 	}
-	api := httpapi.New(&fakeSubmitter{run: submitted}, &fakeRuns{runs: map[string]domain.TaskRun{"run-1": submitted}}, &fakeWorkflows{}, projects)
+	api := httpapi.New(&fakeSubmitter{run: submitted}, &fakeRuns{runs: map[string]domain.TaskRun{"run-1": submitted}}, &fakeWorkflows{}, projects, nil, nil)
 	go api.Serve(listener)
 	t.Cleanup(func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)

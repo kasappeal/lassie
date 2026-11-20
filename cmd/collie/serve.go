@@ -85,6 +85,9 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil)
 	scheduler := app.NewRunScheduler(store, executor, loaded, paths.worktrees, nil)
 
+	coordinatorService := app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, nil, nil)
+	coordinatorService.OnSettled = scheduler.ProcessQueued
+
 	ctx := context.Background()
 	if err := scheduler.Reconcile(ctx); err != nil {
 		store.Close()
@@ -99,7 +102,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 		return nil, fmt.Errorf("process queued runs: %w", err)
 	}
 
-	api := httpapi.New(submitter, store, workflows, loaded, scheduler)
+	api := httpapi.New(submitter, store, workflows, loaded, scheduler, coordinatorService)
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- api.Serve(listener)

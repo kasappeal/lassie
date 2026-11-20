@@ -1,0 +1,536 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/kasappeal/Collie/internal/domain"
+)
+
+// RunStatusPayload events carry one structured fact about a run.
+type WorkflowSelectedEvent struct {
+	Workflow string `json:"workflow"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+type StepStartedEvent struct {
+	Step string `json:"step"`
+}
+
+type StepAgentStartedEvent struct {
+	Step      string `json:"step"`
+	AgentName string `json:"agent_name"`
+}
+
+type StepReportedEvent struct {
+	Step    string `json:"step"`
+	Status  string `json:"status"`
+	Summary string `json:"summary,omitempty"`
+}
+
+type UserAnsweredEvent struct {
+	Answer string `json:"answer"`
+}
+
+// CoordinatorBriefing is the run facts layer of a coordinator briefing, plus
+// everything a fresh coordinator needs to take over an existing run: the
+// step states and the event history.
+type CoordinatorBriefing struct {
+	RunID       string                    `json:"run_id"`
+	Project     string                    `json:"project"`
+	ProjectPath string                    `json:"project_path"`
+	TaskInput   string                    `json:"task_input"`
+	Status      string                    `json:"status"`
+	Workflow    string                    `json:"workflow,omitempty"`
+	Steps       []CoordinatorStepBriefing `json:"steps"`
+	Workflows   []WorkflowBriefing        `json:"workflows"`
+	Events      []domain.Event            `json:"events"`
+}
+
+// CoordinatorStepBriefing is one step as the coordinator sees it.
+type CoordinatorStepBriefing struct {
+	ID      string `json:"id"`
+	Status  string `json:"status"`
+	Error   string `json:"error,omitempty"`
+	Summary string `json:"summary,omitempty"`
+}
+
+// WorkflowBriefing is one workflow of the triage catalog: the coordinator
+// chooses by description, never by reading step definitions.
+type WorkflowBriefing struct {
+	ID          string `json:"id"`
+	Description string `json:"description"`
+}
+
+// CoordinatorService executes the socket operations of the coordinator
+// contract: every call is validated against the run state machine and
+// recorded as exactly one event. Settlements (succeeded, failed) happen
+// here, so the OnSettled hook must trigger the scheduler to offer the freed
+// capacity back to the queue.
+type CoordinatorService struct {
+	repos     TaskRunRepository
+	workflows WorkflowSource
+	projects  domain.Config
+	spawner   StepAgentSpawner
+	messenger CoordinatorMessenger
+	artifacts string
+	newID     func() string
+
+	// OnSettled runs after a run reached a terminal state. Optional; serve.go
+	// wires it to the scheduler so the queue keeps flowing.
+	OnSettled func(ctx context.Context) error
+}
+
+// NewCoordinatorService wires coordinator control. Spawner and messenger are
+// the executor-side seams; tests provide fakes.
+func NewCoordinatorService(
+	repos TaskRunRepository,
+	workflows WorkflowSource,
+	projects domain.Config,
+	artifactsDir string,
+	spawner StepAgentSpawner,
+	messenger CoordinatorMessenger,
+) *CoordinatorService {
+	return &CoordinatorService{
+		repos:     repos,
+		workflows: workflows,
+		projects:  projects,
+		spawner:   spawner,
+		messenger: messenger,
+		artifacts: artifactsDir,
+		newID:     defaultNewID,
+	}
+}
+
+// Briefing returns the run facts a coordinator needs to start or take over.
+func (s *CoordinatorService) Briefing(ctx context.Context, runID string) (CoordinatorBriefing, error) {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return CoordinatorBriefing{}, err
+	}
+	projectPath, err := s.projectPath(run.Project)
+	if err != nil {
+		return CoordinatorBriefing{}, err
+	}
+
+	events, err := s.repos.TaskRunEvents(ctx, run.ID)
+	if err != nil {
+		return CoordinatorBriefing{}, fmt.Errorf("read run events: %w", err)
+	}
+
+	briefing := CoordinatorBriefing{
+		RunID:       run.ID,
+		Project:     run.Project,
+		ProjectPath: projectPath,
+		TaskInput:   run.Task.Input,
+		Status:      string(run.Status),
+		Workflow:    run.Workflow.Name,
+		Steps:       make([]CoordinatorStepBriefing, 0, len(run.Steps)),
+		Workflows:   make([]WorkflowBriefing, 0),
+		Events:      events,
+	}
+	for _, step := range run.Steps {
+		briefing.Steps = append(briefing.Steps, CoordinatorStepBriefing{
+			ID:      step.StepID,
+			Status:  string(step.Status),
+			Error:   step.Error,
+			Summary: step.ResultSummary,
+		})
+	}
+	for _, name := range s.triageCatalog(run.Project) {
+		snapshot, err := s.workflows.Resolve(name)
+		if err != nil {
+			return CoordinatorBriefing{}, fmt.Errorf("resolve workflow %q for briefing: %w", name, err)
+		}
+		briefing.Workflows = append(briefing.Workflows, WorkflowBriefing{
+			ID:          name,
+			Description: snapshot.Description,
+		})
+	}
+	return briefing, nil
+}
+
+// SelectWorkflow performs triage: exactly once per run, only while running,
+// only within the project allowlist, and only for described workflows.
+func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, reason string) error {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Workflow.Name != "" {
+		return fmt.Errorf("%w: %q", ErrWorkflowAlreadySelected, run.Workflow.Name)
+	}
+	if run.Status != domain.RunRunning {
+		return fmt.Errorf("%w: status %q", ErrRunNotRunning, run.Status)
+	}
+
+	allowlist := s.projects.Projects[run.Project].Workflows
+	if len(allowlist) > 0 {
+		allowed := false
+		for _, candidate := range allowlist {
+			if candidate == name {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return fmt.Errorf("%w: %q not in %v", ErrWorkflowNotAllowed, name, allowlist)
+		}
+		if err := s.requireDescription(name); err != nil {
+			return err
+		}
+	}
+
+	snapshot, err := s.workflows.Resolve(name)
+	if err != nil {
+		return fmt.Errorf("%w: %q", ErrWorkflowNotFound, name)
+	}
+
+	run.Workflow = snapshot
+	run.Steps = nil
+	for _, step := range snapshot.Steps {
+		run.Steps = append(run.Steps, domain.StepRun{
+			ID:     s.newID(),
+			RunID:  run.ID,
+			StepID: step.ID,
+			Status: domain.StepPending,
+		})
+	}
+	run.CurrentStep = 0
+
+	payload, err := json.Marshal(WorkflowSelectedEvent{Workflow: name, Reason: reason})
+	if err != nil {
+		return fmt.Errorf("encode workflow selected event: %w", err)
+	}
+	return s.saveRun(ctx, run, "workflow_selected", payload)
+}
+
+// StartStep brings a pending step into execution: the state moves first and
+// is saved before the agent session exists, so a crash between the two
+// leaves a reconcilable run instead of a lost one.
+func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID string) (StepSession, error) {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return StepSession{}, err
+	}
+	if err := s.checkCoordinated(ctx, run); err != nil {
+		return StepSession{}, err
+	}
+	step, err := s.stepByID(run, stepID)
+	if err != nil {
+		return StepSession{}, err
+	}
+	if step.Status != domain.StepPending {
+		return StepSession{}, fmt.Errorf("%w: %q is %q", ErrStepNotPending, stepID, step.Status)
+	}
+	if err := step.TransitionTo(domain.StepRunning); err != nil {
+		return StepSession{}, err
+	}
+
+	payload, err := json.Marshal(StepStartedEvent{Step: stepID})
+	if err != nil {
+		return StepSession{}, fmt.Errorf("encode step started event: %w", err)
+	}
+	if err := s.saveRun(ctx, run, "step_started", payload); err != nil {
+		return StepSession{}, err
+	}
+
+	if s.spawner == nil {
+		return StepSession{}, errors.New("no step agent spawner configured")
+	}
+	session, err := s.spawner.StartStepAgent(ctx, run, stepID)
+	if err != nil {
+		cause := fmt.Errorf("start agent for step %q: %w", stepID, err)
+		if failErr := s.failRun(ctx, run, cause); failErr != nil {
+			return StepSession{}, failErr
+		}
+		return StepSession{}, cause
+	}
+
+	run.Metadata[metadataAgentKey(stepID)] = session.AgentName
+	if session.WorkspaceID != "" {
+		run.Metadata["workspace_id"] = session.WorkspaceID
+	}
+	payload, err = json.Marshal(StepAgentStartedEvent{Step: stepID, AgentName: session.AgentName})
+	if err != nil {
+		return StepSession{}, fmt.Errorf("encode step agent started event: %w", err)
+	}
+	if err := s.saveRun(ctx, run, "step_agent_started", payload); err != nil {
+		return StepSession{}, err
+	}
+	return session, nil
+}
+
+// ReportStep records the coordinator's judgment of a finished step. The
+// result artifact is written before any state change: the durable outcome
+// must exist even if the transaction fails. The last report settles the run.
+func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, status, summary string) error {
+	if status != "succeeded" && status != "failed" {
+		return fmt.Errorf("report status must be succeeded or failed, got %q", status)
+	}
+
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if err := s.checkCoordinated(ctx, run); err != nil {
+		return err
+	}
+	step, err := s.stepByID(run, stepID)
+	if err != nil {
+		return err
+	}
+	if step.Status != domain.StepRunning {
+		return fmt.Errorf("%w: %q is %q", ErrStepNotRunning, stepID, step.Status)
+	}
+
+	if err := writeResultArtifact(s.artifacts, run.ID, stepID, status, summary); err != nil {
+		return err
+	}
+
+	next := domain.StepSucceeded
+	if status == "failed" {
+		next = domain.StepFailed
+	}
+	if err := step.TransitionTo(next); err != nil {
+		return err
+	}
+	step.ResultSummary = summary
+	if status == "failed" {
+		step.Error = summary
+	}
+	for position, candidate := range run.Steps {
+		if candidate.StepID == stepID {
+			run.CurrentStep = position + 1
+			break
+		}
+	}
+
+	payload, err := json.Marshal(StepReportedEvent{Step: stepID, Status: status, Summary: summary})
+	if err != nil {
+		return fmt.Errorf("encode step reported event: %w", err)
+	}
+	if err := s.saveRun(ctx, run, "step_reported", payload); err != nil {
+		return err
+	}
+
+	if status == "failed" {
+		return s.failRun(ctx, run, fmt.Errorf("step %q failed: %s", stepID, summary))
+	}
+	if run.CurrentStep >= len(run.Steps) {
+		return s.settleSucceeded(ctx, run)
+	}
+	return nil
+}
+
+// RequestUser is the manager-detected blocked door: the coordinator judged
+// the situation and needs the human. The run waits; the current step keeps
+// its place.
+func (s *CoordinatorService) RequestUser(ctx context.Context, runID, question, stepID string) error {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Status != domain.RunRunning {
+		return fmt.Errorf("%w: status %q", ErrRunNotRunning, run.Status)
+	}
+	if err := run.TransitionTo(domain.RunWaitingForUser); err != nil {
+		return err
+	}
+
+	payload, err := json.Marshal(RunNeedsUserEvent{Reason: question, Step: stepID, Door: "manager"})
+	if err != nil {
+		return fmt.Errorf("encode run needs user event: %w", err)
+	}
+	return s.saveRun(ctx, run, "run_needs_user", payload)
+}
+
+// Answer resumes a waiting run: the answer is delivered to the coordinator
+// session before the state changes, so a failed delivery leaves the run
+// waiting and the user can retry.
+func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) error {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Status != domain.RunWaitingForUser {
+		return fmt.Errorf("%w: status %q", ErrRunNotWaiting, run.Status)
+	}
+
+	if s.messenger == nil {
+		return fmt.Errorf("no coordinator messenger configured")
+	}
+	if err := s.messenger.Deliver(ctx, run, answer); err != nil {
+		return fmt.Errorf("deliver answer to coordinator: %w", err)
+	}
+
+	if err := run.TransitionTo(domain.RunRunning); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(UserAnsweredEvent{Answer: answer})
+	if err != nil {
+		return fmt.Errorf("encode user answered event: %w", err)
+	}
+	return s.saveRun(ctx, run, "user_answered", payload)
+}
+
+func (s *CoordinatorService) loadRun(ctx context.Context, runID string) (domain.TaskRun, error) {
+	run, err := s.repos.GetTaskRun(ctx, runID)
+	if err != nil {
+		return domain.TaskRun{}, fmt.Errorf("load run %q: %w", runID, err)
+	}
+	if run.Metadata == nil {
+		run.Metadata = map[string]string{}
+	}
+	return run, nil
+}
+
+// checkCoordinated ensures the operations that only make sense on a
+// coordinator-driven run find one: the workflow must be selected and the run
+// must be actively running.
+func (s *CoordinatorService) checkCoordinated(ctx context.Context, run domain.TaskRun) error {
+	if run.Workflow.Name == "" {
+		return fmt.Errorf("%w: run %s", ErrWorkflowNotSelected, run.ID)
+	}
+	if run.Status != domain.RunRunning {
+		return fmt.Errorf("%w: status %q", ErrRunNotRunning, run.Status)
+	}
+	return nil
+}
+
+func (s *CoordinatorService) stepByID(run domain.TaskRun, stepID string) (*domain.StepRun, error) {
+	for position := range run.Steps {
+		if run.Steps[position].StepID == stepID {
+			return &run.Steps[position], nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %q", ErrStepNotFound, stepID)
+}
+
+// triageCatalog is the workflow names the coordinator may choose from: the
+// project allowlist when declared, every registered workflow otherwise.
+func (s *CoordinatorService) triageCatalog(project string) []string {
+	allowlist := s.projects.Projects[project].Workflows
+	if len(allowlist) > 0 {
+		return allowlist
+	}
+	names, err := s.workflows.List()
+	if err != nil {
+		// A briefing with an unreadable catalog is better than no briefing.
+		return nil
+	}
+	return names
+}
+
+// requireDescription enforces that allowlisted workflows are describable:
+// triage chooses by description, so an undescribed workflow must never reach
+// the coordinator's menu.
+func (s *CoordinatorService) requireDescription(name string) error {
+	snapshot, err := s.workflows.Resolve(name)
+	if err != nil {
+		return fmt.Errorf("%w: %q", ErrWorkflowNotFound, name)
+	}
+	if snapshot.Description == "" {
+		return fmt.Errorf("%w: %q must declare a description to be triaged", ErrWorkflowUndescribed, name)
+	}
+	return nil
+}
+
+// failRun settles an infrastructure failure: the step and the run fail
+// together, the cause is recorded on both.
+func (s *CoordinatorService) failRun(ctx context.Context, run domain.TaskRun, cause error) error {
+	if err := run.TransitionTo(domain.RunFailed); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	run.CompletedAt = &now
+	for position := range run.Steps {
+		step := &run.Steps[position]
+		if step.Status == domain.StepRunning {
+			_ = step.TransitionTo(domain.StepFailed)
+			step.Error = cause.Error()
+		}
+	}
+	payload, err := json.Marshal(RunFailedEvent{Error: cause.Error()})
+	if err != nil {
+		return err
+	}
+	if err := s.saveRun(ctx, run, "run_failed", payload); err != nil {
+		return err
+	}
+	if s.OnSettled != nil {
+		return s.OnSettled(ctx)
+	}
+	return nil
+}
+
+func (s *CoordinatorService) settleSucceeded(ctx context.Context, run domain.TaskRun) error {
+	if err := run.TransitionTo(domain.RunSucceeded); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	run.CompletedAt = &now
+	if err := s.saveRun(ctx, run, "run_succeeded", nil); err != nil {
+		return err
+	}
+	if s.OnSettled != nil {
+		return s.OnSettled(ctx)
+	}
+	return nil
+}
+
+func (s *CoordinatorService) projectPath(name string) (string, error) {
+	project, ok := s.projects.Projects[name]
+	if !ok {
+		return "", fmt.Errorf("%w: %q", ErrProjectNotFound, name)
+	}
+	return project.Path, nil
+}
+
+func (s *CoordinatorService) saveRun(ctx context.Context, run domain.TaskRun, eventType string, data []byte) error {
+	event := domain.Event{
+		ID:        s.newID(),
+		TaskRunID: run.ID,
+		Type:      eventType,
+		Data:      data,
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := s.repos.SaveTaskRun(ctx, run, event); err != nil {
+		return fmt.Errorf("save run %s: %w", run.ID, err)
+	}
+	return nil
+}
+
+// metadataAgentKey namespaces per-step agent sessions in the run metadata.
+func metadataAgentKey(stepID string) string {
+	return "agent_name." + stepID
+}
+
+// writeResultArtifact persists the structured outcome of a step. The file
+// contract stays the control plane's durable record of what concluded; only
+// the writing moved server-side with the coordinator.
+func writeResultArtifact(artifactsDir, runID, stepID, status, summary string) error {
+	dir := filepath.Join(artifactsDir, runID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create artifacts directory for run %s: %w", runID, err)
+	}
+	payload, err := json.Marshal(map[string]string{
+		"run_id":  runID,
+		"step_id": stepID,
+		"status":  status,
+		"summary": summary,
+	})
+	if err != nil {
+		return fmt.Errorf("encode result for step %q: %w", stepID, err)
+	}
+	path := filepath.Join(dir, "result-"+stepID+".json")
+	if err := os.WriteFile(path, payload, 0o644); err != nil {
+		return fmt.Errorf("write result for step %q: %w", stepID, err)
+	}
+	return nil
+}

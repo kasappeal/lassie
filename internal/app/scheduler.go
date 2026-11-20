@@ -28,12 +28,21 @@ type NeedsUser struct {
 	// AgentName names the attachable session, empty when the run never
 	// reached a session.
 	AgentName string
+	// Door records where the ambiguity came from: "agent" (the agent's
+	// state), "result" (missing or invalid structured result), or "manager"
+	// (the coordinator asked). Empty in legacy producers.
+	Door string
 }
 
 // RunNeedsUserEvent explains a waiting_for_user transition in its payload.
+// Door records where the block came from: "manager" when the coordinator
+// judged the situation, "agent" when the executor port reported the agent's
+// blocked state, or "result" for missing or invalid structured results.
 type RunNeedsUserEvent struct {
 	Reason    string `json:"reason"`
 	AgentName string `json:"agent_name,omitempty"`
+	Step      string `json:"step,omitempty"`
+	Door      string `json:"door,omitempty"`
 }
 
 // StepOutcome is a single workflow step as the executor observed it.
@@ -280,6 +289,7 @@ func (s *RunScheduler) settleRunAsWaiting(ctx context.Context, run domain.TaskRu
 	payload, err := json.Marshal(RunNeedsUserEvent{
 		Reason:    needsUser.Reason,
 		AgentName: needsUser.AgentName,
+		Door:      needsUser.Door,
 	})
 	if err != nil {
 		return

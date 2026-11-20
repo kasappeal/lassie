@@ -242,9 +242,13 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 	if err != nil {
 		return fmt.Errorf("encode execution metadata: %w", err)
 	}
+	snapshot, err := json.Marshal(run.Workflow)
+	if err != nil {
+		return fmt.Errorf("encode workflow snapshot: %w", err)
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE task_runs
-		SET status = ?, current_step = ?, completed_at = ?, execution_metadata = ? WHERE id = ?`,
-		run.Status, run.CurrentStep, nullableUnixNano(run.CompletedAt), metadata, run.ID,
+		SET status = ?, current_step = ?, completed_at = ?, execution_metadata = ?, workflow_snapshot = ? WHERE id = ?`,
+		run.Status, run.CurrentStep, nullableUnixNano(run.CompletedAt), metadata, snapshot, run.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("update task run: %w", err)
@@ -257,12 +261,29 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 		return fmt.Errorf("%w: %s", app.ErrTaskRunNotFound, run.ID)
 	}
 
-	for _, step := range run.Steps {
-		if _, err := tx.ExecContext(ctx, `UPDATE step_runs
+	// Workflow selection can replace the whole plan, so unknown step rows
+	// are inserted rather than skipped: saving must produce exactly the run
+	// that was passed in.
+	for position, step := range run.Steps {
+		result, err := tx.ExecContext(ctx, `UPDATE step_runs
 			SET status = ?, result_summary = ?, error = ? WHERE id = ? AND task_run_id = ?`,
 			step.Status, step.ResultSummary, step.Error, step.ID, run.ID,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("update step run %q: %w", step.ID, err)
+		}
+		updated, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("check updated step run %q: %w", step.ID, err)
+		}
+		if updated == 0 {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO step_runs
+				(id, task_run_id, position, step_id, status, result_summary, error)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				step.ID, run.ID, position, step.StepID, step.Status, step.ResultSummary, step.Error,
+			); err != nil {
+				return fmt.Errorf("insert step run %q: %w", step.ID, err)
+			}
 		}
 	}
 	if err := insertEvent(ctx, tx, event); err != nil {

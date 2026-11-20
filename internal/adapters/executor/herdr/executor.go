@@ -121,6 +121,7 @@ func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session s
 		return nil, &app.NeedsUser{
 			Reason:    fmt.Sprintf("agent state %q while running step %q", state, definition.ID),
 			AgentName: session.agentName,
+			Door:      "agent",
 		}, nil
 	}
 
@@ -129,6 +130,7 @@ func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session s
 		return nil, &app.NeedsUser{
 			Reason:    fmt.Sprintf("step %q ended with state %q but no valid result file: %v", definition.ID, state, err),
 			AgentName: session.agentName,
+			Door:      "result",
 		}, nil
 	}
 	if result.RunID != run.ID || result.StepID != definition.ID {
@@ -138,6 +140,7 @@ func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session s
 				definition.ID, result.RunID, result.StepID, run.ID,
 			),
 			AgentName: session.agentName,
+			Door:      "result",
 		}, nil
 	}
 	if result.Status == "failed" {

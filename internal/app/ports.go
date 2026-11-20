@@ -14,6 +14,15 @@ var ErrNotAGitRepository = errors.New("not a git repository")
 var ErrRunNotClaimed = errors.New("run not claimed")
 var ErrWorkflowNotFound = errors.New("workflow not found")
 var ErrProjectActiveRun = errors.New("project already has an active run")
+var ErrRunNotRunning = errors.New("run is not running")
+var ErrRunNotWaiting = errors.New("run is not waiting for user")
+var ErrWorkflowAlreadySelected = errors.New("workflow already selected")
+var ErrWorkflowNotAllowed = errors.New("workflow is not in the project allowlist")
+var ErrWorkflowUndescribed = errors.New("workflow has no description")
+var ErrStepNotFound = errors.New("step not found")
+var ErrWorkflowNotSelected = errors.New("run has no workflow selected yet")
+var ErrStepNotPending = errors.New("step is not pending")
+var ErrStepNotRunning = errors.New("step is not running")
 
 type TaskRunRepository interface {
 	CreateTaskRun(context.Context, domain.TaskRun, domain.Event) error
@@ -50,4 +59,24 @@ type WorkflowSource interface {
 // the result immediately.
 type RunExecutor interface {
 	Execute(ctx context.Context, run domain.TaskRun, runDir string) (ExecutionOutcome, error)
+}
+
+// StepAgentSpawner starts one step's agent session in the run environment.
+// The coordinator service persists the returned session identifiers before
+// anything is sent to the agent, so a crash never loses the ability to
+// reattach.
+type StepAgentSpawner interface {
+	StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (StepSession, error)
+}
+
+// StepSession identifies an agent session spawned for one step.
+type StepSession struct {
+	AgentName   string
+	WorkspaceID string
+}
+
+// CoordinatorMessenger submits a message to a run's coordinator session
+// without waiting for the coordinator to finish processing it.
+type CoordinatorMessenger interface {
+	Deliver(ctx context.Context, run domain.TaskRun, message string) error
 }
