@@ -13,7 +13,6 @@ import (
 // Implemented by app.CoordinatorService; tests provide fakes.
 type RunCoordinatorAPI interface {
 	Cancel(ctx context.Context, runID string) error
-	Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error)
 	SelectWorkflow(ctx context.Context, runID, workflow, reason string) error
 	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepSession, error)
 	WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error)
@@ -39,18 +38,6 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
-}
-
-func (s *Server) handleBriefing(w http.ResponseWriter, r *http.Request) {
-	if !s.coordinatorAvailable(w, r) {
-		return
-	}
-	briefing, err := s.coordinator.Briefing(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeCoordinatorError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, briefing)
 }
 
 func (s *Server) handleWaitStep(w http.ResponseWriter, r *http.Request) {

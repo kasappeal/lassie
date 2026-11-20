@@ -15,7 +15,7 @@ import (
 // $COLLIE_RUN_ID, which the coordinator's session carries.
 func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: collie coordinator <briefing|select-workflow|start-step|wait-step|report-step|request-user> [flags]\n" +
+		return fmt.Errorf("usage: collie coordinator <select-workflow|start-step|wait-step|report-step|request-user> [flags]\n" +
 			"  every subcommand accepts --run <run-id> (defaults to $COLLIE_RUN_ID)")
 	}
 	command, rest := args[0], args[1:]
@@ -45,13 +45,6 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	}
 
 	switch command {
-	case "briefing":
-		var briefing map[string]any
-		status, raw, err := client.do(http.MethodGet, "/v1/runs/"+*runID+"/briefing", nil, &briefing)
-		if err != nil {
-			return err
-		}
-		return coordinatorOutput(status, raw)
 	case "select-workflow":
 		if *workflow == "" {
 			return fmt.Errorf(`usage: collie coordinator select-workflow --workflow <name> [--reason "..."] [--run <id>]`)

@@ -134,7 +134,6 @@ GET  /v1/runs/{id}         run header + steps (+ execution metadata)
 GET  /v1/runs/{id}/events  the event history
 
 Coordinator control (see [coordinator.md](coordinator.md) for the contract):
-GET  /v1/runs/{id}/briefing             run facts + catalog + event history
 POST /v1/runs/{id}/workflow             triage (once, running, allowlisted)
 POST /v1/runs/{id}/steps/{step}/start   {"prompt"} spawns + briefs the worker
 GET  /v1/runs/{id}/steps/{step}/wait    long-poll until the worker settles

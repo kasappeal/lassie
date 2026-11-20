@@ -163,7 +163,7 @@ func TestCoordinatorBriefing(t *testing.T) {
 			t.Fatalf("SelectWorkflow(): %v", err)
 		}
 
-		briefing, err := svc.Briefing(ctx, "run-1")
+		briefing, err := app.BuildBriefing(ctx, store, workflows, coordinatorConfig([]string{"two-step"}), "run-1")
 		if err != nil {
 			t.Fatalf("Briefing(): %v", err)
 		}
@@ -180,10 +180,10 @@ func TestCoordinatorBriefing(t *testing.T) {
 
 	t.Run("returns run facts with the allowlisted catalog", func(t *testing.T) {
 		dir := t.TempDir()
-		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix", "two-step"}), nil, nil)
-		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		_, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix", "two-step"}), nil, nil)
+		storeRunningRun(t, store, domain.RunRunning)
 
-		briefing, err := svc.Briefing(ctx, "run-1")
+		briefing, err := app.BuildBriefing(ctx, store, describedWorkflows, coordinatorConfig([]string{"quick-fix", "two-step"}), "run-1")
 		if err != nil {
 			t.Fatalf("Briefing() unexpected error: %v", err)
 		}
@@ -204,10 +204,10 @@ func TestCoordinatorBriefing(t *testing.T) {
 
 	t.Run("without an allowlist the catalog is every workflow", func(t *testing.T) {
 		dir := t.TempDir()
-		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig(nil), nil, nil)
-		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		_, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig(nil), nil, nil)
+		storeRunningRun(t, store, domain.RunRunning)
 
-		briefing, err := svc.Briefing(ctx, "run-1")
+		briefing, err := app.BuildBriefing(ctx, store, describedWorkflows, coordinatorConfig(nil), "run-1")
 		if err != nil {
 			t.Fatalf("Briefing() unexpected error: %v", err)
 		}

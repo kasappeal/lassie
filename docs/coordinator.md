@@ -45,14 +45,9 @@ is validated against the state machine and recorded as an event; an illegal
 call is a 4xx, never a silent pass. The run stays `running` while the
 coordinator works.
 
-### `GET /v1/runs/{id}/briefing`
-
-The run facts of layer 3, plus the current step states and a compact event
-summary. Used at start and after any restart or handoff. Idempotent.
-
 The triage catalog (id + description per allowlisted workflow, or every
 registered workflow when the project declares no allowlist) ships inside the
-briefing; there is no separate catalog call.
+briefing prompt; there is no catalog call to make.
 
 ### `POST /v1/runs/{id}/workflow` — `{"workflow": "...", "reason": "..."}`
 

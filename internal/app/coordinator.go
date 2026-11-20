@@ -121,11 +121,6 @@ func NewCoordinatorService(
 	}
 }
 
-// Briefing returns the run facts a coordinator needs to start or take over.
-func (s *CoordinatorService) Briefing(ctx context.Context, runID string) (CoordinatorBriefing, error) {
-	return BuildBriefing(ctx, s.repos, s.workflows, s.projects, runID)
-}
-
 // BuildBriefing assembles the run facts any coordinator needs: shared by the
 // socket API and by the executors that inject them straight into the
 // briefing prompt.

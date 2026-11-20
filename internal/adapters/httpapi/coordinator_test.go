@@ -26,8 +26,6 @@ func testProjects() domain.Config {
 }
 
 type fakeCoordinator struct {
-	briefing     app.CoordinatorBriefing
-	briefingErr  error
 	selected     []string
 	selectErr    error
 	startedSteps []string
@@ -64,10 +62,6 @@ func (f *fakeCoordinator) Cancel(ctx context.Context, runID string) error {
 	return f.cancelErr
 }
 
-func (f *fakeCoordinator) Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error) {
-	return f.briefing, f.briefingErr
-}
-
 func (f *fakeCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, reason string) error {
 	f.selected = append(f.selected, workflow)
 	return f.selectErr
@@ -101,28 +95,6 @@ func (f *fakeCoordinator) Answer(ctx context.Context, runID, answer string) erro
 func TestCoordinatorEndpoints(t *testing.T) {
 	coordinator := &fakeCoordinator{}
 	server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, testProjects(), nil, coordinator)
-
-	t.Run("briefing returns the payload", func(t *testing.T) {
-		coordinator.briefing = app.CoordinatorBriefing{
-			RunID: "run-1", Project: "collie", ProjectPath: "/project",
-			TaskInput: "Fix it", Status: "running",
-			Workflows: []app.WorkflowBriefing{{ID: "quick-fix", Description: "Small fixes"}},
-		}
-
-		recorder := httptest.NewRecorder()
-		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/briefing", nil))
-
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("status = %d, body %s", recorder.Code, recorder.Body.String())
-		}
-		var briefing app.CoordinatorBriefing
-		if err := json.Unmarshal(recorder.Body.Bytes(), &briefing); err != nil {
-			t.Fatalf("decode briefing: %v", err)
-		}
-		if briefing.RunID != "run-1" || len(briefing.Workflows) != 1 || briefing.Workflows[0].Description != "Small fixes" {
-			t.Errorf("briefing = %+v, want the run facts with the catalog", briefing)
-		}
-	})
 
 	t.Run("workflow selection carries the body", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
