@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/kasappeal/Collie/internal/adapters/config"
 )
 
 // runUp starts the service. Without -d it runs in the foreground; with -d the
@@ -18,6 +20,13 @@ import (
 func runUp(paths runtimePaths, detached bool) error {
 	if serviceRunning(paths.pidFile) {
 		return fmt.Errorf("collie is already running (pid %s)", readPID(paths.pidFile))
+	}
+
+	// Fail before spawning anything when the setup itself is broken: a
+	// missing or invalid configuration must surface here, not as a silent
+	// child death in the log file.
+	if _, err := config.Load(paths.configPath); err != nil {
+		return fmt.Errorf("%w\ncreate the configuration at %s (see docs/configuration.md)", err, paths.configPath)
 	}
 
 	if !detached {
