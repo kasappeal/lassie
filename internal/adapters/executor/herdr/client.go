@@ -164,6 +164,21 @@ func (c Client) Prompt(ctx context.Context, target, text string, until ...string
 	return result.state(), nil
 }
 
+// Submit delivers a message to an agent without waiting for the agent to
+// process it. Message delivery is submission, never a blocking conversation.
+func (c Client) Submit(ctx context.Context, target, text string) error {
+	runner := c.runnerOrDefault()
+
+	output, err := runner.Output(ctx, "agent", "prompt", target, text)
+	if err != nil {
+		return fmt.Errorf("submit message to agent %q: %w", target, err)
+	}
+	if _, err := decodeJSON[agentStatusResult](output); err != nil {
+		return fmt.Errorf("parse submit response: %w", err)
+	}
+	return nil
+}
+
 // Wait waits for the agent to reach one of the requested states without
 // submitting anything. Restarted runs re-observe their existing session this
 // way; prompts are never resent.

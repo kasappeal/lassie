@@ -60,6 +60,13 @@ type CoordinatorStepBriefing struct {
 	Summary string `json:"summary,omitempty"`
 }
 
+// WaitOutcome is the answer to a step wait: the executor-reported state of
+// the step's agent.
+type WaitOutcome struct {
+	Step  string `json:"step"`
+	State string `json:"state"`
+}
+
 // WorkflowBriefing is one workflow of the triage catalog: the coordinator
 // chooses by description, never by reading step definitions.
 type WorkflowBriefing struct {
@@ -77,7 +84,8 @@ type CoordinatorService struct {
 	workflows WorkflowSource
 	projects  domain.Config
 	spawner   StepAgentSpawner
-	messenger CoordinatorMessenger
+	messenger AgentMessenger
+	watcher   StepWatcher
 	artifacts string
 	newID     func() string
 
@@ -94,7 +102,8 @@ func NewCoordinatorService(
 	projects domain.Config,
 	artifactsDir string,
 	spawner StepAgentSpawner,
-	messenger CoordinatorMessenger,
+	messenger AgentMessenger,
+	watcher StepWatcher,
 ) *CoordinatorService {
 	return &CoordinatorService{
 		repos:     repos,
@@ -102,6 +111,7 @@ func NewCoordinatorService(
 		projects:  projects,
 		spawner:   spawner,
 		messenger: messenger,
+		watcher:   watcher,
 		artifacts: artifactsDir,
 		newID:     defaultNewID,
 	}
@@ -213,7 +223,7 @@ func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, re
 // StartStep brings a pending step into execution: the state moves first and
 // is saved before the agent session exists, so a crash between the two
 // leaves a reconcilable run instead of a lost one.
-func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID string) (StepSession, error) {
+func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, prompt string) (StepSession, error) {
 	run, err := s.loadRun(ctx, runID)
 	if err != nil {
 		return StepSession{}, err
@@ -243,6 +253,9 @@ func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID string
 	if s.spawner == nil {
 		return StepSession{}, errors.New("no step agent spawner configured")
 	}
+	if s.messenger == nil {
+		return StepSession{}, errors.New("no agent messenger configured")
+	}
 	session, err := s.spawner.StartStepAgent(ctx, run, stepID)
 	if err != nil {
 		cause := fmt.Errorf("start agent for step %q: %w", stepID, err)
@@ -263,7 +276,40 @@ func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID string
 	if err := s.saveRun(ctx, run, "step_agent_started", payload); err != nil {
 		return StepSession{}, err
 	}
+
+	// The coordinator's briefing is the step's instructions; the agent is
+	// already recorded, so a failed delivery is an infrastructure failure of
+	// a known session, not a lost one.
+	if prompt != "" {
+		if err := s.messenger.Deliver(ctx, session.AgentName, prompt); err != nil {
+			return StepSession{}, s.failRun(ctx, run, fmt.Errorf("brief step %q agent: %w", stepID, err))
+		}
+	}
 	return session, nil
+}
+
+// WaitStep long-polls until the step's agent settles and returns its state.
+func (s *CoordinatorService) WaitStep(ctx context.Context, runID, stepID string) (WaitOutcome, error) {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return WaitOutcome{}, err
+	}
+	if s.watcher == nil {
+		return WaitOutcome{}, errors.New("no step watcher configured")
+	}
+	step, err := s.stepByID(run, stepID)
+	if err != nil {
+		return WaitOutcome{}, err
+	}
+	agentName := run.Metadata[metadataAgentKey(stepID)]
+	if agentName == "" {
+		return WaitOutcome{}, fmt.Errorf("step %q has no agent session yet", stepID)
+	}
+	state, err := s.watcher.WaitStep(ctx, run, stepID)
+	if err != nil {
+		return WaitOutcome{}, fmt.Errorf("wait for step %q agent: %w", stepID, err)
+	}
+	return WaitOutcome{State: state, Step: step.StepID}, nil
 }
 
 // ReportStep records the coordinator's judgment of a finished step. The
@@ -363,9 +409,13 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 	}
 
 	if s.messenger == nil {
-		return fmt.Errorf("no coordinator messenger configured")
+		return fmt.Errorf("no agent messenger configured")
 	}
-	if err := s.messenger.Deliver(ctx, run, answer); err != nil {
+	agentName := run.Metadata["agent_name"]
+	if agentName == "" {
+		return fmt.Errorf("run %s has no coordinator session to answer", run.ID)
+	}
+	if err := s.messenger.Deliver(ctx, agentName, answerMessage(answer)); err != nil {
 		return fmt.Errorf("deliver answer to coordinator: %w", err)
 	}
 
@@ -504,6 +554,18 @@ func (s *CoordinatorService) saveRun(ctx context.Context, run domain.TaskRun, ev
 		return fmt.Errorf("save run %s: %w", run.ID, err)
 	}
 	return nil
+}
+
+// NeedsUserOutcome is the outcome form of "a human must look at this": the
+// executor reports the fact, the scheduler drafts the run into waiting.
+func NeedsUserOutcome(reason, agentName, door string) ExecutionOutcome {
+	return ExecutionOutcome{NeedsUser: &NeedsUser{Reason: reason, AgentName: agentName, Door: door}}
+}
+
+// answerMessage frames the user's reply so the coordinator understands what
+// arrived and why: resume is prompt delivery, so context travels with it.
+func answerMessage(answer string) string {
+	return "The user answered your question: " + answer + "\nContinue the run with this answer."
 }
 
 // metadataAgentKey namespaces per-step agent sessions in the run metadata.

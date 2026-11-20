@@ -192,6 +192,19 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 		s.settleRunAsFailed(ctx, run, execErr)
 		return
 	}
+
+	// Coordinated runs settle through the socket handlers; when the executor
+	// reports a run that already left running, the ledger is the truth and
+	// the scheduler must not settle again.
+	current, err := s.repos.GetTaskRun(ctx, run.ID)
+	if err != nil {
+		s.settleRunAsFailed(ctx, run, fmt.Errorf("reload run after execution: %w", err))
+		return
+	}
+	if current.Status != domain.RunRunning {
+		return
+	}
+
 	if outcome.NeedsUser != nil {
 		s.settleRunAsWaiting(ctx, run, *outcome.NeedsUser)
 		return

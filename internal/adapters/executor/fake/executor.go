@@ -38,6 +38,10 @@ type Result struct {
 // finished. A task input containing "fail" fails the last step, which keeps
 // failure paths reachable without randomness.
 func (e Executor) Execute(ctx context.Context, run domain.TaskRun, runDir string) (app.ExecutionOutcome, error) {
+	if run.Workflow.Name == "" {
+		return app.ExecutionOutcome{}, fmt.Errorf("prompt-only runs need a coordinator-capable executor; the fake executor only runs selected workflows")
+	}
+
 	outcome := app.ExecutionOutcome{}
 	steps := make([]string, 0, len(run.Workflow.Steps))
 	for _, step := range run.Workflow.Steps {

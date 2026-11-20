@@ -14,7 +14,8 @@ import (
 type RunCoordinatorAPI interface {
 	Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error)
 	SelectWorkflow(ctx context.Context, runID, workflow, reason string) error
-	StartStep(ctx context.Context, runID, stepID string) (app.StepSession, error)
+	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepSession, error)
+	WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error)
 	ReportStep(ctx context.Context, runID, stepID, status, summary string) error
 	RequestUser(ctx context.Context, runID, question, stepID string) error
 	Answer(ctx context.Context, runID, answer string) error
@@ -38,6 +39,18 @@ func (s *Server) handleBriefing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, briefing)
+}
+
+func (s *Server) handleWaitStep(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	outcome, err := s.coordinator.WaitStep(r.Context(), r.PathValue("id"), r.PathValue("step"))
+	if err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, outcome)
 }
 
 type selectWorkflowRequest struct {
@@ -65,11 +78,20 @@ func (s *Server) handleSelectWorkflow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "selected", "workflow": body.Workflow})
 }
 
+type startStepRequest struct {
+	Prompt string `json:"prompt"`
+}
+
 func (s *Server) handleStartStep(w http.ResponseWriter, r *http.Request) {
 	if !s.coordinatorAvailable(w, r) {
 		return
 	}
-	session, err := s.coordinator.StartStep(r.Context(), r.PathValue("id"), r.PathValue("step"))
+	var body startStepRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeMessage(w, http.StatusBadRequest, "decode request: "+err.Error())
+		return
+	}
+	session, err := s.coordinator.StartStep(r.Context(), r.PathValue("id"), r.PathValue("step"), body.Prompt)
 	if err != nil {
 		writeCoordinatorError(w, err)
 		return

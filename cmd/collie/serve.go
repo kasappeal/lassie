@@ -27,9 +27,9 @@ import (
 // chooseExecutor selects the run executor declared by the configuration.
 // "herdr" drives real pi sessions; anything else validated by the config
 // loader means the deterministic fake executor.
-func chooseExecutor(projects domain.Config, store *sqlite.Store, artifactsDir string) app.RunExecutor {
+func chooseExecutor(projects domain.Config, store *sqlite.Store, artifactsDir, configDir, socket string) app.RunExecutor {
 	if projects.Defaults.Executor == domain.ExecutorHerdr {
-		return herdrexecutor.NewExecutor(herdrexecutor.NewClient(), store, artifactsDir)
+		return herdrexecutor.NewExecutor(herdrexecutor.NewClient(), store, artifactsDir, projects, configDir, socket)
 	}
 	return fakeexecutor.New(artifactsDir)
 }
@@ -81,12 +81,20 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 
 	gitClient := git.NewClient()
 	workflows := workflow.NewDirectory(paths.workflowsDir)
-	executor := chooseExecutor(loaded, store, paths.artifacts)
+	executor := chooseExecutor(loaded, store, paths.artifacts, filepath.Dir(paths.configPath), paths.socket)
+	spawner, isSpawner := executor.(app.StepAgentSpawner)
+	messenger, isMessenger := executor.(app.AgentMessenger)
+	watcher, isWatcher := executor.(app.StepWatcher)
 	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil)
 	scheduler := app.NewRunScheduler(store, executor, loaded, paths.worktrees, nil)
 
-	coordinatorService := app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, nil, nil)
-	coordinatorService.OnSettled = scheduler.ProcessQueued
+	// The executor cannot coordinate when it lacks the spawner, messenger,
+	// and watcher ports; coordinator endpoints then stay unavailable (503).
+	var coordinatorService *app.CoordinatorService
+	if isSpawner && isMessenger && isWatcher {
+		coordinatorService = app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, spawner, messenger, watcher)
+		coordinatorService.OnSettled = scheduler.ProcessQueued
+	}
 
 	ctx := context.Background()
 	if err := scheduler.Reconcile(ctx); err != nil {

@@ -31,17 +31,12 @@ func (f *fakeSpawner) StartStepAgent(ctx context.Context, run domain.TaskRun, st
 }
 
 type fakeMessenger struct {
-	delivered []delivery
+	delivered []string
 	err       error
 }
 
-type delivery struct {
-	run     domain.TaskRun
-	message string
-}
-
-func (f *fakeMessenger) Deliver(ctx context.Context, run domain.TaskRun, message string) error {
-	f.delivered = append(f.delivered, delivery{run: run, message: message})
+func (f *fakeMessenger) Deliver(ctx context.Context, agentName, message string) error {
+	f.delivered = append(f.delivered, agentName+"|"+message)
 	return f.err
 }
 
@@ -109,7 +104,7 @@ func storeRunningRun(t *testing.T, store *sqlite.Store, status domain.RunStatus)
 func newCoordinator(t *testing.T, dir string, workflows fakeWorkflows, projects domain.Config, spawner *fakeSpawner, messenger *fakeMessenger) (*app.CoordinatorService, *int, *sqlite.Store) {
 	t.Helper()
 	store := openTestStore(t, dir)
-	svc := app.NewCoordinatorService(store, workflows, projects, filepath.Join(dir, "artifacts"), spawner, messenger)
+	svc := app.NewCoordinatorService(store, workflows, projects, filepath.Join(dir, "artifacts"), spawner, messenger, nil)
 	settled := 0
 	svc.OnSettled = func(ctx context.Context) error {
 		settled++
@@ -290,11 +285,12 @@ func TestCoordinatorStartStep(t *testing.T) {
 	t.Run("marks the step running and persists the session before use", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1", WorkspaceID: "w1"}}
-		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		messenger := &fakeMessenger{}
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, messenger)
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
 
-		session, err := svc.StartStep(ctx, "run-1", "implement")
+		session, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error")
 		if err != nil {
 			t.Fatalf("StartStep() unexpected error: %v", err)
 		}
@@ -318,16 +314,19 @@ func TestCoordinatorStartStep(t *testing.T) {
 		if run.Metadata["agent_name.implement"] != "collie-run1" || run.Metadata["workspace_id"] != "w1" {
 			t.Errorf("metadata = %v, want the persisted session identifiers", run.Metadata)
 		}
+		if len(messenger.delivered) != 1 || messenger.delivered[0] != "collie-run1|You fix the validation error" {
+			t.Errorf("delivered = %v, want the briefing sent to the step agent after persisting", messenger.delivered)
+		}
 	})
 
 	t.Run("fails the run when the spawner errors", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{err: errors.New("herdr exploded")}
-		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
 
-		_, err := svc.StartStep(ctx, "run-1", "implement")
+		_, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error")
 		if err == nil {
 			t.Fatal("StartStep() unexpected nil error")
 		}
@@ -355,7 +354,7 @@ func TestCoordinatorStartStep(t *testing.T) {
 		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), &fakeSpawner{}, nil)
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 
-		_, err := svc.StartStep(ctx, "run-1", "implement")
+		_, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error")
 		if !errors.Is(err, app.ErrWorkflowNotSelected) {
 			t.Fatalf("StartStep() error = %v, want ErrWorkflowNotSelected", err)
 		}
@@ -364,14 +363,14 @@ func TestCoordinatorStartStep(t *testing.T) {
 	t.Run("rejects a second start of the same step", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
-		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
 
-		if _, err := svc.StartStep(ctx, "run-1", "implement"); err != nil {
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error"); err != nil {
 			t.Fatalf("first StartStep(): %v", err)
 		}
-		_, err := svc.StartStep(ctx, "run-1", "implement")
+		_, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error")
 		if !errors.Is(err, app.ErrStepNotPending) {
 			t.Fatalf("second StartStep() error = %v, want ErrStepNotPending", err)
 		}
@@ -384,10 +383,10 @@ func TestCoordinatorReportStep(t *testing.T) {
 	t.Run("writes the artifact, advances, and settles a single-step run", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
-		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
-		if _, err := svc.StartStep(ctx, "run-1", "implement"); err != nil {
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error"); err != nil {
 			t.Fatalf("StartStep(): %v", err)
 		}
 
@@ -425,12 +424,12 @@ func TestCoordinatorReportStep(t *testing.T) {
 	t.Run("keeps the run running between the steps of a workflow", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
-		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"two-step"}), spawner, nil)
+		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"two-step"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
 			t.Fatalf("SelectWorkflow(): %v", err)
 		}
-		if _, err := svc.StartStep(ctx, "run-1", "first"); err != nil {
+		if _, err := svc.StartStep(ctx, "run-1", "first", "First briefing"); err != nil {
 			t.Fatalf("StartStep(): %v", err)
 		}
 
@@ -452,7 +451,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 			t.Errorf("settled = %d, want 0", *settled)
 		}
 
-		if _, err := svc.StartStep(ctx, "run-1", "second"); err != nil {
+		if _, err := svc.StartStep(ctx, "run-1", "second", "Second briefing"); err != nil {
 			t.Fatalf("StartStep(second): %v", err)
 		}
 		if err := svc.ReportStep(ctx, "run-1", "second", "succeeded", "done second"); err != nil {
@@ -473,10 +472,10 @@ func TestCoordinatorReportStep(t *testing.T) {
 	t.Run("fails the run when a step reports failure", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
-		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
-		if _, err := svc.StartStep(ctx, "run-1", "implement"); err != nil {
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error"); err != nil {
 			t.Fatalf("StartStep(): %v", err)
 		}
 
@@ -502,10 +501,10 @@ func TestCoordinatorReportStep(t *testing.T) {
 	t.Run("rejects unknown statuses without touching state", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
-		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, nil)
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
-		if _, err := svc.StartStep(ctx, "run-1", "implement"); err != nil {
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error"); err != nil {
 			t.Fatalf("StartStep(): %v", err)
 		}
 
@@ -570,8 +569,12 @@ func TestCoordinatorUserFlow(t *testing.T) {
 	t.Run("answer resumes the run and delivers through the messenger", func(t *testing.T) {
 		dir := t.TempDir()
 		messenger := &fakeMessenger{}
-		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
-		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+		run := storeRunningRun(t, store, domain.RunRunning)
+		run.Metadata["agent_name"] = "collie-coordinator"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save metadata: %v", err)
+		}
 		if err := svc.RequestUser(ctx, "run-1", "Which approach?", ""); err != nil {
 			t.Fatalf("RequestUser(): %v", err)
 		}
@@ -580,8 +583,8 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			t.Fatalf("Answer(): %v", err)
 		}
 
-		if len(messenger.delivered) != 1 || messenger.delivered[0].message != "Approach B" {
-			t.Fatalf("delivered = %+v, want one message", messenger.delivered)
+		if len(messenger.delivered) != 1 || messenger.delivered[0] != "collie-coordinator|The user answered your question: Approach B\nContinue the run with this answer." {
+			t.Fatalf("delivered = %+v, want one framed answer", messenger.delivered)
 		}
 		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
 		if err != nil {

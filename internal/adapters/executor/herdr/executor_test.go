@@ -3,6 +3,7 @@ package herdr_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,7 +95,7 @@ func TestExecutorExecute(t *testing.T) {
 		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
 			output: `{"id":"x","result":{"type":"agent_status","status":"done"}}`,
 		})}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts)
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
@@ -141,7 +142,7 @@ func TestExecutorExecute(t *testing.T) {
 		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
 			output: `{"id":"x","result":{"type":"agent_status","status":"blocked"}}`,
 		})}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts)
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
@@ -168,7 +169,7 @@ func TestExecutorExecute(t *testing.T) {
 		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
 			output: `{"id":"x","result":{"type":"agent_status","status":"done"}}`,
 		})}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts)
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
@@ -195,7 +196,7 @@ func TestExecutorExecute(t *testing.T) {
 		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
 			output: `{"id":"x","result":{"type":"agent_status","status":"done"}}`,
 		})}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts)
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
@@ -222,7 +223,7 @@ func TestExecutorExecute(t *testing.T) {
 		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
 			output: `{"id":"x","result":{"type":"agent_status","status":"done"}}`,
 		})}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts)
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		_, err = executor.Execute(ctx, run, "/worktree")
 		if err == nil || !strings.Contains(err.Error(), "tests still fail") {
@@ -246,7 +247,7 @@ func TestExecutorExecute(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts)
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, executorProjects(), "", "sock")
 
 		outcome, err := executor.Execute(ctx, run, "/worktree")
 		if err != nil {
@@ -269,4 +270,380 @@ func containsAll(args []string, want []string) bool {
 		}
 	}
 	return true
+}
+
+// executorProjects is the minimal config the herdr executor consults: the
+// project name for workspace labels.
+func executorProjects() domain.Config {
+	return domain.Config{
+		Version: 1,
+		Projects: map[string]domain.Project{
+			"collie": {Name: "collie", Path: "/project"},
+		},
+	}
+}
+
+// coordinatorProjects is the executor config for coordinator tests: the demo
+// project, one replacement allowed, no referenced coordinator.
+func coordinatorProjects() domain.Config {
+	config := executorProjects()
+	config.Projects = map[string]domain.Project{
+		"demo": {Name: "demo", Path: "/project"},
+	}
+	config.Defaults.Coordinator.Harness = "pi"
+	config.Defaults.Coordinator.MaxDeaths = 1
+	return config
+}
+
+// newCoordinatorRun creates a prompt-only running run: no workflow, no steps.
+func newCoordinatorRun(t *testing.T, store *sqlite.Store) domain.TaskRun {
+	t.Helper()
+	createdAt := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	run := domain.TaskRun{
+		ID:        "run-1",
+		Task:      domain.Task{ID: "task-1", Input: "fix the count of changes", CreatedAt: createdAt},
+		Project:   "demo",
+		Metadata:  map[string]string{},
+		Status:    domain.RunRunning,
+		CreatedAt: createdAt,
+	}
+	if err := store.CreateTaskRun(context.Background(), run, domain.Event{
+		ID: "event-1", TaskRunID: run.ID, Type: "run_created", CreatedAt: createdAt,
+	}); err != nil {
+		t.Fatalf("create run: %v", err)
+	}
+	return run
+}
+
+var coordinatorSessionCanned = []response{
+	{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
+	{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"}}}`},
+	{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t1"}}}`},
+	{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+}
+
+var replacementCanned = []response{
+	{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t9"}}}`},
+	{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+}
+
+func promptResponse(state string) response {
+	return response{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"` + state + `"}}}`}
+}
+
+func TestExecutorCoordinateRun(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("creates the session, persists identifiers, and briefs the coordinator", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		newCoordinatorRun(t, store)
+
+		run := mustRun(t, store, "run-1")
+		runner := &fakeRunner{responses: append(append([]response{}, coordinatorSessionCanned...), promptResponse("done"))}
+		runner.onCall = func(index int, args []string) {
+			// The coordinator drives the whole run through the socket during
+			// its turn: settle the run underneath the briefing prompt.
+			if index == 4 && len(args) > 1 && args[1] == "prompt" {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
+			}
+		}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock")
+
+		_, err = executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
+		if err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+
+		run, err = store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Metadata["role"] != "coordinator" || run.Metadata["agent_name"] != "collie-run1" {
+			t.Errorf("metadata = %v, want the coordinator session persisted", run.Metadata)
+		}
+		if run.Metadata["workspace_id"] != "w5B" {
+			t.Errorf("workspace id = %q, want w5B", run.Metadata["workspace_id"])
+		}
+
+		promptCall := runner.calls[4]
+		if !containsAll(promptCall.args, []string{"--wait", "--until", "done", "blocked", "unknown"}) {
+			t.Errorf("prompt args = %v, want a supervised prompt", promptCall.args)
+		}
+		if !strings.Contains(promptCall.args[3], "## Protocol") ||
+			!strings.Contains(promptCall.args[3], "engineering coordinator") {
+			t.Errorf("briefing = %.120q, want protocol and persona", promptCall.args[3])
+		}
+		if !strings.Contains(promptCall.args[3], "COLLIE_SOCKET") {
+			t.Errorf("briefing must reference the socket variable")
+		}
+	})
+
+	t.Run("returns the settled outcome from the ledger", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+
+		runner := &fakeRunner{responses: append(append([]response{}, coordinatorSessionCanned...), promptResponse("done"))}
+		runner.onCall = func(index int, args []string) {
+			// When the briefing is submitted, the coordinator has already
+			// driven the whole run through the socket: settle it underneath.
+			if index == 4 && len(args) > 1 && args[1] == "prompt" {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
+			}
+		}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock")
+
+		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
+		if err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		if len(outcome.Steps) != 1 || outcome.Steps[0].StepID != "implement" || outcome.Steps[0].Summary != "did the thing" {
+			t.Errorf("outcome = %+v, want the ledger's settled steps", outcome)
+		}
+		if outcome.NeedsUser != nil {
+			t.Errorf("NeedsUser = %+v, want nil for a settled run", outcome.NeedsUser)
+		}
+	})
+
+	t.Run("replaces a dead coordinator within the budget", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+
+		runner := &fakeRunner{responses: append(append(append([]response{}, coordinatorSessionCanned...),
+			response{err: errors.New("herdr died")}), replacementCanned...)}
+		runner.responses = append(runner.responses, promptResponse("done"))
+		runner.onCall = func(index int, args []string) {
+			if index == 7 && len(args) > 1 && args[1] == "prompt" {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "replacement finished it")
+			}
+		}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock")
+
+		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
+		if err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		if outcome.Steps[0].Summary != "replacement finished it" {
+			t.Errorf("outcome = %+v, want the replacement's settled steps", outcome)
+		}
+
+		replacementAgent := runner.calls[6]
+		if replacementAgent.args[2] != "collie-run1-a1" {
+			t.Errorf("replacement agent = %v, want the attempt-suffixed name", replacementAgent.args)
+		}
+		events, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		found := false
+		for _, event := range events {
+			if event.Type == "coordinator_replaced" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("events = %v, want coordinator_replaced", eventNames(events))
+		}
+	})
+
+	t.Run("waits for the user past the replacement budget", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		newCoordinatorRun(t, store)
+
+		runner := &fakeRunner{responses: append(append(append([]response{}, coordinatorSessionCanned...),
+			response{err: errors.New("herdr died")}), replacementCanned...)}
+		runner.responses = append(runner.responses, response{err: errors.New("herdr died again")})
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock")
+
+		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
+		if err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		if outcome.NeedsUser == nil || outcome.NeedsUser.Door != "manager" {
+			t.Fatalf("outcome = %+v, want NeedsUser through the manager door", outcome)
+		}
+		if !strings.Contains(outcome.NeedsUser.Reason, "ended 2 times") {
+			t.Errorf("reason = %q, want the death count", outcome.NeedsUser.Reason)
+		}
+	})
+
+	t.Run("reports a blocked coordinator through the agent door", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		newCoordinatorRun(t, store)
+
+		runner := &fakeRunner{responses: append(append([]response{}, coordinatorSessionCanned...), promptResponse("blocked"))}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock")
+
+		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
+		if err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		if outcome.NeedsUser == nil || outcome.NeedsUser.Door != "agent" {
+			t.Fatalf("outcome = %+v, want NeedsUser through the agent door", outcome)
+		}
+	})
+}
+
+func TestExecutorStepAgentPorts(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("StartStepAgent spawns a per-step session", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.BaseCommit = "abc"
+
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock")
+
+		session, err := executor.StartStepAgent(ctx, run, "implement")
+		if err != nil {
+			t.Fatalf("StartStepAgent() unexpected error: %v", err)
+		}
+		if session.AgentName != "collie-run1-implement" || session.WorkspaceID != "w5B" {
+			t.Errorf("session = %+v, want the per-step agent in the found workspace", session)
+		}
+		tabCall := runner.calls[1]
+		if !containsAll(tabCall.args, []string{"COLLIE_STEP_ID=implement"}) {
+			t.Errorf("tab env = %v, want the step identifier", tabCall.args)
+		}
+	})
+
+	t.Run("Deliver submits without waiting", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		newCoordinatorRun(t, store)
+
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"working"}}}`},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock")
+
+		if err := executor.Deliver(ctx, "collie-agent", "The user answered: B"); err != nil {
+			t.Fatalf("Deliver() unexpected error: %v", err)
+		}
+		call := runner.calls[0]
+		if containsAll(call.args, []string{"--wait"}) {
+			t.Errorf("submit args = %v, want no --wait", call.args)
+		}
+		if call.args[2] != "collie-agent" || call.args[3] != "The user answered: B" {
+			t.Errorf("submit args = %v, want the target and message", call.args)
+		}
+	})
+
+	t.Run("WaitStep waits on the step's persisted agent", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.Metadata["agent_name.implement"] = "collie-step"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e1", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save metadata: %v", err)
+		}
+
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"done"}}}`},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), "", "sock")
+
+		state, err := executor.WaitStep(ctx, run, "implement")
+		if err != nil {
+			t.Fatalf("WaitStep() unexpected error: %v", err)
+		}
+		if state != "done" {
+			t.Errorf("state = %q, want done", state)
+		}
+		if !containsAll(runner.calls[0].args, []string{"agent", "wait", "collie-step", "--until", "done"}) {
+			t.Errorf("wait args = %v, want the wait command", runner.calls[0].args)
+		}
+	})
+}
+
+// mustRun reloads a run from the store for the executor's value semantics.
+func mustRun(t *testing.T, store *sqlite.Store, runID string) domain.TaskRun {
+	t.Helper()
+	run, err := store.GetTaskRun(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("GetTaskRun(%q): %v", runID, err)
+	}
+	return run
+}
+
+// settleRunForTest moves the stored run to a settled state with one step
+// result, simulating what the socket handlers do underneath a coordinator.
+func settleRunForTest(t *testing.T, store *sqlite.Store, run domain.TaskRun, status domain.RunStatus, summary string) {
+	t.Helper()
+	current, err := store.GetTaskRun(context.Background(), run.ID)
+	if err != nil {
+		t.Fatalf("GetTaskRun(): %v", err)
+	}
+	if err := current.TransitionTo(status); err != nil {
+		t.Fatalf("settle run: %v", err)
+	}
+	if len(current.Steps) == 0 {
+		// A coordinated run gets its steps when the coordinator selects the
+		// workflow; a settled run therefore has one persisted row.
+		current.Steps = []domain.StepRun{{
+			ID: "step-settle", RunID: run.ID, StepID: "implement",
+			Status: domain.StepSucceeded, ResultSummary: summary,
+		}}
+	} else {
+		current.Steps[0].Status = domain.StepSucceeded
+		current.Steps[0].ResultSummary = summary
+	}
+	current.CurrentStep = 1
+	now := time.Now().UTC()
+	current.CompletedAt = &now
+	if err := store.SaveTaskRun(context.Background(), current, domain.Event{
+		ID: "settled", TaskRunID: run.ID, Type: "run_succeeded",
+	}); err != nil {
+		t.Fatalf("save settled run: %v", err)
+	}
+}
+
+func eventNames(events []domain.Event) []string {
+	names := make([]string, 0, len(events))
+	for _, event := range events {
+		names = append(names, event.Type)
+	}
+	return names
 }

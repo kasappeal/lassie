@@ -68,6 +68,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("GET /v1/runs/{id}/briefing", server.handleBriefing)
 	mux.HandleFunc("POST /v1/runs/{id}/workflow", server.handleSelectWorkflow)
 	mux.HandleFunc("POST /v1/runs/{id}/steps/{step}/start", server.handleStartStep)
+	mux.HandleFunc("GET /v1/runs/{id}/steps/{step}/wait", server.handleWaitStep)
 	mux.HandleFunc("POST /v1/runs/{id}/steps/{step}/report", server.handleReportStep)
 	mux.HandleFunc("POST /v1/runs/{id}/user-request", server.handleUserRequest)
 	mux.HandleFunc("POST /v1/runs/{id}/answer", server.handleAnswer)

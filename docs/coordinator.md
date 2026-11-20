@@ -73,6 +73,13 @@ Legal only while the run is `running` and the step is `pending`.
 Script/command steps (Milestone 6) will run by Collie itself and return their
 output instead of a session.
 
+### `GET /v1/runs/{id}/steps/{step}/wait`
+
+Long-poll: blocks until the step's agent settles through the executor port
+and returns `{"step": "...", "state": "done|idle|blocked|unknown"}`. This is
+how the coordinator monitors a worker without ever touching the execution
+environment directly.
+
 ### `POST /v1/runs/{id}/steps/{step}/report` — `{"status": "succeeded"|"failed", "summary": "..."}`
 
 The step outcome, judged by the coordinator from the step agent's work.
@@ -129,7 +136,13 @@ brief → select workflow → (start step → monitor agent → report) × N →
   `waiting_for_user` with the diagnosis. Default N: 2.
 - Service restart mid-coordination: reconcile drafts the run the same way
   step runs are reconciled today; the run is `running` with persisted
-  coordinator session metadata, so the new service can reattach or replace.
+  coordinator session metadata (under the plain `agent_name` key, so
+  `collie attach` reaches the coordinator), so the new service can reattach
+  or replace.
+- Settlements performed by socket handlers (report on the last step, or a
+  reported failure) are already in the ledger when the executor's
+  supervision returns; the scheduler reloads the run after `Execute` and
+  never settles an already-settled run twice.
 
 ## Event vocabulary additions
 

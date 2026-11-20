@@ -75,8 +75,17 @@ type StepSession struct {
 	WorkspaceID string
 }
 
-// CoordinatorMessenger submits a message to a run's coordinator session
-// without waiting for the coordinator to finish processing it.
-type CoordinatorMessenger interface {
-	Deliver(ctx context.Context, run domain.TaskRun, message string) error
+// AgentMessenger submits a message to a named agent session without waiting
+// for the agent to finish processing it. The coordinator's answers and the
+// step briefings both travel this way: delivery is submission, never a
+// blocking conversation.
+type AgentMessenger interface {
+	Deliver(ctx context.Context, agentName, message string) error
+}
+
+// StepWatcher waits until the agent session of a step settles and reports
+// its state. The coordinator monitors step agents through this port instead
+// of reaching into the execution environment.
+type StepWatcher interface {
+	WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (string, error)
 }

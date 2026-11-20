@@ -19,18 +19,31 @@ import (
 const promptTimeout = 15 * time.Minute
 
 var _ app.RunExecutor = Executor{}
+var _ app.StepAgentSpawner = Executor{}
+var _ app.AgentMessenger = Executor{}
+var _ app.StepWatcher = Executor{}
 
-// Executor runs task runs through pi sessions inside Herdr tabs. One session
-// serves the whole run: later steps continue the conversation of earlier
-// ones.
+// Executor runs task runs through pi sessions inside Herdr tabs. Direct runs
+// drive their steps themselves; coordinated runs spawn a coordinator session
+// and supervise it while the coordinator drives through Collie's API.
 type Executor struct {
 	client       Client
 	repos        app.TaskRunRepository
 	artifactsDir string
+	projects     domain.Config
+	configDir    string
+	socket       string
 }
 
-func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string) Executor {
-	return Executor{client: client, repos: repos, artifactsDir: artifactsDir}
+func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string, projects domain.Config, configDir, socket string) Executor {
+	return Executor{
+		client:       client,
+		repos:        repos,
+		artifactsDir: artifactsDir,
+		projects:     projects,
+		configDir:    configDir,
+		socket:       socket,
+	}
 }
 
 // Execute starts or reuses the run's pi session, then works through the
@@ -38,6 +51,10 @@ func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string
 // fails); agent-level ambiguity returns NeedsUser (the run waits for its
 // user). Prompts are never sent twice: an existing session is only observed.
 func (e Executor) Execute(ctx context.Context, run domain.TaskRun, runDir string) (app.ExecutionOutcome, error) {
+	if run.Workflow.Name == "" {
+		return e.coordinateRun(ctx, run, runDir)
+	}
+
 	session, err := e.session(ctx, run, runDir)
 	if err != nil {
 		return app.ExecutionOutcome{}, err
@@ -236,4 +253,336 @@ func readResult(path string) (StepResult, error) {
 type sessionInfo struct {
 	agentName string
 	reused    bool
+}
+
+// coordinatorProtocol is the protocol layer of the coordinator briefing:
+// code-owned, never overridable, and the only place that teaches the agent
+// how to drive Collie. It travels with every coordinator message.
+func coordinatorProtocol() string {
+	return `
+## Protocol
+
+You control the run through Collie's HTTP API on the Unix socket in
+$COLLIE_SOCKET. Call it exactly like this:
+curl -s --unix-socket "$COLLIE_SOCKET" -X <METHOD> http://localhost/<path> -d '<json>'
+
+Your run id is $COLLIE_RUN_ID. Endpoints:
+- GET  /v1/runs/$COLLIE_RUN_ID/briefing
+      Your facts: task input, project, step states, event history. Load it first.
+- POST /v1/runs/$COLLIE_RUN_ID/workflow
+      {"workflow": "<id>", "reason": "<why this plan>"} - once, before any step.
+- POST /v1/runs/$COLLIE_RUN_ID/steps/<id>/start
+      {"prompt": "<your briefing for the step agent>"} - spawns the step's
+      agent and delivers your prompt to it. Returns the session identifiers.
+- GET  /v1/runs/$COLLIE_RUN_ID/steps/<id>/wait
+      Blocks until the step's agent settles; returns {"state": "..."}. Use it
+      to monitor the worker before judging its work.
+- POST /v1/runs/$COLLIE_RUN_ID/steps/<id>/report
+      {"status": "succeeded" | "failed", "summary": "<what happened>"} -
+      your judgment of the step. The last report finishes the run.
+- POST /v1/runs/$COLLIE_RUN_ID/user-request
+      {"question": "<what you need>"} - the run waits for the user; you will
+      receive the answer as a new message.
+
+Sequence: load the briefing, select the workflow, then for each step in
+order: start it, wait for its agent, inspect the work, report the outcome.
+The run must end through a report. Do not stop early: when you have nothing
+pending, the run is either reported or asked for.`
+}
+
+// coordinatorBriefing assembles one coordinator message: protocol, persona,
+// and the situation. Replacements and reused sessions get the handoff note,
+// because their memory is the event history, not their own.
+func (e Executor) coordinatorBriefing(persona string, handoff bool) string {
+	if handoff {
+		return coordinatorProtocol() + "\n## Handoff\n\nYour predecessor ended before the run settled." +
+			" Reload the briefing through the protocol, read the event history," +
+			" and continue exactly where the history says.\n\n" + persona
+	}
+	return coordinatorProtocol() + "\n" + persona
+}
+
+// coordinatorFor resolves the persona and replacement budget of a run's
+// coordinator: the referenced registry entry, or Collie's built-in default.
+func (e Executor) coordinatorFor(run domain.TaskRun) (string, int, error) {
+	project, ok := e.projects.Projects[run.Project]
+	if !ok {
+		return "", 0, fmt.Errorf("%w: %q", app.ErrProjectNotFound, run.Project)
+	}
+	if project.Coordinator == "" {
+		return app.DefaultCoordinatorPersona, e.projects.Defaults.Coordinator.MaxDeaths, nil
+	}
+	coordinator, ok := e.projects.Coordinators[project.Coordinator]
+	if !ok {
+		return "", 0, fmt.Errorf("project %q references unknown coordinator %q", run.Project, project.Coordinator)
+	}
+	persona := coordinator.Prompt
+	if coordinator.PromptFile != "" {
+		content, err := os.ReadFile(filepath.Join(e.configDir, coordinator.PromptFile))
+		if err != nil {
+			return "", 0, fmt.Errorf("read coordinator prompt file: %w", err)
+		}
+		persona = string(content)
+	}
+	return persona, coordinator.MaxDeaths, nil
+}
+
+// coordinatorAgentName derives the Herdr agent name for the coordinator of a
+// run, staying within the CLI's 32-character limit; replacements get an
+// attempt suffix carved out of the identifier digits.
+func coordinatorAgentName(runID string, attempt int) string {
+	digits := strings.ReplaceAll(runID, "-", "")
+	if len(digits) > 22 {
+		digits = digits[:22]
+	}
+	if attempt > 0 {
+		if len(digits) > 20 {
+			digits = digits[:20]
+		}
+		return "collie-" + digits + fmt.Sprintf("-a%d", attempt)
+	}
+	return "collie-" + digits
+}
+
+// stepAgentName derives the Herdr agent name for one step's worker.
+func stepAgentName(runID, stepID string) string {
+	digits := strings.ReplaceAll(runID, "-", "")
+	if len(digits) > 20 {
+		digits = digits[:20]
+	}
+	suffix := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + ('a' - 'A')
+		default:
+			return '-'
+		}
+	}, stepID)
+	suffix = strings.Trim(suffix, "-")
+	for len("collie-"+digits+"-"+suffix) > 32 {
+		suffix = suffix[:len(suffix)-1]
+	}
+	return "collie-" + digits + "-" + suffix
+}
+
+// coordinateRun spawns the run's coordinator and supervises it: the
+// coordinator drives through Collie's API while this goroutine watches its
+// session. A coordinator that dies or stops early is replaced, briefed from
+// the event history; past the budget the run waits for its user. There is no
+// per-turn timer: a coordinator turn spans the whole run, and the state
+// transitions themselves are the progress signal.
+func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir string) (app.ExecutionOutcome, error) {
+	persona, maxDeaths, err := e.coordinatorFor(run)
+	if err != nil {
+		return app.ExecutionOutcome{}, err
+	}
+
+	session, err := e.coordinatorSession(ctx, run, runDir)
+	if err != nil {
+		return app.ExecutionOutcome{}, err
+	}
+
+	deaths := 0
+	for {
+		state, err := e.client.Prompt(ctx, session.agentName, e.coordinatorBriefing(persona, session.reused || deaths > 0), "done", "idle", "blocked", "unknown")
+		if err != nil {
+			deaths++
+			if deaths > maxDeaths {
+				return app.NeedsUserOutcome(
+					fmt.Sprintf("coordinator ended %d times in a row; last error: %v", deaths, err),
+					session.agentName, "manager"), nil
+			}
+			session, err = e.replaceCoordinator(ctx, run, deaths)
+			if err != nil {
+				return app.ExecutionOutcome{}, err
+			}
+			continue
+		}
+		if state == "blocked" {
+			return app.NeedsUserOutcome(
+				"the coordinator agent is blocked and asks for input",
+				session.agentName, "agent"), nil
+		}
+
+		current, err := e.repos.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			return app.ExecutionOutcome{}, fmt.Errorf("reload run %s: %w", run.ID, err)
+		}
+		switch current.Status {
+		case domain.RunSucceeded, domain.RunFailed:
+			return outcomeFromRun(current), nil
+		case domain.RunWaitingForUser:
+			return app.NeedsUserOutcome(
+				"the coordinator requested the user", session.agentName, "manager"), nil
+		}
+
+		deaths++
+		if deaths > maxDeaths {
+			return app.NeedsUserOutcome(
+				fmt.Sprintf("the coordinator ended its turn %d times without settling the run", deaths),
+				session.agentName, "manager"), nil
+		}
+		session, err = e.replaceCoordinator(ctx, run, deaths)
+		if err != nil {
+			return app.ExecutionOutcome{}, err
+		}
+	}
+}
+
+// coordinatorSession reuses the persisted coordinator session after a
+// restart, or creates the workspace, tab, and agent and persists their
+// identifiers before the briefing is ever sent.
+func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, runDir string) (sessionInfo, error) {
+	if agentName, ok := run.Metadata["agent_name"]; ok && agentName != "" {
+		return sessionInfo{agentName: agentName, reused: true}, nil
+	}
+
+	workspaceID, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
+	if err != nil {
+		return sessionInfo{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
+	}
+	paneID, err := e.client.CreateTab(ctx, workspaceID, runDir, "collie coordinator: "+run.ID, map[string]string{
+		"COLLIE_RUN_ID": run.ID,
+		"COLLIE_SOCKET": e.socket,
+	})
+	if err != nil {
+		return sessionInfo{}, fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
+	}
+	agentName := coordinatorAgentName(run.ID, 0)
+	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
+		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
+	}
+
+	run.Metadata["executor"] = "herdr"
+	run.Metadata["role"] = "coordinator"
+	run.Metadata["workspace_id"] = workspaceID
+	run.Metadata["agent_name"] = agentName
+	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
+		ID:        "execution-" + run.ID,
+		TaskRunID: run.ID,
+		Type:      "execution_started",
+		Data:      []byte(`{}`),
+		CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		return sessionInfo{}, fmt.Errorf("persist coordinator session identifiers: %w", err)
+	}
+	return sessionInfo{agentName: agentName}, nil
+}
+
+// replaceCoordinator spawns a fresh coordinator after the previous one died,
+// recording the replacement in the ledger before anything is sent.
+func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, deaths int) (sessionInfo, error) {
+	runDir := e.stepRunDir(run)
+
+	workspaceID := run.Metadata["workspace_id"]
+	if workspaceID == "" {
+		var err error
+		workspaceID, err = e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
+		if err != nil {
+			return sessionInfo{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
+		}
+	}
+	paneID, err := e.client.CreateTab(ctx, workspaceID, runDir, "collie coordinator: "+run.ID, map[string]string{
+		"COLLIE_RUN_ID": run.ID,
+		"COLLIE_SOCKET": e.socket,
+	})
+	if err != nil {
+		return sessionInfo{}, fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
+	}
+	agentName := coordinatorAgentName(run.ID, deaths)
+	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
+		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
+	}
+
+	run.Metadata["agent_name"] = agentName
+	payload, err := json.Marshal(CoordinatorReplacedEvent{Attempt: deaths, AgentName: agentName})
+	if err != nil {
+		return sessionInfo{}, fmt.Errorf("encode coordinator replaced event: %w", err)
+	}
+	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
+		ID:        fmt.Sprintf("coordinator-replaced-%s-%d", run.ID, deaths),
+		TaskRunID: run.ID,
+		Type:      "coordinator_replaced",
+		Data:      payload,
+		CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		return sessionInfo{}, fmt.Errorf("persist coordinator replacement: %w", err)
+	}
+	return sessionInfo{agentName: agentName}, nil
+}
+
+// CoordinatorReplacedEvent records a coordinator death in the ledger.
+type CoordinatorReplacedEvent struct {
+	Attempt   int    `json:"attempt"`
+	AgentName string `json:"agent_name"`
+}
+
+// worktreesDir is derived from the artifacts directory's parent (the data
+// dir), keeping the executor's path knowledge in one place.
+func (e Executor) worktreesDir() string {
+	return filepath.Join(filepath.Dir(e.artifactsDir), "worktrees")
+}
+
+// outcomeFromRun rebuilds the execution outcome from the settled run the
+// ledger holds: the coordinator path never settles the run itself, so the
+// facts come from the store.
+func outcomeFromRun(run domain.TaskRun) app.ExecutionOutcome {
+	outcome := app.ExecutionOutcome{}
+	for _, step := range run.Steps {
+		outcome.Steps = append(outcome.Steps, app.StepOutcome{
+			StepID:  step.StepID,
+			Summary: step.ResultSummary,
+		})
+	}
+	return outcome
+}
+
+// StartStepAgent spawns the worker session for one step: project workspace,
+// tab in the run's directory, pi agent. Session identifiers go back to the
+// coordinator service, which persists them before the briefing is sent.
+func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (app.StepSession, error) {
+	workspaceID, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, e.stepRunDir(run))
+	if err != nil {
+		return app.StepSession{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
+	}
+	paneID, err := e.client.CreateTab(ctx, workspaceID, e.stepRunDir(run), "collie: "+run.ID+" / "+stepID, map[string]string{
+		"COLLIE_RUN_ID":  run.ID,
+		"COLLIE_STEP_ID": stepID,
+	})
+	if err != nil {
+		return app.StepSession{}, fmt.Errorf("create tab for step %q: %w", stepID, err)
+	}
+	agentName := stepAgentName(run.ID, stepID)
+	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
+		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
+	}
+	return app.StepSession{AgentName: agentName, WorkspaceID: workspaceID}, nil
+}
+
+// stepRunDir resolves the directory the step's agent works in: the run's
+// worktree when one exists, the project path otherwise.
+func (e Executor) stepRunDir(run domain.TaskRun) string {
+	if run.BaseCommit != "" {
+		return filepath.Join(e.worktreesDir(), run.ID)
+	}
+	if project, ok := e.projects.Projects[run.Project]; ok {
+		return project.Path
+	}
+	return ""
+}
+
+// Deliver submits a message to a named agent session without waiting.
+func (e Executor) Deliver(ctx context.Context, agentName, message string) error {
+	return e.client.Submit(ctx, agentName, message)
+}
+
+// WaitStep waits until the step's agent settles and reports its state.
+func (e Executor) WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (string, error) {
+	agentName := run.Metadata["agent_name."+stepID]
+	if agentName == "" {
+		return "", fmt.Errorf("step %q has no agent session", stepID)
+	}
+	return e.client.Wait(ctx, agentName, "done", "idle", "blocked", "unknown")
 }

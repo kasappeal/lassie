@@ -33,6 +33,9 @@ type fakeCoordinator struct {
 	startedSteps []string
 	startSession app.StepSession
 	startErr     error
+	lastPrompt   string
+	waitState    string
+	waitErr      error
 	reports      []reportCall
 	reportErr    error
 	requests     []userRequestCall
@@ -63,9 +66,14 @@ func (f *fakeCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, r
 	return f.selectErr
 }
 
-func (f *fakeCoordinator) StartStep(ctx context.Context, runID, stepID string) (app.StepSession, error) {
+func (f *fakeCoordinator) StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepSession, error) {
 	f.startedSteps = append(f.startedSteps, stepID)
+	f.lastPrompt = prompt
 	return f.startSession, f.startErr
+}
+
+func (f *fakeCoordinator) WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error) {
+	return app.WaitOutcome{Step: stepID, State: f.waitState}, f.waitErr
 }
 
 func (f *fakeCoordinator) ReportStep(ctx context.Context, runID, stepID, status, summary string) error {
@@ -120,11 +128,13 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("step start returns the session", func(t *testing.T) {
+	t.Run("step start returns the session and carries the prompt", func(t *testing.T) {
 		coordinator.startSession = app.StepSession{AgentName: "collie-run1", WorkspaceID: "w1"}
 
 		recorder := httptest.NewRecorder()
-		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/steps/implement/start", nil))
+		request := httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/steps/implement/start",
+			bytes.NewReader([]byte(`{"prompt":"Fix the validation error"}`)))
+		server.Handler().ServeHTTP(recorder, request)
 
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("status = %d, body %s", recorder.Code, recorder.Body.String())
@@ -135,6 +145,9 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		}
 		if session.AgentName != "collie-run1" || session.WorkspaceID != "w1" {
 			t.Errorf("session = %+v, want the spawned session", session)
+		}
+		if coordinator.lastPrompt != "Fix the validation error" {
+			t.Errorf("prompt = %q, want the coordinator's briefing", coordinator.lastPrompt)
 		}
 	})
 
@@ -173,7 +186,8 @@ func TestCoordinatorEndpoints(t *testing.T) {
 
 	t.Run("malformed bodies are rejected", func(t *testing.T) {
 		for _, path := range []string{
-			"/v1/runs/run-1/workflow", "/v1/runs/run-1/steps/implement/report",
+			"/v1/runs/run-1/workflow", "/v1/runs/run-1/steps/implement/start",
+			"/v1/runs/run-1/steps/implement/report",
 			"/v1/runs/run-1/user-request", "/v1/runs/run-1/answer",
 		} {
 			recorder := httptest.NewRecorder()

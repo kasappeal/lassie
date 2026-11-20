@@ -143,10 +143,18 @@ type call struct {
 type fakeRunner struct {
 	calls     []call
 	responses []response
+	// onCall runs before a canned response is consumed, so tests can move
+	// the world underneath the executor (e.g. settle the run when the
+	// coordinator's prompt is submitted).
+	onCall func(callIndex int, args []string)
 }
 
 func (r *fakeRunner) Output(ctx context.Context, args ...string) (string, error) {
+	index := len(r.calls)
 	r.calls = append(r.calls, call{args: args})
+	if r.onCall != nil {
+		r.onCall(index, args)
+	}
 	if len(r.responses) == 0 {
 		return "", fmt.Errorf("unexpected herdr call: herdr %s", strings.Join(args, " "))
 	}
