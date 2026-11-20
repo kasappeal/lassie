@@ -6,8 +6,10 @@ Collie is a developer-focused, self-hosted software factory control plane. Each 
 
 - A background service owns all state: SQLite for tasks, runs, steps, and an append-only event history.
 - Developers talk to it with a thin CLI over a Unix socket.
-- Every submitted run executes in the project checkout (optionally its own git worktree) through a pluggable executor.
-- Today's executors: `fake` (deterministic, for testing the machinery) and `herdr` (one Herdr tab with one pi session per run).
+- `collie run "<task>"` spawns a **coordinator** — a coding-agent session that acts as the engineering manager: it picks the workflow (triage), spawns a worker agent per step in its own git worktree, verifies the work, and reports the outcome. Collie owns the state machine and the ledger; the coordinator owns judgment. Every decision lands in the event log.
+- `collie run -w <workflow> "<task>"` executes a workflow directly, step by step, without a coordinator.
+- Execution runs through a pluggable executor per environment: `fake` (deterministic, for testing the machinery) and `herdr` (real pi sessions today; the port keeps the door open for other environments).
+- Agents never need filesystem permissions for reporting: the executor reads each agent's transcript through the environment's CLI — the agent's own final words are the step summary, and the durable `result-<step>.json` artifact is written by Collie.
 
 ## Usage
 
@@ -18,6 +20,8 @@ eval "$(bash scripts/collie-env.sh /tmp/collie-env /path/to/your/git/project)"
 ```
 
 Manually, the same effect is: `go build -o <dir>/collie ./cmd/collie`, then export `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_RUNTIME_DIR` pointing at your development roots, and put the binary's directory on `PATH`.
+
+Full reference documentation lives in [docs/configuration.md](docs/configuration.md) (config files and workflows) and [docs/cli.md](docs/cli.md) (CLI and HTTP API).
 
 ### Configuration
 
@@ -41,7 +45,7 @@ Project paths must be absolute. The optional `worktree` setting controls where a
 
 ### Workflows
 
-`$XDG_CONFIG_HOME/collie/workflows/<name>.yaml`, the file name being the workflow name:
+`$XDG_CONFIG_HOME/collie/workflows/<name>.yaml`, the file name being the workflow name. The `description` is load-bearing: it is what the coordinator triages on, so write it for an LLM choosing between plans:
 
 ```yaml
 version: 1
@@ -53,7 +57,7 @@ steps:
     prompt: Fix {{ task.input }}
 ```
 
-Prompts may reference `{{ task.input }}`, `{{ project.name }}`, and `{{ steps.<id>.summary }}` for previous steps. `prompt_file` is supported and resolved when the run is created (the run keeps an immutable snapshot; later edits only affect new runs). Approval steps and per-step `model` fields are reserved for the next milestone.
+Prompts may reference `{{ task.input }}`, `{{ project.name }}`, and `{{ steps.<id>.summary }}` for previous steps. `prompt_file` is supported and resolved when the run is created (the run keeps an immutable snapshot; later edits only affect new runs). In coordinated runs the coordinator sees each step's rendered prompt and adapts it into the worker briefing. Per-step `model`, review gates, command steps, and approvals are the next milestone.
 
 ### Driving runs
 
@@ -61,14 +65,19 @@ Prompts may reference `{{ task.input }}`, `{{ project.name }}`, and `{{ steps.<i
 collie up -d                                   # start the service (up stays in the foreground)
 collie projects                                # registered projects
 collie workflows                               # available workflows
-cd <registered-project> && collie run quick-fix "Fix the validation error"
-collie status <run-id>                         # queued → running → succeeded/failed/waiting_for_user
-collie events <run-id>                         # full event history
+cd <registered-project> && collie run "Fix the validation error"    # coordinated: the manager triages
+collie run -w quick-fix "Fix the validation error"                  # direct: skip the manager
+collie status <run-id>                         # queued → running → succeeded/failed/waiting_for_user/cancelled
+collie events <run-id>                         # full event history — the coordinator's decision trail
 collie attach <run-id> [--takeover]            # step into the run's agent session
-collie down                                    # SIGTERM via pidfile, waits for the drain
+collie answer <run-id> "Approach B"            # resume a waiting coordinated run
+collie cancel <run-id>                         # stop a queued, running, or waiting run
+collie down                                    # SIGTERM via pidfile, bounded drain
 ```
 
-With `executor: herdr`, submitting a run creates a workspace named `collie/<project>` in Herdr (found by label or created), a tab labeled `collie: <run-id>` running pi, and persists the session identifiers before the first prompt is ever sent — so a crash never loses the ability to attach, and prompts are never replayed. Runs that get blocked, lose their agent, or produce no valid structured result wait for the user (`waiting_for_user` with a `run_needs_user` event) instead of failing; only infrastructure failures fail runs.
+A coordinated run: the coordinator loads its briefing (task, workflow catalog with descriptions, step intents, event history — all injected into its prompt), selects the workflow, spawns a worker per step, waits, verifies the diff, and reports. If it dies or stalls, a fresh coordinator is briefed from the event history (a handoff, capped by `max_deaths`); when it needs you, the run waits and `collie answer` continues it. See [docs/coordinator.md](docs/coordinator.md) for the full contract.
+
+With `executor: herdr`, submitting a run creates (or finds) a Herdr workspace named `collie/<project>`: the coordinator works in the workspace's first tab, each worker gets its own tab, and the session identifiers are persisted before the first prompt is ever sent — so a crash never loses the ability to attach, and prompts are never replayed. Ambiguity (a blocked agent, an empty transcript) sends the run to `waiting_for_user` with a tagged `run_needs_user` event instead of a guess; only infrastructure failures fail runs.
 
 ## Development setup
 
@@ -130,7 +139,8 @@ make check             # go vet ./... && go test ./...
 cmd/collie/                          collie binary: service lifecycle and thin client
 internal/
 ├── domain/                          Core entities, lifecycle rules, prompt rendering
-├── app/                             Use cases, ports (submission, scheduler)
+├── app/                             Use cases, ports (submission, scheduler, coordinator control)
+├── prompts/                         Embedded prompt texts (persona, protocols)
 └── adapters/
     ├── config/                      Global YAML configuration
     ├── workflow/                    YAML workflows, snapshots, workflow directory
