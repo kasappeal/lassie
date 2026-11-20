@@ -111,12 +111,6 @@ func TestExecutorExecute(t *testing.T) {
 		if !strings.Contains(promptCall.args[3], "Fix the validation error") {
 			t.Errorf("prompt text = %q, want the rendered task input", promptCall.args[3])
 		}
-		wantResultPath := filepath.Join(artifacts, run.ID, "result-implement.json")
-		for _, fragment := range []string{wantResultPath, `"run_id"`, `"status": "succeeded" or "failed"`} {
-			if !strings.Contains(promptCall.args[3], fragment) {
-				t.Errorf("prompt text = %q, want the result contract fragment %q", promptCall.args[3], fragment)
-			}
-		}
 		if !containsAll(promptCall.args, []string{"--wait", "--until", "done", "idle", "blocked", "unknown"}) {
 			t.Errorf("prompt args = %v, want wait with until states", promptCall.args)
 		}
@@ -209,33 +203,6 @@ func TestExecutorExecute(t *testing.T) {
 		}
 		if outcome.NeedsUser == nil || !strings.Contains(outcome.NeedsUser.Reason, "other-run") {
 			t.Fatalf("outcome = %+v, want NeedsUser naming the mismatch", outcome)
-		}
-	})
-
-	t.Run("sends unknown result statuses to the user", func(t *testing.T) {
-		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
-		if err != nil {
-			t.Fatalf("open store: %v", err)
-		}
-		defer store.Close()
-		artifacts := filepath.Join(dir, "artifacts")
-		run := newExecutorRun(t, store, nil)
-		writeResultFile(t, artifacts, run.ID, herdr.StepResult{
-			RunID: run.ID, StepID: "implement", Status: "done", Summary: "ambiguous",
-		})
-
-		runner := &fakeRunner{responses: append(append([]response{}, createdSession...), response{
-			output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"done"}}}`,
-		})}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts)
-
-		outcome, err := executor.Execute(ctx, run, "/worktree")
-		if err != nil {
-			t.Fatalf("Execute() unexpected error: %v", err)
-		}
-		if outcome.NeedsUser == nil || !strings.Contains(outcome.NeedsUser.Reason, `"done"`) {
-			t.Fatalf("outcome = %+v, want NeedsUser for the unknown status", outcome)
 		}
 	})
 

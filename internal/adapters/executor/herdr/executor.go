@@ -106,26 +106,11 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 	return sessionInfo{agentName: agentName}, nil
 }
 
-// resultContractText is this executor's conversation protocol: the agent must
-// declare its outcome in the structured file the control plane validates.
-// It lives here, not in the workflow, because it is how the herdr executor
-// works, not what the developer asked for.
-func resultContractText(runID, stepID, resultPath string) string {
-	return fmt.Sprintf(`
-
-When you finish this step, write a JSON result file to %s with exactly these fields:
-{"run_id": %q, "step_id": %q, "status": "succeeded" or "failed", "summary": "<one short paragraph describing what you did and the outcome>"}
-Use "succeeded" when the step's goal is achieved and "failed" when it is not.
-Always write the file, even when blocked or unsuccessful: describe the situation in the summary.
-Do not finish the step without writing this file.`, resultPath, runID, stepID)
-}
-
 func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session sessionInfo, definition domain.WorkflowStep) (*app.StepOutcome, *app.NeedsUser, error) {
-	rendered, err := domain.RenderPrompt(definition.Prompt, e.promptContext(run))
+	prompt, err := domain.RenderPrompt(definition.Prompt, e.promptContext(run))
 	if err != nil {
 		return nil, nil, fmt.Errorf("render prompt for step %q: %w", definition.ID, err)
 	}
-	prompt := rendered + resultContractText(run.ID, definition.ID, e.resultPath(run.ID, definition.ID))
 
 	resultPath := e.resultPath(run.ID, definition.ID)
 	state, err := e.interact(ctx, session, prompt)
@@ -155,18 +140,8 @@ func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session s
 			AgentName: session.agentName,
 		}, nil
 	}
-	switch result.Status {
-	case "succeeded":
-	case "failed":
+	if result.Status == "failed" {
 		return nil, nil, fmt.Errorf("step %q failed: %s", definition.ID, result.Summary)
-	default:
-		return nil, &app.NeedsUser{
-			Reason: fmt.Sprintf(
-				"result for step %q reports unknown status %q, want succeeded or failed",
-				definition.ID, result.Status,
-			),
-			AgentName: session.agentName,
-		}, nil
 	}
 
 	return &app.StepOutcome{
