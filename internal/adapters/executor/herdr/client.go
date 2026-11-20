@@ -61,17 +61,31 @@ func (c Client) runnerOrDefault() CommandRunner {
 // FindOrCreateWorkspace returns the workspace with the wanted label. When no
 // workspace uses that label, one is created rooted at cwd. The label is the
 // identity, so callers pick namespaced labels such as "collie/<project>".
-func (c Client) FindOrCreateWorkspace(ctx context.Context, label, cwd string) (string, error) {
+// Workspace is a Herdr workspace and its first tab's root pane, the pane the
+// workspace was born with.
+type Workspace struct {
+	ID       string
+	RootPane string
+}
+
+// FindOrCreateWorkspace resolves the collie workspace for a project and,
+// with it, its root pane: the natural home for long-lived sessions like the
+// coordinator.
+func (c Client) FindOrCreateWorkspace(ctx context.Context, label, cwd string) (Workspace, error) {
 	runner := c.runnerOrDefault()
 
 	id, err := c.findWorkspace(ctx, runner, label)
 	if err != nil {
-		return "", err
+		return Workspace{}, err
 	}
-	if id != "" {
-		return id, nil
+	if id == "" {
+		return c.createWorkspace(ctx, runner, label, cwd)
 	}
-	return c.createWorkspace(ctx, runner, label, cwd)
+	rootPane, err := c.rootPane(ctx, runner, id)
+	if err != nil {
+		return Workspace{}, err
+	}
+	return Workspace{ID: id, RootPane: rootPane}, nil
 }
 
 func (c Client) findWorkspace(ctx context.Context, runner CommandRunner, label string) (string, error) {
@@ -91,19 +105,50 @@ func (c Client) findWorkspace(ctx context.Context, runner CommandRunner, label s
 	return "", nil
 }
 
-func (c Client) createWorkspace(ctx context.Context, runner CommandRunner, label, cwd string) (string, error) {
+// rootPane finds the pane of the workspace's first tab.
+func (c Client) rootPane(ctx context.Context, runner CommandRunner, workspaceID string) (string, error) {
+	output, err := runner.Output(ctx, "pane", "list", "--workspace", workspaceID)
+	if err != nil {
+		return "", fmt.Errorf("list panes of workspace %q: %w", workspaceID, err)
+	}
+	panes, err := decodeJSON[paneListResult](output)
+	if err != nil {
+		return "", fmt.Errorf("parse pane list: %w", err)
+	}
+	firstTab := workspaceID + ":t1"
+	for _, pane := range panes.Panes {
+		if pane.TabID == firstTab {
+			return pane.PaneID, nil
+		}
+	}
+	return "", fmt.Errorf("workspace %q has no pane in its first tab", workspaceID)
+}
+
+// PaneAvailable reports whether the pane hosts no live agent, so a shell
+// pane can take a new session.
+func (c Client) PaneAvailable(ctx context.Context, paneID string) bool {
+	runner := c.runnerOrDefault()
+	output, err := runner.Output(ctx, "agent", "get", paneID)
+	if err != nil {
+		return true // agent_not_found and friends mean: no live agent here
+	}
+	_, err = decodeJSON[agentStatusResult](output)
+	return err != nil
+}
+
+func (c Client) createWorkspace(ctx context.Context, runner CommandRunner, label, cwd string) (Workspace, error) {
 	output, err := runner.Output(ctx, "workspace", "create", "--label", label, "--cwd", cwd)
 	if err != nil {
-		return "", fmt.Errorf("create workspace %q: %w", label, err)
+		return Workspace{}, fmt.Errorf("create workspace %q: %w", label, err)
 	}
 	result, err := decodeJSON[workspaceResult](output)
 	if err != nil {
-		return "", fmt.Errorf("parse workspace create response: %w", err)
+		return Workspace{}, fmt.Errorf("parse workspace create response: %w", err)
 	}
 	if result.Workspace.WorkspaceID == "" {
-		return "", fmt.Errorf("workspace create response has no workspace id")
+		return Workspace{}, fmt.Errorf("workspace create response has no workspace id")
 	}
-	return result.Workspace.WorkspaceID, nil
+	return Workspace{ID: result.Workspace.WorkspaceID, RootPane: result.RootPane.PaneID}, nil
 }
 
 // CreateTab opens a tab inside the workspace and returns its pane id. The tab
@@ -239,6 +284,18 @@ type workspace struct {
 
 type workspaceResult struct {
 	Workspace workspace `json:"workspace"`
+	RootPane  struct {
+		PaneID string `json:"pane_id"`
+	} `json:"root_pane"`
+}
+
+type paneListResult struct {
+	Panes []pane `json:"panes"`
+}
+
+type pane struct {
+	PaneID string `json:"pane_id"`
+	TabID  string `json:"tab_id"`
 }
 
 type tabCreateResult struct {

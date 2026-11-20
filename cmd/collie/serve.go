@@ -27,9 +27,9 @@ import (
 // chooseExecutor selects the run executor declared by the configuration.
 // "herdr" drives real pi sessions; anything else validated by the config
 // loader means the deterministic fake executor.
-func chooseExecutor(projects domain.Config, store *sqlite.Store, artifactsDir, configDir, socket string) app.RunExecutor {
+func chooseExecutor(projects domain.Config, store *sqlite.Store, artifactsDir, configDir, socket, binaryPath string) app.RunExecutor {
 	if projects.Defaults.Executor == domain.ExecutorHerdr {
-		return herdrexecutor.NewExecutor(herdrexecutor.NewClient(), store, artifactsDir, projects, configDir, socket)
+		return herdrexecutor.NewExecutor(herdrexecutor.NewClient(), store, artifactsDir, projects, configDir, socket, binaryPath)
 	}
 	return fakeexecutor.New(artifactsDir)
 }
@@ -81,7 +81,14 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 
 	gitClient := git.NewClient()
 	workflows := workflow.NewDirectory(paths.workflowsDir)
-	executor := chooseExecutor(loaded, store, paths.artifacts, filepath.Dir(paths.configPath), paths.socket)
+	binaryPath, err := os.Executable()
+	if err != nil {
+		store.Close()
+		listener.Close()
+		os.Remove(paths.pidFile)
+		return nil, fmt.Errorf("resolve collie binary: %w", err)
+	}
+	executor := chooseExecutor(loaded, store, paths.artifacts, filepath.Dir(paths.configPath), paths.socket, binaryPath)
 	spawner, isSpawner := executor.(app.StepAgentSpawner)
 	messenger, isMessenger := executor.(app.AgentMessenger)
 	watcher, isWatcher := executor.(app.StepWatcher)

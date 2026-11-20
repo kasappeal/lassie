@@ -33,9 +33,10 @@ type Executor struct {
 	projects     domain.Config
 	configDir    string
 	socket       string
+	binaryPath   string
 }
 
-func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string, projects domain.Config, configDir, socket string) Executor {
+func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string, projects domain.Config, configDir, socket, binaryPath string) Executor {
 	return Executor{
 		client:       client,
 		repos:        repos,
@@ -43,6 +44,7 @@ func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string
 		projects:     projects,
 		configDir:    configDir,
 		socket:       socket,
+		binaryPath:   binaryPath,
 	}
 }
 
@@ -87,12 +89,12 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 		return sessionInfo{agentName: agentName, reused: true}, nil
 	}
 
-	workspaceID, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
+	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
 	if err != nil {
 		return sessionInfo{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
 	}
 
-	paneID, err := e.client.CreateTab(ctx, workspaceID, runDir, "collie: "+run.ID, map[string]string{
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, "collie: "+run.ID, map[string]string{
 		"COLLIE_RUN_ID": run.ID,
 	})
 	if err != nil {
@@ -108,7 +110,7 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 	// attached to; prompts are never replayed.
 	run.Metadata = map[string]string{
 		"executor":     "herdr",
-		"workspace_id": workspaceID,
+		"workspace_id": workspace.ID,
 		"agent_name":   agentName,
 	}
 	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
@@ -295,30 +297,33 @@ func coordinatorProtocol() string {
 	return `
 ## Protocol
 
-You control the run through Collie's HTTP API on the Unix socket in
-$COLLIE_SOCKET. Call it exactly like this:
-curl -s --unix-socket "$COLLIE_SOCKET" -X <METHOD> http://localhost/<path> -d '<json>'
+You control the run with the collie CLI (the binary is at $COLLIE_BIN). Your
+run id is already set in $COLLIE_RUN_ID, so the commands need no arguments
+beyond what they show:
 
-Your run id is $COLLIE_RUN_ID. Endpoints:
-- GET  /v1/runs/$COLLIE_RUN_ID/briefing
+$COLLIE_BIN coordinator briefing
       Your facts: task input, project, step states, event history. Load it first.
-- POST /v1/runs/$COLLIE_RUN_ID/workflow
-      {"workflow": "<id>", "reason": "<why this plan>"} - once, before any step.
-- POST /v1/runs/$COLLIE_RUN_ID/steps/<id>/start
-      {"prompt": "<your briefing for the step agent>"} - spawns the step's
-      agent and delivers your prompt to it. Returns the session identifiers.
-- GET  /v1/runs/$COLLIE_RUN_ID/steps/<id>/wait
-      Blocks until the step's agent settles; returns {"state": "..."}. Use it
-      to monitor the worker before judging its work.
-- POST /v1/runs/$COLLIE_RUN_ID/steps/<id>/report
-      {"status": "succeeded" | "failed", "summary": "<what happened>"} -
-      your judgment of the step. The last report finishes the run.
-- POST /v1/runs/$COLLIE_RUN_ID/user-request
-      {"question": "<what you need>"} - the run waits for the user; you will
-      receive the answer as a new message.
 
-Sequence: load the briefing, select the workflow, then for each step in
-order: start it, wait for its agent, inspect the work, report the outcome.
+$COLLIE_BIN coordinator select-workflow <workflow> --reason "<why this plan>"
+      Once, before any step.
+
+$COLLIE_BIN coordinator start-step <step> --prompt "<your briefing for the worker>"
+      Spawns the step's agent and delivers your prompt to it.
+
+$COLLIE_BIN coordinator wait-step <step>
+      Blocks until the worker settles; prints its state. Use it to monitor
+      before judging the work.
+
+$COLLIE_BIN coordinator report-step <step> --status succeeded --summary "<what happened>"
+      Your judgment of the step. The last report finishes the run.
+      --status failed ends the run as failed; tell the user why in the summary.
+
+$COLLIE_BIN coordinator request-user "<question>"
+      The run waits for the user; you will receive the answer as a new
+      message. You can then continue.
+
+Sequence: briefing, select-workflow, then for each step in order: start-step,
+wait-step, inspect the work (read the diff, run the checks), report-step.
 The run must end through a report. Do not stop early: when you have nothing
 pending, the run is either reported or asked for.`
 }
@@ -464,6 +469,33 @@ func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir 
 	}
 }
 
+// ensureCoordinatorPane places the coordinator in the workspace's root pane
+// when that pane is a free shell, and only opens a tab otherwise. The root
+// pane is the coordinator's desk: always visible, never lost among tabs.
+func (e Executor) ensureCoordinatorPane(ctx context.Context, run domain.TaskRun, runDir string) (Workspace, string, error) {
+	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
+	if err != nil {
+		return Workspace{}, "", fmt.Errorf("find workspace for project %q: %w", run.Project, err)
+	}
+	if workspace.RootPane != "" && e.client.PaneAvailable(ctx, workspace.RootPane) {
+		return workspace, workspace.RootPane, nil
+	}
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, "collie coordinator: "+run.ID, e.coordinatorEnv(run))
+	if err != nil {
+		return Workspace{}, "", fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
+	}
+	return workspace, paneID, nil
+}
+
+// coordinatorEnv is the environment every coordinator session needs.
+func (e Executor) coordinatorEnv(run domain.TaskRun) map[string]string {
+	return map[string]string{
+		"COLLIE_RUN_ID": run.ID,
+		"COLLIE_SOCKET": e.socket,
+		"COLLIE_BIN":    e.binaryPath,
+	}
+}
+
 // coordinatorSession reuses the persisted coordinator session after a
 // restart, or creates the workspace, tab, and agent and persists their
 // identifiers before the briefing is ever sent.
@@ -472,16 +504,9 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 		return sessionInfo{agentName: agentName, reused: true}, nil
 	}
 
-	workspaceID, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
+	workspace, paneID, err := e.ensureCoordinatorPane(ctx, run, runDir)
 	if err != nil {
-		return sessionInfo{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
-	}
-	paneID, err := e.client.CreateTab(ctx, workspaceID, runDir, "collie coordinator: "+run.ID, map[string]string{
-		"COLLIE_RUN_ID": run.ID,
-		"COLLIE_SOCKET": e.socket,
-	})
-	if err != nil {
-		return sessionInfo{}, fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
+		return sessionInfo{}, err
 	}
 	agentName := coordinatorAgentName(run.ID, 0)
 	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
@@ -490,7 +515,7 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 
 	run.Metadata["executor"] = "herdr"
 	run.Metadata["role"] = "coordinator"
-	run.Metadata["workspace_id"] = workspaceID
+	run.Metadata["workspace_id"] = workspace.ID
 	run.Metadata["agent_name"] = agentName
 	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
 		ID:        "execution-" + run.ID,
@@ -509,26 +534,16 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, deaths int) (sessionInfo, error) {
 	runDir := e.stepRunDir(run)
 
-	workspaceID := run.Metadata["workspace_id"]
-	if workspaceID == "" {
-		var err error
-		workspaceID, err = e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
-		if err != nil {
-			return sessionInfo{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
-		}
-	}
-	paneID, err := e.client.CreateTab(ctx, workspaceID, runDir, "collie coordinator: "+run.ID, map[string]string{
-		"COLLIE_RUN_ID": run.ID,
-		"COLLIE_SOCKET": e.socket,
-	})
+	workspace, paneID, err := e.ensureCoordinatorPane(ctx, run, runDir)
 	if err != nil {
-		return sessionInfo{}, fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
+		return sessionInfo{}, err
 	}
 	agentName := coordinatorAgentName(run.ID, deaths)
 	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
+	run.Metadata["workspace_id"] = workspace.ID
 	run.Metadata["agent_name"] = agentName
 	payload, err := json.Marshal(CoordinatorReplacedEvent{Attempt: deaths, AgentName: agentName})
 	if err != nil {
@@ -576,11 +591,11 @@ func outcomeFromRun(run domain.TaskRun) app.ExecutionOutcome {
 // tab in the run's directory, pi agent. Session identifiers go back to the
 // coordinator service, which persists them before the briefing is sent.
 func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (app.StepSession, error) {
-	workspaceID, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, e.stepRunDir(run))
+	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, e.stepRunDir(run))
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
 	}
-	paneID, err := e.client.CreateTab(ctx, workspaceID, e.stepRunDir(run), "collie: "+run.ID+" / "+stepID, map[string]string{
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, e.stepRunDir(run), "collie: "+run.ID+" / "+stepID, map[string]string{
 		"COLLIE_RUN_ID":  run.ID,
 		"COLLIE_STEP_ID": stepID,
 	})
@@ -591,7 +606,7 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 	if err := e.client.StartAgent(ctx, agentName, paneID); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
-	return app.StepSession{AgentName: agentName, WorkspaceID: workspaceID}, nil
+	return app.StepSession{AgentName: agentName, WorkspaceID: workspace.ID}, nil
 }
 
 // stepRunDir resolves the directory the step's agent works in: the run's
