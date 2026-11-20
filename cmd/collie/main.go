@@ -50,6 +50,8 @@ func dispatch(args []string) error {
 		return runEventsCommand(paths, rest)
 	case "answer":
 		return runAnswerCommand(paths, rest)
+	case "cancel":
+		return runCancelCommand(paths, rest)
 	case "coordinator":
 		return runCoordinatorCommand(paths, rest)
 	default:

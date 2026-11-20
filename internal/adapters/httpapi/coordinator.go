@@ -12,6 +12,7 @@ import (
 // RunCoordinatorAPI is the slice of coordinator control the API exposes.
 // Implemented by app.CoordinatorService; tests provide fakes.
 type RunCoordinatorAPI interface {
+	Cancel(ctx context.Context, runID string) error
 	Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error)
 	SelectWorkflow(ctx context.Context, runID, workflow, reason string) error
 	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepSession, error)
@@ -27,6 +28,17 @@ func (s *Server) coordinatorAvailable(w http.ResponseWriter, r *http.Request) bo
 		return false
 	}
 	return true
+}
+
+func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	if err := s.coordinator.Cancel(r.Context(), r.PathValue("id")); err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 }
 
 func (s *Server) handleBriefing(w http.ResponseWriter, r *http.Request) {

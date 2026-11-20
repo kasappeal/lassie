@@ -301,6 +301,27 @@ func runEventsCommand(paths runtimePaths, args []string) error {
 	return nil
 }
 
+// runCancelCommand stops a queued, running, or waiting run at the user's
+// request.
+func runCancelCommand(paths runtimePaths, args []string) error {
+	rest := args
+	if len(rest) != 1 {
+		return fmt.Errorf("usage: collie cancel <run-id>")
+	}
+	var response struct {
+		Status string `json:"status"`
+	}
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs/"+rest[0]+"/cancel", nil, &response)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("cancel failed (status %d): %s", status, strings.TrimSpace(string(raw)))
+	}
+	fmt.Printf("run %s cancelled\n", rest[0])
+	return nil
+}
+
 // runAnswerCommand delivers the user's reply to a run waiting for them: the
 // coordinator receives it as a new message and continues the run.
 func runAnswerCommand(paths runtimePaths, args []string) error {

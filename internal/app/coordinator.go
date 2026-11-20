@@ -428,6 +428,42 @@ func (s *CoordinatorService) RequestUser(ctx context.Context, runID, question, s
 	return s.saveRun(ctx, run, "run_needs_user", payload)
 }
 
+// CancelledEvent records a user-initiated cancellation in the payload.
+type CancelledEvent struct {
+	By string `json:"by"`
+}
+
+// Cancel stops a run at the user's request. The state change is recorded
+// immediately; a coordinator still mid-turn observes the cancellation when
+// the executor reloads the run after its prompt settles, and its worker
+// sessions are left for the user to close.
+func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Status != domain.RunQueued && run.Status != domain.RunRunning && run.Status != domain.RunWaitingForUser {
+		return fmt.Errorf("run %s is %q and cannot be cancelled", run.ID, run.Status)
+	}
+	if err := run.TransitionTo(domain.RunCancelled); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	run.CompletedAt = &now
+
+	payload, err := json.Marshal(CancelledEvent{By: "user"})
+	if err != nil {
+		return fmt.Errorf("encode cancelled event: %w", err)
+	}
+	if err := s.saveRun(ctx, run, "run_cancelled", payload); err != nil {
+		return err
+	}
+	if s.OnSettled != nil {
+		return s.OnSettled(ctx)
+	}
+	return nil
+}
+
 // Answer resumes a waiting run: the answer is delivered to the coordinator
 // session before the state changes, so a failed delivery leaves the run
 // waiting and the user can retry.

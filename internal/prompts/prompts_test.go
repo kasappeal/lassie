@@ -20,8 +20,8 @@ func TestEmbeddedPrompts(t *testing.T) {
 			t.Errorf("protocol missing %q", fragment)
 		}
 	}
-	if !strings.Contains(protocol, "/usr/local/bin/collie coordinator select-workflow") {
-		t.Errorf("protocol must carry the concrete binary path, got %.80q", protocol)
+	if !strings.Contains(protocol, "/usr/local/bin/collie coordinator select-workflow --run run-1") {
+		t.Errorf("protocol must carry the concrete command with the run id, got %.120q", protocol)
 	}
 	if strings.Contains(protocol, "{{BINARY}}") {
 		t.Errorf("protocol placeholders must be substituted, got %.120q", protocol)

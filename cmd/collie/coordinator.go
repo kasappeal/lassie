@@ -10,21 +10,28 @@ import (
 )
 
 // runCoordinatorCommand is the coordinator's side of the contract: one CLI
-// verb per socket operation. The run id defaults to $COLLIE_RUN_ID, which
-// the coordinator's session carries, so the commands stay short.
+// verb per socket operation, all flags self-describing so an agent reads
+// them instead of guessing argument positions. The run id defaults to
+// $COLLIE_RUN_ID, which the coordinator's session carries.
 func runCoordinatorCommand(paths runtimePaths, args []string) error {
-	runID := os.Getenv("COLLIE_RUN_ID")
-
 	if len(args) == 0 {
-		return fmt.Errorf("usage: collie coordinator <briefing|select-workflow|start-step|wait-step|report-step|request-user> [args] (run id defaults to $COLLIE_RUN_ID)")
+		return fmt.Errorf("usage: collie coordinator <briefing|select-workflow|start-step|wait-step|report-step|request-user> [flags]\n" +
+			"  every subcommand accepts --run <run-id> (defaults to $COLLIE_RUN_ID)")
 	}
 	command, rest := args[0], args[1:]
 
-	flags := flag.NewFlagSet("coordinator", flag.ContinueOnError)
+	flags := flag.NewFlagSet("coordinator "+command, flag.ContinueOnError)
+	runID := flags.String("run", os.Getenv("COLLIE_RUN_ID"), "run id (defaults to $COLLIE_RUN_ID)")
+	workflow := flags.String("workflow", "", "the workflow to select")
+	reason := flags.String("reason", "", "why this workflow fits")
+	step := flags.String("step", "", "the step id")
+	prompt := flags.String("prompt", "", "briefing for the step agent")
+	status := flags.String("status", "", "succeeded or failed")
+	summary := flags.String("summary", "", "what happened")
+	question := flags.String("question", "", "what you need from the user")
 	if err := flags.Parse(rest); err != nil {
 		return err
 	}
-	rest = flags.Args()
 
 	// wait-step blocks until the worker settles; the HTTP client must not
 	// time the poll out.
@@ -33,82 +40,47 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		client = newPollClient(paths.socket)
 	}
 
-	resolveRunID := func() (string, error) {
-		if len(rest) > 0 {
-			return rest[0], nil
-		}
-		if runID == "" {
-			return "", fmt.Errorf("no run id: pass one or set $COLLIE_RUN_ID")
-		}
-		return runID, nil
+	if *runID == "" {
+		return fmt.Errorf("no run id: pass --run <run-id> or set $COLLIE_RUN_ID")
 	}
 
 	switch command {
 	case "briefing":
-		id, err := resolveRunID()
-		if err != nil {
-			return err
-		}
 		var briefing map[string]any
-		status, raw, err := client.do(http.MethodGet, "/v1/runs/"+id+"/briefing", nil, &briefing)
+		status, raw, err := client.do(http.MethodGet, "/v1/runs/"+*runID+"/briefing", nil, &briefing)
 		if err != nil {
 			return err
 		}
 		return coordinatorOutput(status, raw)
 	case "select-workflow":
-		id, err := resolveRunID()
-		if err != nil {
-			return err
+		if *workflow == "" {
+			return fmt.Errorf(`usage: collie coordinator select-workflow --workflow <name> [--reason "..."] [--run <id>]`)
 		}
-		rest, workflow, err := shiftArg(rest)
-		if err != nil {
-			return fmt.Errorf("usage: collie coordinator select-workflow <workflow> [--reason ...]")
-		}
-		reasonFlags := flag.NewFlagSet("select-workflow", flag.ContinueOnError)
-		reason := reasonFlags.String("reason", "", "why this workflow fits")
-		if err := reasonFlags.Parse(rest); err != nil {
-			return err
-		}
-		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+id+"/workflow",
-			map[string]string{"workflow": workflow, "reason": *reason}, &map[string]any{})
+		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/workflow",
+			map[string]string{"workflow": *workflow, "reason": *reason}, &map[string]any{})
 		if err != nil {
 			return err
 		}
 		return coordinatorOutput(status, raw)
 	case "start-step":
-		id, err := resolveRunID()
-		if err != nil {
-			return err
+		if *step == "" || *prompt == "" {
+			return fmt.Errorf(`usage: collie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]`)
 		}
-		rest, stepID, err := shiftArg(rest)
-		if err != nil {
-			return fmt.Errorf("usage: collie coordinator start-step <step> --prompt \"<briefing>\"")
-		}
-		promptFlags := flag.NewFlagSet("start-step", flag.ContinueOnError)
-		prompt := promptFlags.String("prompt", "", "briefing for the step agent")
-		if err := promptFlags.Parse(rest); err != nil {
-			return err
-		}
-		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+id+"/steps/"+stepID+"/start",
+		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/steps/"+*step+"/start",
 			map[string]string{"prompt": *prompt}, &map[string]any{})
 		if err != nil {
 			return err
 		}
 		return coordinatorOutput(status, raw)
 	case "wait-step":
-		id, err := resolveRunID()
-		if err != nil {
-			return err
-		}
-		_, stepID, err := shiftArg(rest)
-		if err != nil {
-			return fmt.Errorf("usage: collie coordinator wait-step <step>")
+		if *step == "" {
+			return fmt.Errorf(`usage: collie coordinator wait-step --step <id> [--run <id>]`)
 		}
 		var outcome struct {
 			Step  string `json:"step"`
 			State string `json:"state"`
 		}
-		status, raw, err := client.do(http.MethodGet, "/v1/runs/"+id+"/steps/"+stepID+"/wait", nil, &outcome)
+		status, raw, err := client.do(http.MethodGet, "/v1/runs/"+*runID+"/steps/"+*step+"/wait", nil, &outcome)
 		if err != nil {
 			return err
 		}
@@ -118,46 +90,21 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		fmt.Printf("step %s settled: %s\n", outcome.Step, outcome.State)
 		return nil
 	case "report-step":
-		id, err := resolveRunID()
-		if err != nil {
-			return err
+		if *step == "" || *status == "" {
+			return fmt.Errorf(`usage: collie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--run <id>]`)
 		}
-		rest, stepID, err := shiftArg(rest)
-		if err != nil {
-			return fmt.Errorf("usage: collie coordinator report-step <step> --status succeeded|failed --summary \"...\"")
-		}
-		reportFlags := flag.NewFlagSet("report-step", flag.ContinueOnError)
-		status := reportFlags.String("status", "", "succeeded or failed")
-		summary := reportFlags.String("summary", "", "what happened")
-		if err := reportFlags.Parse(rest); err != nil {
-			return err
-		}
-		if *status == "" {
-			return fmt.Errorf("--status is required (succeeded or failed)")
-		}
-		responseStatus, raw, err := client.do(http.MethodPost, "/v1/runs/"+id+"/steps/"+stepID+"/report",
+		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/steps/"+*step+"/report",
 			map[string]string{"status": *status, "summary": *summary}, &map[string]any{})
 		if err != nil {
 			return err
 		}
-		return coordinatorOutput(responseStatus, raw)
+		return coordinatorOutput(status, raw)
 	case "request-user":
-		id, err := resolveRunID()
-		if err != nil {
-			return err
+		if *question == "" {
+			return fmt.Errorf(`usage: collie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]`)
 		}
-		rest, question, err := shiftArg(rest)
-		if err != nil {
-			return fmt.Errorf("usage: collie coordinator request-user \"<question>\" [--step <step>]")
-		}
-		questionFlags := flag.NewFlagSet("request-user", flag.ContinueOnError)
-		step := questionFlags.String("step", "", "step the question is about")
-		if err := questionFlags.Parse(rest); err != nil {
-			return err
-		}
-		question = strings.Join(append([]string{question}, questionFlags.Args()...), " ")
-		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+id+"/user-request",
-			map[string]string{"question": question, "step": *step}, &map[string]any{})
+		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/user-request",
+			map[string]string{"question": *question, "step": *step}, &map[string]any{})
 		if err != nil {
 			return err
 		}
@@ -165,14 +112,6 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	default:
 		return fmt.Errorf("unknown coordinator command %q", command)
 	}
-}
-
-// shiftArg pops the first positional argument.
-func shiftArg(args []string) ([]string, string, error) {
-	if len(args) == 0 {
-		return nil, "", fmt.Errorf("missing argument")
-	}
-	return args[1:], args[0], nil
 }
 
 // coordinatorOutput surfaces service responses: errors verbatim (they carry

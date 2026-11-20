@@ -42,6 +42,8 @@ type fakeCoordinator struct {
 	requestErr   error
 	answers      []string
 	answerErr    error
+	cancelled    []string
+	cancelErr    error
 }
 
 type reportCall struct {
@@ -55,6 +57,11 @@ type userRequestCall struct {
 	runID    string
 	question string
 	step     string
+}
+
+func (f *fakeCoordinator) Cancel(ctx context.Context, runID string) error {
+	f.cancelled = append(f.cancelled, runID)
+	return f.cancelErr
 }
 
 func (f *fakeCoordinator) Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error) {
