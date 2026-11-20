@@ -47,6 +47,7 @@ collie down        # SIGTERM via the pid file, waits for the drain to finish
 cd /path/to/registered/project
 collie run "Fix the validation error in the sidebar"    # coordinated: the manager triages
 collie run -w quick-fix "Fix the validation error"      # direct: skip the manager
+collie run --detach "Fix the validation error"          # submit and return; manager stays in Herdr
 collie status <run-id>
 collie events <run-id>
 collie attach <run-id> [--takeover]
@@ -60,7 +61,10 @@ Submits a run. Two invocation shapes:
 - **Coordinated** (no `-w`): the run is created with no workflow; the
   project's coordinator (see [coordinator](coordinator.md)) is spawned,
   loads its briefing, and triages among the project's allowlisted
-  workflows. This is the default.
+  workflows. This is the default. The CLI then **takes the coordinator
+  session over into your terminal** — you watch the manager work live.
+  Detach any time and the run continues under the service's supervision
+  (`collie attach <run-id>` returns; `--detach` submits without attaching).
 - **Direct** (`-w <workflow>` / `--workflow=<name>`): the workflow is known
   at submission and the run executes it step by step with no coordinator. A
   workflow outside the project's allowlist still runs, but submission prints

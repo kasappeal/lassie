@@ -127,6 +127,12 @@ brief → select workflow → (start step → monitor agent → report) × N →
 
 ## Coordinator failure
 
+- `collie run` takes the coordinator session over into the user's terminal.
+  Herdr keeps tracking a taken-over session by name (verified: `agent get`,
+  `agent wait`, and the supervision prompt all work while attached, and the
+  association survives the attach process dying), so supervision and
+  replacement are unaffected. A taken-over root pane counts as occupied:
+  replacements open a tab, never a second coordinator.
 - The executor port reports the coordinator's agent state. A coordinator
   that dies or goes `unknown` past its timeout is **replaced**: Collie
   spawns a fresh coordinator whose briefing is the same three layers, with
