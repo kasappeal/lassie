@@ -48,7 +48,8 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 
 **Herdr executor** (`adapters/executor/herdr`) — the real environment. Two execution paths in one executor:
 
-- *Direct path* (`run -w`): one session per settings-group, prompts rendered from the workflow, prompts delivered with `herdr agent prompt --wait` until the agent settles, transcript read for the summary, artifact written server-side.
+- *Direct path* (`run -w`): one session per settings-group, prompts rendered from the workflow, prompts delivered with `herdr agent prompt --wait` until the agent settles, transcript read for the summary, artifact written server-side. Command steps skip sessions entirely: `pane run` in a fresh shell tab with an exit-code sentinel, `pane wait-output` for the verdict.
+- *Coordinated path* (`collie run` with a task): the coordinator drives agent steps through the contract; command steps are executed and settled by Collie itself — the coordinator starts them but never judges them.
 - *Coordinated path* (`collie run` with a task): spawn the coordinator session in the workspace's root pane, deliver the briefing (protocol + injected run facts + persona), supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`.
 
 **Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...`.

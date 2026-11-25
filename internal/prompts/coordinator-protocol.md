@@ -15,7 +15,9 @@ only the placeholders in <angle brackets>. Use the flags, not argument order:
 
 {{BINARY}} coordinator wait-step --run {{RUN_ID}} --step <step>
       Blocks until the worker settles; prints its state. Use it to monitor
-      before judging the work.
+      before judging the work. Command steps (their intent starts with
+      "shell:") need none of this: start-step executes and settles them
+      itself — do not wait for them or report them, just continue.
 
 {{BINARY}} coordinator report-step --run {{RUN_ID}} --step <step> --status succeeded --summary "<what happened>"
       Your judgment of the step. The last report finishes the run.

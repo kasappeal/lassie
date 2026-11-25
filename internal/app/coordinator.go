@@ -88,6 +88,7 @@ type CoordinatorService struct {
 	workflows WorkflowSource
 	projects  domain.Config
 	spawner   StepAgentSpawner
+	commander StepCommandRunner
 	messenger AgentMessenger
 	watcher   StepWatcher
 	artifacts string
@@ -106,6 +107,7 @@ func NewCoordinatorService(
 	projects domain.Config,
 	artifactsDir string,
 	spawner StepAgentSpawner,
+	commander StepCommandRunner,
 	messenger AgentMessenger,
 	watcher StepWatcher,
 ) *CoordinatorService {
@@ -114,6 +116,7 @@ func NewCoordinatorService(
 		workflows: workflows,
 		projects:  projects,
 		spawner:   spawner,
+		commander: commander,
 		messenger: messenger,
 		watcher:   watcher,
 		artifacts: artifactsDir,
@@ -167,6 +170,19 @@ func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows Workf
 		})
 		if err != nil {
 			rendered = definition.Prompt // fall back to the author's template
+		}
+		// Command steps carry their command as intent: the coordinator
+		// must not brief a worker for them, only know what they are.
+		if definition.Type == domain.StepTypeCommand {
+			rendered, err = domain.RenderPrompt(definition.Run, domain.PromptContext{
+				TaskInput:     run.Task.Input,
+				ProjectName:   run.Project,
+				StepSummaries: summaries,
+			})
+			if err != nil {
+				rendered = definition.Run
+			}
+			rendered = "shell: " + rendered
 		}
 		definitions[definition.ID] = rendered
 	}
@@ -250,46 +266,67 @@ func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, re
 // StartStep brings a pending step into execution: the state moves first and
 // is saved before the agent session exists, so a crash between the two
 // leaves a reconcilable run instead of a lost one.
-func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, prompt string) (StepSession, error) {
+func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, prompt string) (StepStart, error) {
 	run, err := s.loadRun(ctx, runID)
 	if err != nil {
-		return StepSession{}, err
+		return StepStart{}, err
 	}
 	if err := s.checkCoordinated(ctx, run); err != nil {
-		return StepSession{}, err
+		return StepStart{}, err
 	}
 	step, err := s.stepByID(run, stepID)
 	if err != nil {
-		return StepSession{}, err
+		return StepStart{}, err
 	}
 	if step.Status != domain.StepPending {
-		return StepSession{}, fmt.Errorf("%w: %q is %q", ErrStepNotPending, stepID, step.Status)
+		return StepStart{}, fmt.Errorf("%w: %q is %q", ErrStepNotPending, stepID, step.Status)
 	}
 	if err := step.TransitionTo(domain.StepRunning); err != nil {
-		return StepSession{}, err
+		return StepStart{}, err
 	}
 
 	payload, err := json.Marshal(StepStartedEvent{Step: stepID})
 	if err != nil {
-		return StepSession{}, fmt.Errorf("encode step started event: %w", err)
+		return StepStart{}, fmt.Errorf("encode step started event: %w", err)
 	}
 	if err := s.saveRun(ctx, run, "step_started", payload); err != nil {
-		return StepSession{}, err
+		return StepStart{}, err
+	}
+
+	// Command steps are deterministic: Collie executes and settles them
+	// itself — no worker, no briefing, no coordinator judgment.
+	if definition := s.commandDefinition(run, stepID); definition != nil {
+		if s.commander == nil {
+			return StepStart{}, errors.New("no step command runner configured")
+		}
+		exitCode, summary, err := s.commander.RunStepCommand(ctx, run, *definition)
+		if err != nil {
+			cause := fmt.Errorf("run command for step %q: %w", stepID, err)
+			if failErr := s.failRun(ctx, run, cause); failErr != nil {
+				return StepStart{}, failErr
+			}
+			return StepStart{}, cause
+		}
+		start, err := s.recordCommandOutcome(ctx, run, stepID, exitCode, summary)
+		if err != nil {
+			return StepStart{}, err
+		}
+		return start, nil
 	}
 
 	if s.spawner == nil {
-		return StepSession{}, errors.New("no step agent spawner configured")
+		return StepStart{}, errors.New("no step agent spawner configured")
 	}
 	if s.messenger == nil {
-		return StepSession{}, errors.New("no agent messenger configured")
+		return StepStart{}, errors.New("no agent messenger configured")
 	}
 	session, err := s.spawner.StartStepAgent(ctx, run, stepID)
 	if err != nil {
 		cause := fmt.Errorf("start agent for step %q: %w", stepID, err)
 		if failErr := s.failRun(ctx, run, cause); failErr != nil {
-			return StepSession{}, failErr
+			return StepStart{}, failErr
 		}
-		return StepSession{}, cause
+		return StepStart{}, cause
 	}
 
 	run.Metadata[metadataAgentKey(stepID)] = session.AgentName
@@ -298,10 +335,10 @@ func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, promp
 	}
 	payload, err = json.Marshal(StepAgentStartedEvent{Step: stepID, AgentName: session.AgentName})
 	if err != nil {
-		return StepSession{}, fmt.Errorf("encode step agent started event: %w", err)
+		return StepStart{}, fmt.Errorf("encode step agent started event: %w", err)
 	}
 	if err := s.saveRun(ctx, run, "step_agent_started", payload); err != nil {
-		return StepSession{}, err
+		return StepStart{}, err
 	}
 
 	// The coordinator's briefing is the step's instructions; the agent is
@@ -309,10 +346,79 @@ func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, promp
 	// a known session, not a lost one.
 	if prompt != "" {
 		if err := s.messenger.Deliver(ctx, session.AgentName, prompt); err != nil {
-			return StepSession{}, s.failRun(ctx, run, fmt.Errorf("brief step %q agent: %w", stepID, err))
+			return StepStart{}, s.failRun(ctx, run, fmt.Errorf("brief step %q agent: %w", stepID, err))
 		}
 	}
-	return session, nil
+	return StepStart{Kind: "agent", Session: &session}, nil
+}
+
+// commandDefinition returns the snapshot's definition when the step is a
+// command step, nil otherwise.
+func (s *CoordinatorService) commandDefinition(run domain.TaskRun, stepID string) *domain.WorkflowStep {
+	for _, definition := range run.Workflow.Steps {
+		if definition.ID == stepID {
+			if definition.Type == domain.StepTypeCommand {
+				definition := definition
+				return &definition
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+// recordCommandOutcome lands a finished command step in the ledger: artifact
+// first, then the step transition and the event; failure settles the run.
+func (s *CoordinatorService) recordCommandOutcome(ctx context.Context, run domain.TaskRun, stepID string, exitCode int, summary string) (StepStart, error) {
+	status := "succeeded"
+	if exitCode != 0 {
+		status = "failed"
+	}
+	if err := WriteResultArtifact(s.artifacts, run.ID, stepID, status, summary); err != nil {
+		return StepStart{}, err
+	}
+
+	step, err := s.stepByID(run, stepID)
+	if err != nil {
+		return StepStart{}, err
+	}
+	next := domain.StepSucceeded
+	if exitCode != 0 {
+		next = domain.StepFailed
+	}
+	if err := step.TransitionTo(next); err != nil {
+		return StepStart{}, err
+	}
+	step.ResultSummary = summary
+	if exitCode != 0 {
+		step.Error = summary
+	}
+	for position, candidate := range run.Steps {
+		if candidate.StepID == stepID {
+			run.CurrentStep = position + 1
+			break
+		}
+	}
+	payload, err := json.Marshal(StepReportedEvent{Step: stepID, Status: status, Summary: summary})
+	if err != nil {
+		return StepStart{}, fmt.Errorf("encode step reported event: %w", err)
+	}
+	if err := s.saveRun(ctx, run, "step_reported", payload); err != nil {
+		return StepStart{}, err
+	}
+
+	if exitCode != 0 {
+		if err := s.failRun(ctx, run, fmt.Errorf("step %q failed (exit %d): %s", stepID, exitCode, summary)); err != nil {
+			return StepStart{}, err
+		}
+		return StepStart{Kind: "command", ExitCode: exitCode, Summary: summary}, nil
+	}
+	if run.CurrentStep >= len(run.Steps) {
+		if err := s.settleSucceeded(ctx, run); err != nil {
+			return StepStart{}, err
+		}
+	}
+	return StepStart{Kind: "command", ExitCode: exitCode, Summary: summary}, nil
 }
 
 // WaitStep long-polls until the step's agent settles and returns its state.

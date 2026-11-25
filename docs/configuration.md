@@ -96,14 +96,18 @@ steps:
 | Field | Applies to | Meaning |
 | --- | --- | --- |
 | `id` | all | unique step id, referenced by later prompts |
-| `type` | all | `agent` today; `approval` and `command` validate but are not executed by any executor yet |
+| `type` | all | `agent` (worker judgment) or `command` (deterministic shell step) |
 | `prompt` | agent | inline prompt template (exactly one of `prompt` / `prompt_file`) |
 | `prompt_file` | agent | relative path to a template file next to the workflow file |
 | `harness` | agent | optional; only `pi` (or empty) today |
 | `model` | agent | model pattern for this step's session, e.g. `provider/id` |
 | `thinking` | agent | thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `title` / `message` | approval | reserved (approval not executed yet) |
-| `run` | command | reserved (command not executed yet) |
+| `run` | command | shell command to execute; template variables allowed |
+
+### Command steps
+
+A `type: command` step runs **no agent**: Collie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs), and waits for its exit code — Collie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). Command steps run in coordinated runs too: the coordinator starts them, but Collie executes and settles them itself — the coordinator neither briefs nor reports them.
 
 A step's session is launched with its resolved settings (`model` falls back to `defaults.model`); when a later step changes the settings, the run **splits** into a fresh session — a running session cannot be retuned remotely, and the split is honest about that.
 

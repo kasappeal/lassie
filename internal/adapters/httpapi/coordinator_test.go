@@ -26,22 +26,25 @@ func testProjects() domain.Config {
 }
 
 type fakeCoordinator struct {
-	selected     []string
-	selectErr    error
-	startedSteps []string
-	startSession app.StepSession
-	startErr     error
-	lastPrompt   string
-	waitState    string
-	waitErr      error
-	reports      []reportCall
-	reportErr    error
-	requests     []userRequestCall
-	requestErr   error
-	answers      []string
-	answerErr    error
-	cancelled    []string
-	cancelErr    error
+	selected       []string
+	selectErr      error
+	startedSteps   []string
+	startSession   app.StepSession
+	startErr       error
+	startCommand   bool
+	commandExit    int
+	commandSummary string
+	lastPrompt     string
+	waitState      string
+	waitErr        error
+	reports        []reportCall
+	reportErr      error
+	requests       []userRequestCall
+	requestErr     error
+	answers        []string
+	answerErr      error
+	cancelled      []string
+	cancelErr      error
 }
 
 type reportCall struct {
@@ -67,10 +70,13 @@ func (f *fakeCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, r
 	return f.selectErr
 }
 
-func (f *fakeCoordinator) StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepSession, error) {
+func (f *fakeCoordinator) StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error) {
 	f.startedSteps = append(f.startedSteps, stepID)
 	f.lastPrompt = prompt
-	return f.startSession, f.startErr
+	if f.startCommand {
+		return app.StepStart{Kind: "command", ExitCode: f.commandExit, Summary: f.commandSummary}, f.startErr
+	}
+	return app.StepStart{Kind: "agent", Session: &f.startSession}, f.startErr
 }
 
 func (f *fakeCoordinator) WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error) {
@@ -109,6 +115,7 @@ func TestCoordinatorEndpoints(t *testing.T) {
 
 	t.Run("step start returns the session and carries the prompt", func(t *testing.T) {
 		coordinator.startSession = app.StepSession{AgentName: "collie-run1", WorkspaceID: "w1"}
+		defer func() { coordinator.startSession = app.StepSession{} }()
 
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/steps/implement/start",
@@ -118,12 +125,12 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("status = %d, body %s", recorder.Code, recorder.Body.String())
 		}
-		var session app.StepSession
-		if err := json.Unmarshal(recorder.Body.Bytes(), &session); err != nil {
-			t.Fatalf("decode session: %v", err)
+		var start app.StepStart
+		if err := json.Unmarshal(recorder.Body.Bytes(), &start); err != nil {
+			t.Fatalf("decode start: %v", err)
 		}
-		if session.AgentName != "collie-run1" || session.WorkspaceID != "w1" {
-			t.Errorf("session = %+v, want the spawned session", session)
+		if start.Kind != "agent" || start.Session.AgentName != "collie-run1" || start.Session.WorkspaceID != "w1" {
+			t.Errorf("start = %+v, want the spawned agent session", start)
 		}
 		if coordinator.lastPrompt != "Fix the validation error" {
 			t.Errorf("prompt = %q, want the coordinator's briefing", coordinator.lastPrompt)
@@ -160,6 +167,29 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		server.Handler().ServeHTTP(recorder, request)
 		if recorder.Code != http.StatusOK || len(coordinator.answers) != 1 || coordinator.answers[0] != "Approach B" {
 			t.Fatalf("status = %d body %s answers = %v", recorder.Code, recorder.Body.String(), coordinator.answers)
+		}
+	})
+
+	t.Run("a command step start carries the outcome", func(t *testing.T) {
+		coordinator.startCommand = true
+		coordinator.commandExit = 0
+		coordinator.commandSummary = "3 tests passed"
+		defer func() { coordinator.startCommand = false }()
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/steps/check/start",
+			bytes.NewReader([]byte(`{"prompt":""}`)))
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, body %s", recorder.Code, recorder.Body.String())
+		}
+		var start app.StepStart
+		if err := json.Unmarshal(recorder.Body.Bytes(), &start); err != nil {
+			t.Fatalf("decode start: %v", err)
+		}
+		if start.Kind != "command" || start.ExitCode != 0 || start.Summary != "3 tests passed" {
+			t.Errorf("start = %+v, want the executed command outcome", start)
 		}
 	})
 

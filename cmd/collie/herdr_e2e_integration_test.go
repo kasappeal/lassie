@@ -152,6 +152,27 @@ func TestHerdrRealExecution(t *testing.T) {
 		t.Logf("e2e %v: direct-succeeded subtest complete", time.Since(started))
 	})
 
+	t.Run("a direct run with a command step executes it in the environment", func(t *testing.T) {
+		run := submit(t, "with-check", `Say ok; the command step does the rest.`)
+
+		trackWorkspaces()
+		final := waitForStatus(t, run.ID, "succeeded", "failed", "waiting_for_user")
+		if final.Status != "succeeded" {
+			_, details := eventSummaries(run.ID)
+			t.Fatalf("run settled as %q; events: %v", final.Status, details)
+		}
+		checkStep := ""
+		for _, step := range final.Steps {
+			if step.StepID == "check" {
+				checkStep = step.Status
+			}
+		}
+		if checkStep != "succeeded" {
+			t.Fatalf("command step state = %q, want succeeded", checkStep)
+		}
+		t.Logf("e2e %v: direct-command subtest complete", time.Since(started))
+	})
+
 	t.Run("a coordinated run gets its workflow selected by the coordinator", func(t *testing.T) {
 		run := submit(t, "", "Say the word ok. Nothing else to build: pick the fitting workflow and finish the run.")
 
@@ -209,7 +230,7 @@ defaults:
 projects:
   demo:
     path: %q
-    workflows: [ok-fix, noop]
+    workflows: [ok-fix, noop, with-check]
 `, filepath.Join(root, "project"))
 	if err := os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte(configYAML), 0o600); err != nil {
 		t.Fatalf("write config fixture: %v", err)
@@ -224,6 +245,23 @@ steps:
     prompt: |
       {{ task.input }}
 `
+	withCheck := `version: 1
+name: with-check
+description: 'Say ok, then prove the environment with a real command step.'
+steps:
+  - id: implement
+    type: agent
+    prompt: |
+      Say the word ok.
+  - id: check
+    type: command
+    run: |
+      echo "environment is alive"; test -e .git && echo "worktree present"
+`
+	if err := os.WriteFile(filepath.Join(configDir, "workflows", "with-check.yaml"), []byte(withCheck), 0o600); err != nil {
+		t.Fatalf("write workflow fixture: %v", err)
+	}
+
 	noOp := `version: 1
 name: noop
 description: 'Do nothing at all: one agent acknowledges the task and reports succeeded.'

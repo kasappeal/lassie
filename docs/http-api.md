@@ -57,7 +57,9 @@ Spawn the step's worker agent and deliver the coordinator's briefing to it.
 {"prompt": "your briefing for the worker"}
 ```
 
-The state moves first (saved before the session exists — a crash leaves a reconcilable run, not a lost one), the session identifiers are persisted, then the briefing is delivered. Returns the session (`agent_name`, `workspace_id`). `409` when the step is not pending.
+The state moves first (saved before the session exists — a crash leaves a reconcilable run, not a lost one), the session identifiers are persisted, then the briefing is delivered. Returns `{"kind": "agent", "session": {...}}`. `409` when the step is not pending.
+
+For a **command step** the same call executes and settles the step itself — no worker, no briefing: Collie runs the command in a fresh shell tab, the exit code decides, and the response is `{"kind": "command", "exit_code": 0, "summary": "..."}` with the run already advanced (or failed). The coordinator neither waits for nor reports command steps.
 
 ### `GET /v1/runs/{id}/steps/{step}/wait`
 

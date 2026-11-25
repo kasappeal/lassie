@@ -90,6 +90,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	}
 	executor := chooseExecutor(loaded, store, workflows, paths.artifacts, filepath.Dir(paths.configPath), paths.socket, binaryPath)
 	spawner, isSpawner := executor.(app.StepAgentSpawner)
+	commander, isCommander := executor.(app.StepCommandRunner)
 	messenger, isMessenger := executor.(app.AgentMessenger)
 	watcher, isWatcher := executor.(app.StepWatcher)
 	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil)
@@ -98,8 +99,8 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	// The executor cannot coordinate when it lacks the spawner, messenger,
 	// and watcher ports; coordinator endpoints then stay unavailable (503).
 	var coordinatorService *app.CoordinatorService
-	if isSpawner && isMessenger && isWatcher {
-		coordinatorService = app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, spawner, messenger, watcher)
+	if isSpawner && isCommander && isMessenger && isWatcher {
+		coordinatorService = app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, spawner, commander, messenger, watcher)
 		coordinatorService.OnSettled = scheduler.ProcessQueued
 	}
 

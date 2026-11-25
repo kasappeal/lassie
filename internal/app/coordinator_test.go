@@ -105,7 +105,7 @@ func storeRunningRun(t *testing.T, store *sqlite.Store, status domain.RunStatus)
 func newCoordinator(t *testing.T, dir string, workflows fakeWorkflows, projects domain.Config, spawner *fakeSpawner, messenger *fakeMessenger) (*app.CoordinatorService, *int, *sqlite.Store) {
 	t.Helper()
 	store := openTestStore(t, dir)
-	svc := app.NewCoordinatorService(store, workflows, projects, filepath.Join(dir, "artifacts"), spawner, messenger, nil)
+	svc := app.NewCoordinatorService(store, workflows, projects, filepath.Join(dir, "artifacts"), spawner, &fakeCommander{}, messenger, nil)
 	settled := 0
 	svc.OnSettled = func(ctx context.Context) error {
 		settled++
@@ -324,12 +324,12 @@ func TestCoordinatorStartStep(t *testing.T) {
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
 
-		session, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error")
+		start, err := svc.StartStep(ctx, "run-1", "implement", "You fix the validation error")
 		if err != nil {
 			t.Fatalf("StartStep() unexpected error: %v", err)
 		}
-		if session.AgentName != "collie-run1" {
-			t.Errorf("session = %+v, want the spawned session", session)
+		if start.Kind != "agent" || start.Session.AgentName != "collie-run1" {
+			t.Errorf("start = %+v, want an agent start with the spawned session", start)
 		}
 		if len(spawner.calls) != 1 || spawner.calls[0].stepID != "implement" {
 			t.Fatalf("spawner calls = %+v, want one call for implement", spawner.calls)
@@ -568,6 +568,133 @@ func TestCoordinatorReportStep(t *testing.T) {
 	})
 }
 
+func TestCoordinatorCommandSteps(t *testing.T) {
+	ctx := context.Background()
+
+	commandWorkflow := fakeWorkflows{
+		"with-check": domain.WorkflowSnapshot{
+			Version: 1, Name: "with-check", Description: "Implement, then check",
+			Steps: []domain.WorkflowStep{
+				{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Implement {{ task.input }}"},
+				{ID: "check", Type: domain.StepTypeCommand, Run: "make check"},
+			},
+		},
+	}
+
+	t.Run("a command step executes and settles itself", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		messenger := &fakeMessenger{}
+		commander := &fakeCommander{exitCode: 0, summary: "3 tests passed"}
+		store := openTestStore(t, dir)
+		svc := app.NewCoordinatorService(store, commandWorkflow, coordinatorConfig([]string{"with-check"}), filepath.Join(dir, "artifacts"), spawner, commander, messenger, nil)
+		storeRunningRun(t, store, domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "with-check", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "Go implement"); err != nil {
+			t.Fatalf("StartStep(implement): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done implementing"); err != nil {
+			t.Fatalf("ReportStep(implement): %v", err)
+		}
+
+		start, err := svc.StartStep(ctx, "run-1", "check", "")
+		if err != nil {
+			t.Fatalf("StartStep(check): %v", err)
+		}
+
+		if start.Kind != "command" || start.ExitCode != 0 || start.Summary != "3 tests passed" {
+			t.Fatalf("start = %+v, want the executed command outcome", start)
+		}
+		if len(commander.commands) != 1 || commander.commands[0] != "make check" {
+			t.Errorf("commands = %v, want the workflow's run value", commander.commands)
+		}
+		if len(spawner.calls) != 1 {
+			t.Errorf("spawner calls = %d, want none for the command step", len(spawner.calls))
+		}
+
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunSucceeded {
+			t.Errorf("run status = %q, want succeeded: the last step reported itself", run.Status)
+		}
+		if run.Steps[1].Status != domain.StepSucceeded || run.Steps[1].ResultSummary != "3 tests passed" {
+			t.Errorf("check step = %+v, want succeeded with the summary", run.Steps[1])
+		}
+		content, err := os.ReadFile(filepath.Join(dir, "artifacts", "run-1", "result-check.json"))
+		if err != nil {
+			t.Fatalf("read artifact: %v", err)
+		}
+		if !strings.Contains(string(content), `"status":"succeeded"`) {
+			t.Errorf("artifact = %s, want the recorded outcome", content)
+		}
+	})
+
+	t.Run("a failing command fails the run", func(t *testing.T) {
+		dir := t.TempDir()
+		commander := &fakeCommander{exitCode: 2, summary: "2 tests failed"}
+		store := openTestStore(t, dir)
+		svc := app.NewCoordinatorService(store, commandWorkflow, coordinatorConfig([]string{"with-check"}), filepath.Join(dir, "artifacts"), &fakeSpawner{}, commander, &fakeMessenger{}, nil)
+		storeRunningRun(t, store, domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "with-check", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "Go implement"); err != nil {
+			t.Fatalf("StartStep(implement): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done"); err != nil {
+			t.Fatalf("ReportStep(implement): %v", err)
+		}
+
+		start, err := svc.StartStep(ctx, "run-1", "check", "")
+		if err != nil {
+			t.Fatalf("StartStep(check): %v", err)
+		}
+		if start.ExitCode != 2 {
+			t.Fatalf("start = %+v, want the failing exit code", start)
+		}
+
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunFailed || run.Steps[1].Status != domain.StepFailed {
+			t.Errorf("run = %q, step = %q, want failed", run.Status, run.Steps[1].Status)
+		}
+	})
+
+	t.Run("a commander error is infrastructure and fails the run", func(t *testing.T) {
+		dir := t.TempDir()
+		commander := &fakeCommander{err: errors.New("herdr exploded")}
+		store := openTestStore(t, dir)
+		svc := app.NewCoordinatorService(store, commandWorkflow, coordinatorConfig([]string{"with-check"}), filepath.Join(dir, "artifacts"), &fakeSpawner{}, commander, &fakeMessenger{}, nil)
+		storeRunningRun(t, store, domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "with-check", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "Go implement"); err != nil {
+			t.Fatalf("StartStep(implement): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done"); err != nil {
+			t.Fatalf("ReportStep(implement): %v", err)
+		}
+
+		if _, err := svc.StartStep(ctx, "run-1", "check", ""); err == nil {
+			t.Fatal("StartStep(check) unexpected nil error")
+		}
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunFailed {
+			t.Errorf("run status = %q, want failed", run.Status)
+		}
+	})
+}
+
 func TestCoordinatorUserFlow(t *testing.T) {
 	ctx := context.Background()
 
@@ -688,4 +815,17 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			t.Fatalf("Answer() error = %v, want ErrRunNotWaiting", err)
 		}
 	})
+}
+
+// fakeCommander is the deterministic command runner for service tests.
+type fakeCommander struct {
+	commands []string
+	exitCode int
+	summary  string
+	err      error
+}
+
+func (f *fakeCommander) RunStepCommand(ctx context.Context, run domain.TaskRun, definition domain.WorkflowStep) (int, string, error) {
+	f.commands = append(f.commands, definition.Run)
+	return f.exitCode, f.summary, f.err
 }

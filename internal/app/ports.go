@@ -75,12 +75,28 @@ type StepSession struct {
 	WorkspaceID string
 }
 
+// StepStart is what starting a step yields: an agent session, or the
+// recorded outcome of an executed command.
+type StepStart struct {
+	Kind     string       // "agent" or "command"
+	Session  *StepSession // agent steps only
+	ExitCode int          // command steps only
+	Summary  string       // command steps only
+}
+
 // AgentMessenger submits a message to a named agent session without waiting
 // for the agent to finish processing it. The coordinator's answers and the
 // step briefings both travel this way: delivery is submission, never a
 // blocking conversation.
 type AgentMessenger interface {
 	Deliver(ctx context.Context, agentName, message string) error
+}
+
+// StepCommandRunner executes one command step in the run environment: the
+// command is rendered from the definition, made visible in a terminal, and
+// judged by its exit code. No agent, no judgment.
+type StepCommandRunner interface {
+	RunStepCommand(ctx context.Context, run domain.TaskRun, definition domain.WorkflowStep) (exitCode int, summary string, err error)
 }
 
 // StepWatcher waits until the agent session of a step settles and reports

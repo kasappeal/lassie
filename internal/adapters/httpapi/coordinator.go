@@ -14,7 +14,7 @@ import (
 type RunCoordinatorAPI interface {
 	Cancel(ctx context.Context, runID string) error
 	SelectWorkflow(ctx context.Context, runID, workflow, reason string) error
-	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepSession, error)
+	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error)
 	WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error)
 	ReportStep(ctx context.Context, runID, stepID, status, summary string) error
 	RequestUser(ctx context.Context, runID, question, stepID string) error
@@ -90,12 +90,12 @@ func (s *Server) handleStartStep(w http.ResponseWriter, r *http.Request) {
 		writeMessage(w, http.StatusBadRequest, "decode request: "+err.Error())
 		return
 	}
-	session, err := s.coordinator.StartStep(r.Context(), r.PathValue("id"), r.PathValue("step"), body.Prompt)
+	start, err := s.coordinator.StartStep(r.Context(), r.PathValue("id"), r.PathValue("step"), body.Prompt)
 	if err != nil {
 		writeCoordinatorError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, session)
+	writeJSON(w, http.StatusOK, start)
 }
 
 type reportStepRequest struct {

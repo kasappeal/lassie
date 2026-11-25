@@ -24,6 +24,7 @@ var _ app.RunExecutor = Executor{}
 var _ app.StepAgentSpawner = Executor{}
 var _ app.AgentMessenger = Executor{}
 var _ app.StepWatcher = Executor{}
+var _ app.StepCommandRunner = Executor{}
 
 // Executor runs task runs through pi sessions inside Herdr tabs. Direct runs
 // drive their steps themselves; coordinated runs spawn a coordinator session
@@ -66,15 +67,11 @@ func (e Executor) Execute(ctx context.Context, run domain.TaskRun, runDir string
 		step := &run.Steps[position]
 		definition := e.stepDefinition(run, step.StepID)
 
-		// The session matches the step's harness settings: a model or
-		// thinking change splits the conversation, because a running pi
-		// session cannot be retuned remotely.
-		session, err := e.session(ctx, run, runDir, definition)
-		if err != nil {
-			return app.ExecutionOutcome{}, err
-		}
-
-		stepOutcome, needsUser, err := e.executeStep(ctx, run, session, definition)
+		// Agent steps run in a session that matches the step's harness
+		// settings — a model or thinking change splits the conversation,
+		// because a running pi session cannot be retuned remotely. Command
+		// steps run without any session at all.
+		stepOutcome, needsUser, err := e.executeStep(ctx, run, runDir, definition)
 		if err != nil {
 			return app.ExecutionOutcome{}, err
 		}
@@ -163,7 +160,16 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 	return sessionInfo{agentName: agentName}, nil
 }
 
-func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, session sessionInfo, definition domain.WorkflowStep) (*app.StepOutcome, *app.NeedsUser, error) {
+func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, runDir string, definition domain.WorkflowStep) (*app.StepOutcome, *app.NeedsUser, error) {
+	if definition.Type == domain.StepTypeCommand {
+		return e.executeCommandStep(ctx, run, definition)
+	}
+
+	session, err := e.session(ctx, run, runDir, definition)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	rendered, err := domain.RenderPrompt(definition.Prompt, e.promptContext(run))
 	if err != nil {
 		return nil, nil, fmt.Errorf("render prompt for step %q: %w", definition.ID, err)
@@ -268,6 +274,78 @@ func agentNameFor(runID string) string {
 		name = name[:32]
 	}
 	return name
+}
+
+// commandTimeout bounds one command step. A hung command must not hold a
+// capacity slot forever; the constant is deliberate until a real need for
+// configuration appears.
+const commandTimeout = 15 * time.Minute
+
+// executeCommandStep runs a command step in a fresh shell tab of the run's
+// workspace: visible in the terminal, exit code decides, output is the
+// summary. No agent, no judgment.
+func (e Executor) executeCommandStep(ctx context.Context, run domain.TaskRun, definition domain.WorkflowStep) (*app.StepOutcome, *app.NeedsUser, error) {
+	exitCode, summary, err := e.RunStepCommand(ctx, run, definition)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	status := "succeeded"
+	if exitCode != 0 {
+		status = "failed"
+	}
+	if err := app.WriteResultArtifact(e.artifactsDir, run.ID, definition.ID, status, summary); err != nil {
+		return nil, nil, fmt.Errorf("record result of step %q: %w", definition.ID, err)
+	}
+
+	if exitCode != 0 {
+		return nil, nil, fmt.Errorf("step %q failed (exit %d): %s", definition.ID, exitCode, summary)
+	}
+	return &app.StepOutcome{StepID: definition.ID, Summary: summary}, nil, nil
+}
+
+// RunStepCommand runs one command step in a fresh shell tab: the workspace
+// and tab are created, the (templated) command is submitted with the exit
+// sentinel, and the wait yields the exit code plus the visible output.
+func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, definition domain.WorkflowStep) (int, string, error) {
+	rendered, err := domain.RenderPrompt(definition.Run, e.promptContext(run))
+	if err != nil {
+		return 0, "", fmt.Errorf("render command for step %q: %w", definition.ID, err)
+	}
+
+	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, e.stepRunDir(run))
+	if err != nil {
+		return 0, "", fmt.Errorf("find workspace for command step %q: %w", definition.ID, err)
+	}
+	// A fresh tab per command step: the shell is at its prompt, so the exit
+	// sentinel can never match output that was already there.
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, e.stepRunDir(run), "collie: "+run.ID+" / "+definition.ID, map[string]string{
+		"COLLIE_RUN_ID": run.ID,
+	})
+	if err != nil {
+		return 0, "", fmt.Errorf("create command tab for step %q: %w", definition.ID, err)
+	}
+
+	commandTimeoutCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	// Trim before concatenating: the submitted text travels as a bracketed
+	// paste, and a trailing newline would push the sentinel onto its own
+	// line, where a leading `;` is a syntax error that eats the whole
+	// buffer and leaves the wait waiting forever.
+	submission := strings.TrimSpace(rendered) + "; printf '\nCOLLIE-EXIT:%s\n' \"$?\""
+	if err := e.client.RunPaneCommand(commandTimeoutCtx, paneID, submission); err != nil {
+		return 0, "", fmt.Errorf("submit command for step %q: %w", definition.ID, err)
+	}
+	exitCode, output, err := e.client.PaneExit(commandTimeoutCtx, paneID, commandTimeout)
+	if err != nil {
+		return 0, "", fmt.Errorf("await command for step %q: %w", definition.ID, err)
+	}
+
+	summary := TranscriptSummary(output)
+	if summary == "" {
+		summary = fmt.Sprintf("command exited %d with no output", exitCode)
+	}
+	return exitCode, summary, nil
 }
 
 // TranscriptSummary extracts the agent's final message from the terminal

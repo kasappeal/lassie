@@ -108,6 +108,7 @@ func (w Workflow) Validate() error {
 			if step.Run == "" {
 				return fmt.Errorf("step %q: command run value is required", step.ID)
 			}
+			templateText = step.Run
 			if step.Harness != "" || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
 				return fmt.Errorf("step %q: harness, model, thinking, and prompts are only valid for agent steps", step.ID)
 			}

@@ -22,7 +22,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Workflow** — a named, versioned plan (`workflows/<name>.yaml`): ordered steps, each with an intent. Described for triage by its `description`.
 
-**Step** — one unit of a workflow. `agent` steps are done by a coding agent; `approval` and `command` steps are declared but not yet executed by any executor.
+**Step** — one unit of a workflow. `agent` steps are done by a coding agent (judged by the coordinator); `command` steps are deterministic shell commands run by Collie itself in a visible terminal, settled by their exit code; `approval` steps are declared but not yet executed.
 
 **Task** — the text the developer submits with `collie run`. Rendered into step prompts as `{{ task.input }}`.
 

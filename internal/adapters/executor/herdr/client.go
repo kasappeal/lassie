@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // CommandRunner runs one Herdr CLI command and returns its standard output.
@@ -246,6 +247,40 @@ func (c Client) Read(ctx context.Context, target string, lines int) (string, err
 	return string(output), nil
 }
 
+// RunPaneCommand submits a shell command to a pane's shell. The pane must be
+// at a shell prompt; the command is visible in the terminal as it runs.
+func (c Client) RunPaneCommand(ctx context.Context, paneID, command string) error {
+	runner := c.runnerOrDefault()
+
+	if _, err := runner.Output(ctx, "pane", "run", paneID, command); err != nil {
+		return fmt.Errorf("run command in pane %q: %w", paneID, err)
+	}
+	return nil
+}
+
+// PaneExit waits until the pane's output carries the exit-code sentinel and
+// returns the command's exit code plus the visible output so far. The
+// sentinel is appended by the caller to the submitted command, so a fresh
+// pane can never pre-match.
+func (c Client) PaneExit(ctx context.Context, paneID string, timeout time.Duration) (int, string, error) {
+	runner := c.runnerOrDefault()
+
+	output, err := runner.Output(ctx, "pane", "wait-output", paneID,
+		"--regex", `COLLIE-EXIT:(\d+)`, "--timeout", fmt.Sprint(timeout.Milliseconds()))
+	if err != nil {
+		return 0, "", fmt.Errorf("wait for command exit in pane %q: %w", paneID, err)
+	}
+	result, err := decodeJSON[paneWaitResult](output)
+	if err != nil {
+		return 0, "", fmt.Errorf("parse pane wait response: %w", err)
+	}
+	var exitCode int
+	if _, err := fmt.Sscanf(result.MatchedLine, "COLLIE-EXIT:%d", &exitCode); err != nil {
+		return 0, "", fmt.Errorf("parse exit sentinel %q: %w", result.MatchedLine, err)
+	}
+	return exitCode, result.Read.Text, nil
+}
+
 // Wait waits for the agent to reach one of the requested states without
 // submitting anything. Restarted runs re-observe their existing session this
 // way; prompts are never resent.
@@ -304,6 +339,13 @@ type paneListResult struct {
 type pane struct {
 	PaneID string `json:"pane_id"`
 	TabID  string `json:"tab_id"`
+}
+
+type paneWaitResult struct {
+	MatchedLine string `json:"matched_line"`
+	Read        struct {
+		Text string `json:"text"`
+	} `json:"read"`
 }
 
 type tabCreateResult struct {
