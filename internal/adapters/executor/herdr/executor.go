@@ -718,6 +718,13 @@ func outcomeFromRun(run domain.TaskRun) app.ExecutionOutcome {
 // tab in the run's directory, pi agent. Session identifiers go back to the
 // coordinator service, which persists them before the briefing is sent.
 func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (app.StepSession, error) {
+	definition := e.stepDefinition(run, stepID)
+	model, thinking := e.stepSettings(definition)
+	launchArgs, err := HarnessLaunchArgs("pi", model, thinking)
+	if err != nil {
+		return app.StepSession{}, fmt.Errorf("resolve launch settings for step %q: %w", stepID, err)
+	}
+
 	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, e.stepRunDir(run))
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
@@ -730,7 +737,7 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 		return app.StepSession{}, fmt.Errorf("create tab for step %q: %w", stepID, err)
 	}
 	agentName := stepAgentName(run.ID, stepID)
-	if err := e.client.StartAgent(ctx, agentName, paneID, nil); err != nil {
+	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
 	return app.StepSession{AgentName: agentName, WorkspaceID: workspace.ID}, nil

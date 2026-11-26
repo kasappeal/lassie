@@ -77,6 +77,7 @@ func (raw fileConfig) domainConfig() domain.Config {
 			coordinatorDefaults.Harness = raw.Defaults.Coordinator.Harness
 		}
 		coordinatorDefaults.Model = raw.Defaults.Coordinator.Model
+		coordinatorDefaults.Thinking = raw.Defaults.Coordinator.Thinking
 		if raw.Defaults.Coordinator.MaxDeaths != nil {
 			coordinatorDefaults.MaxDeaths = *raw.Defaults.Coordinator.MaxDeaths
 		}

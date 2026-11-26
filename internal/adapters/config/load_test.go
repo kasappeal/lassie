@@ -116,6 +116,40 @@ projects:
 	}
 }
 
+func TestLoadCoordinatorThinkingDefaults(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+defaults:
+  coordinator:
+    model: opencode-go/kimi-k3.1-pro
+    thinking: high
+coordinators:
+  inherited:
+    prompt: You are a careful manager.
+  explicit:
+    prompt: You are a fast manager.
+    thinking: low
+projects:
+  collie:
+    path: /home/kas/Projects/Collie
+`)
+
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+
+	if got := config.Defaults.Coordinator.Thinking; got != "high" {
+		t.Errorf("coordinator defaults thinking = %q, want %q", got, "high")
+	}
+	if got := config.Coordinators["inherited"].Thinking; got != "high" {
+		t.Errorf("inherited thinking = %q, want the defaults thinking %q", got, "high")
+	}
+	if got := config.Coordinators["explicit"].Thinking; got != "low" {
+		t.Errorf("explicit thinking = %q, want its own %q", got, "low")
+	}
+}
+
 func TestLoadWorktreeModes(t *testing.T) {
 	path := writeConfig(t, `
 version: 1

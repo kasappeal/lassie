@@ -68,8 +68,9 @@ collie run "task"
        spawn coordinator      → workspace root pane, session persisted BEFORE any prompt
        briefing prompt        → protocol (concrete commands) + run facts + persona
        coordinator drives:    → select-workflow (triage, snapshot taken)
-                              → start-step  (worker spawned in a fresh worktree tab,
-                                             session persisted, briefing delivered)
+                              → start-step  (worker spawned with the step's resolved
+                                             model and thinking in a fresh worktree
+                                             tab, session persisted, briefing delivered)
                               → wait-step   (long-poll until the worker settles)
                               → report-step (validated, artifact written, state advances)
        supervisor             → reloads the run after each coordinator turn; the
