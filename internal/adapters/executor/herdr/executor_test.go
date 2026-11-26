@@ -483,6 +483,87 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 	})
 
+	t.Run("StartStepAgent launches the agent with the step's settings", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.BaseCommit = "abc"
+		run.Workflow = domain.WorkflowSnapshot{
+			Version: 1,
+			Name:    "quick-fix",
+			Steps: []domain.WorkflowStep{
+				{ID: "implement", Type: domain.StepTypeAgent, Model: "opencode-go/kimi-k3.1-pro", Thinking: "high"},
+				{ID: "verify", Type: domain.StepTypeAgent},
+			},
+		}
+
+		// Two step workers, each with its own workspace find, pane lookup,
+		// tab create, and agent start.
+		stepSession := []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
+			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"},{"pane_id":"w5B:p2","tab_id":"w5B:t2"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+		}
+		runner := &fakeRunner{responses: append(append([]response{}, stepSession...), stepSession...)}
+		projects := coordinatorProjects()
+		projects.Defaults.Model = "fallback/model"
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "collie")
+
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
+			t.Fatalf("StartStepAgent(implement) unexpected error: %v", err)
+		}
+		if _, err := executor.StartStepAgent(ctx, run, "verify"); err != nil {
+			t.Fatalf("StartStepAgent(verify) unexpected error: %v", err)
+		}
+
+		implementStart := runner.calls[3]
+		if !containsAll(implementStart.args, []string{"--", "--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}) {
+			t.Errorf("implement start args = %v, want the step's model and thinking", implementStart.args)
+		}
+		verifyStart := runner.calls[7]
+		if !containsAll(verifyStart.args, []string{"--", "--model", "fallback/model"}) {
+			t.Errorf("verify start args = %v, want the default model", verifyStart.args)
+		}
+		if containsAll(verifyStart.args, []string{"--thinking"}) {
+			t.Errorf("verify start args = %v, want no thinking flag", verifyStart.args)
+		}
+	})
+
+	t.Run("StartStepAgent reports an unusable thinking level", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.BaseCommit = "abc"
+		run.Workflow = domain.WorkflowSnapshot{
+			Version: 1,
+			Name:    "quick-fix",
+			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Thinking: "aggressive"}},
+		}
+
+		runner := &fakeRunner{}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+
+		_, err = executor.StartStepAgent(ctx, run, "implement")
+		if err == nil {
+			t.Fatal("StartStepAgent() error = nil, want the launch settings error")
+		}
+		if !strings.Contains(err.Error(), "implement") || !strings.Contains(err.Error(), "aggressive") {
+			t.Errorf("error = %q, want the step and the rejected level", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("calls = %+v, want none before the launch settings resolve", runner.calls)
+		}
+	})
+
 	t.Run("Deliver submits without waiting", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
