@@ -445,6 +445,44 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			t.Fatalf("outcome = %+v, want NeedsUser through the agent door", outcome)
 		}
 	})
+
+	t.Run("opens a coordinator tab when the workspace's first tab was closed", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
+			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p2","tab_id":"w5B:t2"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:p3"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+			promptResponse("done"),
+		}}
+		runner.onCall = func(index int, args []string) {
+			if index == 4 && len(args) > 1 && args[1] == "prompt" {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing in a new tab")
+			}
+		}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+
+		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
+		if err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		if len(outcome.Steps) != 1 || outcome.Steps[0].Summary != "did the thing in a new tab" {
+			t.Errorf("outcome = %+v, want the settled step", outcome)
+		}
+		if len(runner.calls) < 4 || runner.calls[2].args[0] != "tab" || runner.calls[2].args[1] != "create" {
+			t.Errorf("calls = %+v, want tab create after missing root pane", runner.calls)
+		}
+		if !containsAll(runner.calls[3].args, []string{"agent", "start", "collie-run1", "--pane", "w5B:p3"}) {
+			t.Errorf("agent start args = %v, want new tab pane w5B:p3", runner.calls[3].args)
+		}
+	})
 }
 
 func TestExecutorStepAgentPorts(t *testing.T) {

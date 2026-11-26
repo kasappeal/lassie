@@ -53,6 +53,21 @@ func TestFindOrCreateWorkspace(t *testing.T) {
 			t.Errorf("create args = %v", create.args)
 		}
 	})
+
+	t.Run("returns an empty root pane when the first tab was closed", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w4A","label":"collie/demo"}]}}`},
+			{output: `{"id":"cli:pane:list","result":{"type":"pane_list","panes":[{"pane_id":"w4A:p2","tab_id":"w4A:t2"}]}}`},
+		}}
+
+		workspace, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie/demo", "/project")
+		if err != nil {
+			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
+		}
+		if workspace.ID != "w4A" || workspace.RootPane != "" {
+			t.Errorf("workspace = %+v, want w4A with an empty root pane", workspace)
+		}
+	})
 }
 
 func TestCreateTab(t *testing.T) {
