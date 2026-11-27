@@ -144,6 +144,89 @@ func TestServerRoutes(t *testing.T) {
 		}
 	})
 
+	t.Run("list runs returns all runs and filters by project and status", func(t *testing.T) {
+		run1 := submittingRun
+		run2 := submittingRun
+		run2.ID = "run-2"
+		run2.Project = "other"
+		run2.Status = domain.RunRunning
+
+		runs := &fakeRuns{
+			list: []domain.TaskRun{run2, run1},
+		}
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
+
+		t.Run("no filter returns all runs", func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/v1/runs", nil)
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+			}
+			var got []struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if len(got) != 2 || got[0].ID != "run-2" || got[1].ID != "run-1" {
+				t.Errorf("got = %+v, want [run-2, run-1]", got)
+			}
+		})
+
+		t.Run("filter by project", func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/v1/runs?project=collie", nil)
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+			}
+			var got []struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if len(got) != 1 || got[0].ID != "run-1" {
+				t.Errorf("got = %+v, want [run-1]", got)
+			}
+		})
+
+		t.Run("filter by status", func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/v1/runs?status=running", nil)
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+			}
+			var got []struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if len(got) != 1 || got[0].ID != "run-2" {
+				t.Errorf("got = %+v, want [run-2]", got)
+			}
+		})
+
+		t.Run("filter with no matches returns empty JSON array", func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/v1/runs?project=collie&status=running", nil)
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+			}
+			if strings.TrimSpace(recorder.Body.String()) != "[]" {
+				t.Errorf("body = %q, want []", recorder.Body.String())
+			}
+		})
+	})
+
 	t.Run("get run maps storage state", func(t *testing.T) {
 		running := submittingRun
 		running.Status = domain.RunRunning
@@ -274,9 +357,18 @@ func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskI
 
 type fakeRuns struct {
 	runs        map[string]domain.TaskRun
+	list        []domain.TaskRun
 	events      []domain.Event
 	err         error
 	lastContext context.Context
+}
+
+func (f *fakeRuns) ListTaskRuns(ctx context.Context) ([]domain.TaskRun, error) {
+	f.lastContext = ctx
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.list, nil
 }
 
 func (f *fakeRuns) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, error) {

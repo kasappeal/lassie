@@ -36,6 +36,7 @@ type TaskRunRepository interface {
 	SaveTaskRun(context.Context, domain.TaskRun, domain.Event) error
 	TaskRunEvents(context.Context, string) ([]domain.Event, error)
 	HasActiveTaskRun(context.Context, string) (bool, error)
+	ListTaskRuns(context.Context) ([]domain.TaskRun, error)
 	ListTaskRunsByStatus(context.Context, domain.RunStatus) ([]domain.TaskRun, error)
 	CountActiveTaskRuns(context.Context) (int, error)
 }
