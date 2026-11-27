@@ -421,7 +421,7 @@ func TestRunPsCommand(t *testing.T) {
 			t.Fatalf("runPsCommand(unexpected) error = %v, want usage error", err)
 		}
 	})
-  
+
 	t.Run("status prints title and slug lines when non-empty", func(t *testing.T) {
 		runs.runs = map[string]domain.TaskRun{"run-2": run1}
 		output := captureStdout(t, func() {
@@ -491,21 +491,25 @@ func TestRunUICommand(t *testing.T) {
 
 		waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
 
-		// Pick a free ephemeral TCP port for the test.
-		probe, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("probe tcp port: %v", err)
-		}
-		addr := probe.Addr().String()
-		probe.Close()
-
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
+		addrCh := make(chan string, 1)
 		done := make(chan error, 1)
 		go func() {
-			done <- runUICommandWithContext(ctx, runtimePaths{socket: socket}, []string{"--addr", addr})
+			done <- runUICommandWithContext(ctx, runtimePaths{socket: socket}, []string{"--addr", "127.0.0.1:0"}, func(boundAddr string) {
+				addrCh <- boundAddr
+			})
 		}()
+
+		var addr string
+		select {
+		case addr = <-addrCh:
+		case err := <-done:
+			t.Fatalf("runUICommandWithContext exited before listening: %v", err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("runUICommandWithContext did not start listening in time")
+		}
 
 		client := &http.Client{Timeout: 2 * time.Second}
 		baseURL := "http://" + addr
@@ -515,6 +519,7 @@ func TestRunUICommand(t *testing.T) {
 			if err != nil {
 				return false
 			}
+			_, _ = io_ReadAll(resp.Body)
 			resp.Body.Close()
 			return resp.StatusCode == http.StatusOK
 		}, 2*time.Second); err != nil {
@@ -559,13 +564,14 @@ func TestRunUICommand(t *testing.T) {
 		}
 
 		// Cancel context and verify clean shutdown.
+		client.CloseIdleConnections()
 		cancel()
 		select {
 		case err := <-done:
 			if err != nil {
 				t.Fatalf("runUICommandWithContext returned error on shutdown: %v", err)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("runUICommandWithContext did not shut down in time")
 		}
 	})
