@@ -1115,12 +1115,11 @@ main {
   "use strict";
 
   const COLUMNS = [
-    { key: "waiting_for_user", label: "Waiting for User" },
-    { key: "running",          label: "Running" },
-    { key: "queued",           label: "Queued" },
-    { key: "succeeded",        label: "Succeeded" },
-    { key: "failed",           label: "Failed" },
-    { key: "cancelled",        label: "Cancelled" }
+    { key: "queued",           label: "Queued",             statuses: ["queued"] },
+    { key: "running",          label: "Running",            statuses: ["running"] },
+    { key: "waiting_for_user", label: "Waiting for user",   statuses: ["waiting_for_user"] },
+    { key: "succeeded",        label: "Succeeded",          statuses: ["succeeded"] },
+    { key: "failed",           label: "Failed / Cancelled", statuses: ["failed", "cancelled"] }
   ];
 
   const PROJECT_FILTER_STORAGE_KEY = "collie.projectFilter";
@@ -1504,20 +1503,25 @@ main {
       colScrolls[el.dataset.col] = el.scrollTop;
     });
 
-    const byStatus = {};
-    COLUMNS.forEach(c => { byStatus[c.key] = []; });
+    const byCol = {};
+    const statusToCol = {};
+    const fallbackColKey = COLUMNS[COLUMNS.length - 1].key;
+    COLUMNS.forEach(c => {
+      byCol[c.key] = [];
+      (c.statuses || [c.key]).forEach(st => { statusToCol[st] = c.key; });
+    });
     runs.forEach(r => {
-      const k = byStatus[r.status] ? r.status : "cancelled";
-      byStatus[k].push(r);
+      const k = statusToCol[r.status] || fallbackColKey;
+      byCol[k].push(r);
     });
 
     boardEl.innerHTML = COLUMNS.map(col => {
-      const list = byStatus[col.key] || [];
+      const list = byCol[col.key] || [];
       const isWaitingCol = col.key === "waiting_for_user" && list.length > 0;
       return `
         <section class="col s-${escapeHTML(col.key)}${isWaitingCol ? " col-waiting" : ""}">
           <header class="col-head">
-            ${stateIconSVG(col.key)}
+            ${stateIconSVG(col.icon || col.key)}
             <span>${escapeHTML(col.label)}</span>
             <span class="count">${list.length}</span>
           </header>
