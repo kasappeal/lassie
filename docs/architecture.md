@@ -48,9 +48,9 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 
 **Herdr executor** (`adapters/executor/herdr`) — the real environment. Two execution paths in one executor:
 
-- *Direct path* (`run -w`): one session per settings-group, prompts rendered from the workflow, prompts delivered with `herdr agent prompt --wait` until the agent settles, transcript read for the summary, artifact written server-side. Command steps skip sessions entirely: `pane run` in a fresh shell tab with an exit-code sentinel, `pane wait-output` for the verdict.
+- *Direct path* (`run -w`): one session per settings-group in the run's workspace (the first tab is the first step, later sessions open `<step>` tabs), prompts rendered from the workflow, prompts delivered with `herdr agent prompt --wait` until the agent settles, transcript read for the summary, artifact written server-side. Command steps skip sessions entirely: `pane run` in a fresh shell tab with an exit-code sentinel, `pane wait-output` for the verdict.
 - *Coordinated path* (`collie run` with a task): the coordinator drives agent steps through the contract; command steps are executed and settled by Collie itself — the coordinator starts them but never judges them.
-- *Coordinated path* (`collie run` with a task): spawn the coordinator session in the workspace's root pane, deliver the briefing (protocol + injected run facts + persona), supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`.
+- *Coordinated path* (`collie run` with a task): spawn the coordinator session in the run workspace's first tab (`coordinator`), deliver the briefing (protocol + injected run facts + persona), supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`.
 
 **Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...`.
 
@@ -65,12 +65,12 @@ collie run "task"
   └─ POST /v1/runs            → run queued (no workflow), worktree created from HEAD
   └─ scheduler claims (CAS)   → running, run_started event
   └─ executor, coordinated path:
-       spawn coordinator      → workspace root pane, session persisted BEFORE any prompt
+       spawn coordinator      → run workspace's first tab, session persisted BEFORE any prompt
        briefing prompt        → protocol (concrete commands) + run facts + persona
        coordinator drives:    → select-workflow (triage, snapshot taken, title/slug refined)
                               → start-step  (worker spawned with the step's resolved
                                              model and thinking in a fresh worktree
-                                             tab, session persisted, briefing delivered)
+                                             workspace, `<step>` tab, session persisted, briefing delivered)
                               → wait-step   (long-poll until the worker settles)
                               → report-step (validated, artifact written, state advances,
                                              or rewinds to an earlier step up to max_attempts)

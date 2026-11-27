@@ -121,16 +121,11 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 		agentName = "collie-" + digits + fmt.Sprintf("-s%d", sessionCount)
 	}
 
-	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
-	if err != nil {
-		return sessionInfo{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
-	}
-
-	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, tabLabel(run, ""), map[string]string{
+	workspace, paneID, err := e.runPane(ctx, run, runDir, definition.ID, map[string]string{
 		"COLLIE_RUN_ID": run.ID,
 	})
 	if err != nil {
-		return sessionInfo{}, fmt.Errorf("create tab for run %q: %w", run.ID, err)
+		return sessionInfo{}, err
 	}
 
 	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
@@ -289,13 +284,11 @@ func runTitle(run domain.TaskRun) string {
 	return run.ID
 }
 
-// tabLabel formats the Herdr tab label for a run or one of its sub-sessions.
-func tabLabel(run domain.TaskRun, suffix string) string {
-	title := runTitle(run)
-	if suffix == "" {
-		return "🐶 " + title
-	}
-	return "🐶 " + title + " / " + suffix
+// runWorkspaceLabel is the Herdr label of one run: the dog and the run's
+// human-readable title. Triage may refine the title; the coordinator service
+// renames the workspace when it does.
+func runWorkspaceLabel(run domain.TaskRun) string {
+	return "🐶 " + runTitle(run)
 }
 
 // commandTimeout bounds one command step. A hung command must not hold a
@@ -335,17 +328,11 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 		return 0, "", fmt.Errorf("render command for step %q: %w", definition.ID, err)
 	}
 
-	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, e.stepRunDir(run))
-	if err != nil {
-		return 0, "", fmt.Errorf("find workspace for command step %q: %w", definition.ID, err)
-	}
-	// A fresh tab per command step: the shell is at its prompt, so the exit
-	// sentinel can never match output that was already there.
-	paneID, err := e.client.CreateTab(ctx, workspace.ID, e.stepRunDir(run), tabLabel(run, definition.ID), map[string]string{
+	_, paneID, err := e.runPane(ctx, run, e.stepRunDir(run), definition.ID, map[string]string{
 		"COLLIE_RUN_ID": run.ID,
 	})
 	if err != nil {
-		return 0, "", fmt.Errorf("create command tab for step %q: %w", definition.ID, err)
+		return 0, "", err
 	}
 
 	commandTimeoutCtx, cancel := context.WithTimeout(ctx, commandTimeout)
@@ -661,22 +648,99 @@ func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir 
 	}
 }
 
-// ensureCoordinatorPane places the coordinator in the workspace's root pane
-// when that pane is a free shell, and only opens a tab otherwise. The root
-// pane is the coordinator's desk: always visible, never lost among tabs.
+// ensureCoordinatorPane places the coordinator in the run workspace's first
+// tab when that tab is free, and only opens a tab otherwise. The first tab is
+// the coordinator's desk: always visible, never lost among tabs.
 func (e Executor) ensureCoordinatorPane(ctx context.Context, run domain.TaskRun, runDir string) (Workspace, string, error) {
-	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, runDir)
+	workspace, created, err := e.runWorkspace(ctx, run)
 	if err != nil {
-		return Workspace{}, "", fmt.Errorf("find workspace for project %q: %w", run.Project, err)
+		return Workspace{}, "", fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
+	}
+	if created && workspace.RootTab != "" {
+		if err := e.client.RenameTab(ctx, workspace.RootTab, "coordinator"); err != nil {
+			return Workspace{}, "", fmt.Errorf("rename the coordinator tab: %w", err)
+		}
+		return workspace, workspace.RootPane, nil
 	}
 	if workspace.RootPane != "" && e.client.PaneAvailable(ctx, workspace.RootPane) {
 		return workspace, workspace.RootPane, nil
 	}
-	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, tabLabel(run, "coordinator"), e.coordinatorEnv(run))
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, "coordinator", e.coordinatorEnv(run))
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
 	}
 	return workspace, paneID, nil
+}
+
+// runWorkspace resolves the run's Herdr workspace: a worktree workspace
+// nested under the project's workspace, or a plain workspace at the project
+// path when the run has no worktree. created reports a fresh workspace, whose
+// first tab still carries Herdr's default label.
+func (e Executor) runWorkspace(ctx context.Context, run domain.TaskRun) (Workspace, bool, error) {
+	label := runWorkspaceLabel(run)
+	if run.BaseCommit == "" {
+		return e.client.FindOrCreateWorkspace(ctx, label, e.stepRunDir(run))
+	}
+	source, err := e.projectWorkspace(ctx, run)
+	if err != nil {
+		return Workspace{}, false, err
+	}
+	workspace, alreadyOpen, err := e.client.OpenWorktree(ctx, source, e.stepRunDir(run), label)
+	return workspace, !alreadyOpen, err
+}
+
+// projectWorkspace finds the workspace that owns the project checkout,
+// creating one labelled with the project key when none has it open. Herdr
+// renders every run worktree under it as a tree.
+func (e Executor) projectWorkspace(ctx context.Context, run domain.TaskRun) (string, error) {
+	project, ok := e.projects.Projects[run.Project]
+	if !ok {
+		return "", fmt.Errorf("%w: %q", app.ErrProjectNotFound, run.Project)
+	}
+	id, err := e.client.WorktreeSource(ctx, project.Path)
+	if err != nil {
+		return "", fmt.Errorf("find the workspace of project %q: %w", run.Project, err)
+	}
+	if id != "" {
+		return id, nil
+	}
+	workspace, err := e.client.CreateWorkspace(ctx, run.Project, project.Path)
+	if err != nil {
+		return "", fmt.Errorf("create the workspace of project %q: %w", run.Project, err)
+	}
+	return workspace.ID, nil
+}
+
+// runPane returns the pane for one of the run's sessions. The first tab of a
+// fresh run workspace becomes the session's tab (renamed to the session
+// label); every later session opens its own tab.
+func (e Executor) runPane(ctx context.Context, run domain.TaskRun, cwd, label string, env map[string]string) (Workspace, string, error) {
+	workspace, created, err := e.runWorkspace(ctx, run)
+	if err != nil {
+		return Workspace{}, "", fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
+	}
+	if created && workspace.RootTab != "" {
+		if err := e.client.RenameTab(ctx, workspace.RootTab, label); err != nil {
+			return Workspace{}, "", fmt.Errorf("rename the first tab of run %q: %w", run.ID, err)
+		}
+		return workspace, workspace.RootPane, nil
+	}
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, cwd, label, env)
+	if err != nil {
+		return Workspace{}, "", fmt.Errorf("create the tab of run %q: %w", run.ID, err)
+	}
+	return workspace, paneID, nil
+}
+
+// RenameRunWorkspace keeps a run's workspace label in step with the title the
+// coordinator refined during triage. Naming is display-only: the caller may
+// ignore the error, and the run's state never depends on it.
+func (e Executor) RenameRunWorkspace(ctx context.Context, run domain.TaskRun) error {
+	workspaceID := run.Metadata["workspace_id"]
+	if workspaceID == "" {
+		return nil
+	}
+	return e.client.RenameWorkspace(ctx, workspaceID, runWorkspaceLabel(run))
 }
 
 // coordinatorEnv is the environment every coordinator session needs.
@@ -810,16 +874,12 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 		return app.StepSession{}, fmt.Errorf("resolve launch settings for step %q: %w", stepID, err)
 	}
 
-	workspace, err := e.client.FindOrCreateWorkspace(ctx, "collie/"+run.Project, e.stepRunDir(run))
-	if err != nil {
-		return app.StepSession{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
-	}
-	paneID, err := e.client.CreateTab(ctx, workspace.ID, e.stepRunDir(run), tabLabel(run, stepID), map[string]string{
+	workspace, paneID, err := e.runPane(ctx, run, e.stepRunDir(run), stepID, map[string]string{
 		"COLLIE_RUN_ID":  run.ID,
 		"COLLIE_STEP_ID": stepID,
 	})
 	if err != nil {
-		return app.StepSession{}, fmt.Errorf("create tab for step %q: %w", stepID, err)
+		return app.StepSession{}, err
 	}
 	agentName := stepAgentName(run.ID, stepID, stepAttemptsFor(run, stepID))
 	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {

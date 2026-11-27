@@ -107,3 +107,9 @@ type StepCommandRunner interface {
 type StepWatcher interface {
 	WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (string, error)
 }
+
+// RunWorkspaceNamer renames a run's execution workspace after triage refines
+// the task title. Display-only: the run never waits on it.
+type RunWorkspaceNamer interface {
+	RenameRunWorkspace(ctx context.Context, run domain.TaskRun) error
+}

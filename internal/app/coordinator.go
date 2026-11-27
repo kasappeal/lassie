@@ -108,6 +108,10 @@ type CoordinatorService struct {
 	// OnSettled runs after a run reached a terminal state. Optional; serve.go
 	// wires it to the scheduler so the queue keeps flowing.
 	OnSettled func(ctx context.Context) error
+
+	// Workspaces renames a run's execution workspace when triage refines the
+	// title. Optional and display-only: a failed rename never fails triage.
+	Workspaces RunWorkspaceNamer
 }
 
 // NewCoordinatorService wires coordinator control. Spawner and messenger are
@@ -297,7 +301,20 @@ func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, re
 	if err != nil {
 		return fmt.Errorf("encode workflow selected event: %w", err)
 	}
-	return s.saveRun(ctx, run, "workflow_selected", payload)
+	if err := s.saveRun(ctx, run, "workflow_selected", payload); err != nil {
+		return err
+	}
+	s.renameRunWorkspace(ctx, run)
+	return nil
+}
+
+func (s *CoordinatorService) renameRunWorkspace(ctx context.Context, run domain.TaskRun) {
+	if s.Workspaces == nil {
+		return
+	}
+	// The triage already happened and is saved; naming the workspace after it
+	// must not turn a display failure into a failed triage.
+	_ = s.Workspaces.RenameRunWorkspace(ctx, run)
 }
 
 // StartStep brings a pending step into execution: the state moves first and

@@ -1126,3 +1126,43 @@ func (f *fakeCommander) RunStepCommand(ctx context.Context, run domain.TaskRun, 
 	f.commands = append(f.commands, definition.Run)
 	return f.exitCode, f.summary, f.err
 }
+
+// fakeWorkspaceNamer records the runs whose workspace the coordinator renamed
+// after triage.
+type fakeWorkspaceNamer struct {
+	runs []string
+	err  error
+}
+
+func (f *fakeWorkspaceNamer) RenameRunWorkspace(_ context.Context, run domain.TaskRun) error {
+	f.runs = append(f.runs, run.ID)
+	return f.err
+}
+
+func TestSelectWorkflowRenamesRunWorkspace(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("renames the workspace after triage", func(t *testing.T) {
+		svc, _, store := newCoordinator(t, t.TempDir(), describedWorkflows, coordinatorConfig(nil), nil, nil)
+		namer := &fakeWorkspaceNamer{}
+		svc.Workspaces = namer
+		storeRunningRun(t, store, domain.RunRunning)
+
+		if err := svc.SelectWorkflow(ctx, "run-1", "quick-fix", "smallest change"); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if len(namer.runs) != 1 || namer.runs[0] != "run-1" {
+			t.Errorf("renamed runs = %v, want run-1", namer.runs)
+		}
+	})
+
+	t.Run("a failed rename never fails triage", func(t *testing.T) {
+		svc, _, store := newCoordinator(t, t.TempDir(), describedWorkflows, coordinatorConfig(nil), nil, nil)
+		svc.Workspaces = &fakeWorkspaceNamer{err: errors.New("herdr down")}
+		storeRunningRun(t, store, domain.RunRunning)
+
+		if err := svc.SelectWorkflow(ctx, "run-1", "quick-fix", "smallest change"); err != nil {
+			t.Fatalf("SelectWorkflow() with a failed rename: %v", err)
+		}
+	})
+}

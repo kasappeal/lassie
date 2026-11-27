@@ -63,8 +63,8 @@ func TestExecutorExecute(t *testing.T) {
 	ctx := context.Background()
 	createdSession := []response{
 		{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
-		{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"},"root_pane":{"pane_id":"w5B:p1"}}}`},
-		{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t1"}}}`},
+		{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+		{output: `{"id":"x","result":{"type":"ok"}}`},
 		{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 	}
 
@@ -93,9 +93,12 @@ func TestExecutorExecute(t *testing.T) {
 		if len(runner.calls) != 6 {
 			t.Fatalf("herdr calls = %d, want workspace list, create, tab, agent start, prompt, read", len(runner.calls))
 		}
-		tabCall := runner.calls[2]
-		if !containsAll(tabCall.args, []string{"--label", "🐶 the validation error"}) {
-			t.Errorf("tab args = %v, want label '🐶 the validation error'", tabCall.args)
+		createCall := runner.calls[1]
+		if !containsAll(createCall.args, []string{"--label", "🐶 the validation error", "--cwd", "/project"}) {
+			t.Errorf("workspace create args = %v, want the run title at the project path", createCall.args)
+		}
+		if got := strings.Join(runner.calls[2].args, " "); got != "tab rename w5B:t1 implement" {
+			t.Errorf("first tab call = %q, want the step label", got)
 		}
 		promptCall := runner.calls[4]
 		if !strings.Contains(promptCall.args[3], "Fix the validation error") {
@@ -218,6 +221,7 @@ func executorProjects() domain.Config {
 		Version: 1,
 		Projects: map[string]domain.Project{
 			"collie": {Name: "collie", Path: "/project"},
+			"demo":   {Name: "demo", Path: "/project"},
 		},
 	}
 }
@@ -259,13 +263,14 @@ func newCoordinatorRun(t *testing.T, store *sqlite.Store) domain.TaskRun {
 // shell pane check (agent_not_found), then the agent start.
 var coordinatorSessionCanned = []response{
 	{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
-	{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"},"root_pane":{"pane_id":"w5B:p1"}}}`},
-	{err: fmt.Errorf("agent_not_found")},
+	{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 fix the count of changes"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+	{output: `{"id":"x","result":{"type":"ok"}}`},
 	{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 }
 
 var replacementCanned = []response{
-	{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
+	{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"🐶 fix the count of changes"}]}}`},
+	{output: `{"id":"x","result":{"type":"tab_list","tabs":[{"tab_id":"w5B:t1","number":1}]}}`},
 	{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
 	{err: fmt.Errorf("agent_not_found")},
 	{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
@@ -371,7 +376,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			response{err: errors.New("herdr died")}), replacementCanned...)}
 		runner.responses = append(runner.responses, promptResponse("done"))
 		runner.onCall = func(index int, args []string) {
-			if index == 9 && len(args) > 1 && args[1] == "prompt" {
+			if index == 10 && len(args) > 1 && args[1] == "prompt" {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "replacement finished it")
 			}
 		}
@@ -385,7 +390,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			t.Errorf("outcome = %+v, want the replacement's settled steps", outcome)
 		}
 
-		replacementAgent := runner.calls[8]
+		replacementAgent := runner.calls[9]
 		if replacementAgent.args[2] != "collie-run1-a1" {
 			t.Errorf("replacement agent = %v, want the attempt-suffixed name", replacementAgent.args)
 		}
@@ -461,8 +466,8 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		run := newCoordinatorRun(t, store)
 
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
-			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p2","tab_id":"w5B:t2"}]}}`},
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"🐶 fix the count of changes"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_list","tabs":[{"tab_id":"w5B:t2","number":2}]}}`},
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:p3"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 			promptResponse("done"),
@@ -484,8 +489,8 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		if len(runner.calls) < 4 || runner.calls[2].args[0] != "tab" || runner.calls[2].args[1] != "create" {
 			t.Errorf("calls = %+v, want tab create after missing root pane", runner.calls)
 		}
-		if !containsAll(runner.calls[2].args, []string{"--label", "🐶 fix the count of changes / coordinator"}) {
-			t.Errorf("coordinator tab args = %v, want label '🐶 fix the count of changes / coordinator'", runner.calls[2].args)
+		if !containsAll(runner.calls[2].args, []string{"--label", "coordinator"}) {
+			t.Errorf("coordinator tab args = %v, want the short coordinator label", runner.calls[2].args)
 		}
 		if !containsAll(runner.calls[3].args, []string{"agent", "start", "collie-run1", "--pane", "w5B:p3"}) {
 			t.Errorf("agent start args = %v, want new tab pane w5B:p3", runner.calls[3].args)
@@ -506,11 +511,11 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		run := newCoordinatorRun(t, store)
 		run.BaseCommit = "abc"
 
-		// Step workers always get their own tab: workspace find, root pane
-		// lookup, tab create, agent start.
+		// Step workers get their own tab inside the run's worktree workspace:
+		// source lookup, worktree open, tab create, agent start.
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
-			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"},{"pane_id":"w5B:p2","tab_id":"w5B:t2"}]}}`},
+			{output: `{"id":"x","result":{"type":"worktree_list","source":{"source_workspace_id":"w33"}}}`},
+			{output: `{"id":"x","result":{"type":"worktree_opened","already_open":true,"workspace":{"workspace_id":"w5B"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 		}}
@@ -524,8 +529,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			t.Errorf("session = %+v, want the per-step agent in the found workspace", session)
 		}
 		tabCall := runner.calls[2]
-		if !containsAll(tabCall.args, []string{"--label", "🐶 fix the count of changes / implement", "COLLIE_STEP_ID=implement"}) {
-			t.Errorf("tab args = %v, want label and step identifier", tabCall.args)
+		if !containsAll(tabCall.args, []string{"--label", "implement", "COLLIE_STEP_ID=implement"}) {
+			t.Errorf("tab args = %v, want the short step label", tabCall.args)
 		}
 	})
 
@@ -543,8 +548,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
-			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
+			{output: `{"id":"x","result":{"type":"worktree_list","source":{"source_workspace_id":"w33"}}}`},
+			{output: `{"id":"x","result":{"type":"worktree_opened","already_open":true,"workspace":{"workspace_id":"w5B"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 		}}
@@ -579,16 +584,24 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 				},
 			},
 		}
-		stepSpawnResponses := []response{
-			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
+		createdWorkspace := []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
+			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 fix the count of changes"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"x","result":{"type":"ok"}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"working"}}}`},
+		}
+		existingWorkspace := []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"🐶 fix the count of changes"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_list","tabs":[{"tab_id":"w5B:t1","number":1}]}}`},
 			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"working"}}}`},
 		}
-		var allResponses []response
-		for i := 0; i < 4; i++ {
-			allResponses = append(allResponses, stepSpawnResponses...)
+		allResponses := append([]response{}, createdWorkspace...)
+		for i := 0; i < 3; i++ {
+			allResponses = append(allResponses, existingWorkspace...)
 		}
 		runner := &fakeRunner{responses: allResponses}
 		artifacts := filepath.Join(dir, "artifacts")
@@ -661,11 +674,11 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			},
 		}
 
-		// Two step workers, each with its own workspace find, pane lookup,
-		// tab create, and agent start.
+		// Two step workers, each with its own worktree workspace open, tab
+		// create, and agent start.
 		stepSession := []response{
-			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
-			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"},{"pane_id":"w5B:p2","tab_id":"w5B:t2"}]}}`},
+			{output: `{"id":"x","result":{"type":"worktree_list","source":{"source_workspace_id":"w33"}}}`},
+			{output: `{"id":"x","result":{"type":"worktree_opened","already_open":true,"workspace":{"workspace_id":"w5B"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 		}
@@ -967,8 +980,8 @@ func TestExecutorSessionSettings(t *testing.T) {
 	sessionCanned := func(pane string) []response {
 		return []response{
 			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
-			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"},"root_pane":{"pane_id":"w5B:p1"}}}`},
-			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"` + pane + `"}}}`},
+			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"x","result":{"type":"ok"}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 		}
 	}
@@ -1070,7 +1083,8 @@ func TestExecutorTabLabelsAndCommandStep(t *testing.T) {
 		}
 
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"🐶 Fix validation"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_list","tabs":[{"tab_id":"w5B:t1","number":1}]}}`},
 			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t4"}}}`},
 			{output: `{"id":"x","result":{"type":"pane_result"}}`},
@@ -1085,9 +1099,9 @@ func TestExecutorTabLabelsAndCommandStep(t *testing.T) {
 		if exitCode != 0 || summary != "all checks passed" {
 			t.Errorf("RunStepCommand() = (%d, %q), want (0, \"all checks passed\")", exitCode, summary)
 		}
-		tabCall := runner.calls[2]
-		if got := flagValue(tabCall.args, "--label"); got != "🐶 Fix validation / check" {
-			t.Errorf("command tab label = %q, want %q", got, "🐶 Fix validation / check")
+		tabCall := runner.calls[3]
+		if got := flagValue(tabCall.args, "--label"); got != "check" {
+			t.Errorf("command tab label = %q, want %q", got, "check")
 		}
 	})
 
@@ -1133,8 +1147,8 @@ func TestExecutorTabLabelsAndCommandStep(t *testing.T) {
 
 				runner := &fakeRunner{responses: []response{
 					{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
-					{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"},"root_pane":{"pane_id":"w5B:p1"}}}`},
-					{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t1"}}}`},
+					{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 demo"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+					{output: `{"id":"x","result":{"type":"ok"}}`},
 					{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 					promptResponse("done"),
 					transcriptResponse("Done."),
@@ -1144,8 +1158,8 @@ func TestExecutorTabLabelsAndCommandStep(t *testing.T) {
 				if _, err := executor.Execute(ctx, run, "/worktree"); err != nil {
 					t.Fatalf("Execute() unexpected error: %v", err)
 				}
-				if got := flagValue(runner.calls[2].args, "--label"); got != tc.wantLabel {
-					t.Errorf("tab label = %q, want %q", got, tc.wantLabel)
+				if got := flagValue(runner.calls[1].args, "--label"); got != tc.wantLabel {
+					t.Errorf("workspace label = %q, want %q", got, tc.wantLabel)
 				}
 			})
 		}
@@ -1159,4 +1173,28 @@ func flagValue(args []string, flag string) string {
 		}
 	}
 	return ""
+}
+
+func TestRenameRunWorkspace(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	run := newExecutorRun(t, store, nil)
+	run.Metadata = map[string]string{"workspace_id": "w5B"}
+	run.Task.Title = "  Fix validation  "
+
+	runner := &fakeRunner{responses: []response{{output: `{"id":"x","result":{"type":"ok"}}`}}}
+	executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "collie")
+
+	if err := executor.RenameRunWorkspace(ctx, run); err != nil {
+		t.Fatalf("RenameRunWorkspace() unexpected error: %v", err)
+	}
+	if got := strings.Join(runner.calls[0].args, " "); got != "workspace rename w5B 🐶 Fix validation" {
+		t.Errorf("rename args = %q, want the dog-prefixed run title", got)
+	}
 }
