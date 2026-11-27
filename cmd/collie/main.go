@@ -28,10 +28,10 @@ Service lifecycle:
   ui [--addr <host:port>]        serve the web UI over local HTTP (default 127.0.0.1:8765)
 
 Runs:
-  run [-w <workflow>] [--project <name>] <task input...>
+  run [-w <workflow>] [--project <name>] [--title <title>] <task input...>
                                  submit a task: coordinated by default, -w goes
                                  directly to a workflow
-  runs [--project <name>] [--status <status>] [--json]
+  ps [--project <name>] [--status <status>] [--json]
                                  list runs, newest first
   status <run-id> [--json]       run header, steps, and metadata
   events <run-id> [--json]       the append-only event history
@@ -86,8 +86,8 @@ func dispatch(args []string) error {
 		return runWorkflowsCommand(paths, rest)
 	case "run":
 		return runRunCommand(paths, rest)
-	case "runs":
-		return runRunsCommand(paths, rest)
+	case "ps":
+		return runPsCommand(paths, rest)
 	case "events":
 		return runEventsCommand(paths, rest)
 	case "answer":

@@ -259,6 +259,37 @@ func TestCoordinatorSelectWorkflow(t *testing.T) {
 		}
 	})
 
+	t.Run("updates task title and slug on triage and records them in workflow_selected event", func(t *testing.T) {
+		dir := t.TempDir()
+		store := mustStore(t, dir)
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix", "two-step"}), nil, nil)
+		storeRunningRun(t, store, domain.RunRunning)
+
+		if err := svc.SelectWorkflow(ctx, "run-1", "quick-fix", "smallest change", "Fix input validation bug"); err != nil {
+			t.Fatalf("SelectWorkflow(with title) unexpected error: %v", err)
+		}
+
+		run, err := store.GetTaskRun(ctx, "fix-input-validation-bug")
+		if err != nil {
+			t.Fatalf("GetTaskRun(slug) after SelectWorkflow: %v", err)
+		}
+		if run.Task.Title != "Fix input validation bug" || run.Task.Slug != "fix-input-validation-bug" {
+			t.Errorf("run.Task = %+v, want updated Title and Slug", run.Task)
+		}
+
+		events, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		var payload app.WorkflowSelectedEvent
+		if err := json.Unmarshal(events[1].Data, &payload); err != nil {
+			t.Fatalf("decode event: %v", err)
+		}
+		if payload.Title != "Fix input validation bug" || payload.Slug != "fix-input-validation-bug" {
+			t.Errorf("payload = %+v, want Title and Slug recorded in WorkflowSelectedEvent", payload)
+		}
+	})
+
 	t.Run("rejects a second selection", func(t *testing.T) {
 		dir := t.TempDir()
 		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, nil)

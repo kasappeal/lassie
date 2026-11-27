@@ -27,6 +27,7 @@ func testProjects() domain.Config {
 
 type fakeCoordinator struct {
 	selected       []string
+	selectedTitles []string
 	selectErr      error
 	startedSteps   []string
 	startSession   app.StepSession
@@ -66,8 +67,13 @@ func (f *fakeCoordinator) Cancel(ctx context.Context, runID string) error {
 	return f.cancelErr
 }
 
-func (f *fakeCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, reason string) error {
+func (f *fakeCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, reason string, title ...string) error {
 	f.selected = append(f.selected, workflow)
+	if len(title) > 0 {
+		f.selectedTitles = append(f.selectedTitles, title[0])
+	} else {
+		f.selectedTitles = append(f.selectedTitles, "")
+	}
 	return f.selectErr
 }
 
@@ -106,11 +112,14 @@ func TestCoordinatorEndpoints(t *testing.T) {
 	t.Run("workflow selection carries the body", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/workflow",
-			bytes.NewReader([]byte(`{"workflow":"quick-fix","reason":"smallest change"}`)))
+			bytes.NewReader([]byte(`{"workflow":"quick-fix","reason":"smallest change","title":"Fix validation bug"}`)))
 		server.Handler().ServeHTTP(recorder, request)
 
 		if recorder.Code != http.StatusOK || len(coordinator.selected) != 1 || coordinator.selected[0] != "quick-fix" {
 			t.Fatalf("status = %d body %s selected = %v", recorder.Code, recorder.Body.String(), coordinator.selected)
+		}
+		if len(coordinator.selectedTitles) != 1 || coordinator.selectedTitles[0] != "Fix validation bug" {
+			t.Errorf("selectedTitles = %v, want [Fix validation bug]", coordinator.selectedTitles)
 		}
 	})
 

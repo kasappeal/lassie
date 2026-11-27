@@ -274,6 +274,39 @@ func TestRunSubmitterSubmit(t *testing.T) {
 			t.Fatal("Submit() error = nil, want error for empty task input")
 		}
 	})
+
+	t.Run("derives task title and slug by default and accepts explicit override", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{}
+		projects := projectConfig("collie", domain.WorktreeNever)
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		submission, err := submitter.Submit(ctx, "collie", "", "Fix the count of changes: it only shows changed programs")
+		if err != nil {
+			t.Fatalf("Submit() unexpected error: %v", err)
+		}
+		if submission.Run.Task.Title != "Fix the count of changes" || submission.Run.Task.Slug != "fix-the-count-of-changes" {
+			t.Errorf("default title/slug = %q / %q, want Fix the count of changes / fix-the-count-of-changes",
+				submission.Run.Task.Title, submission.Run.Task.Slug)
+		}
+
+		// Explicit title override
+		dir2 := t.TempDir()
+		store2 := openTestStore(t, dir2)
+		submitter2 := app.NewRunSubmitter(store2, gitClient, workflows, projects,
+			filepath.Join(dir2, "worktrees"), sequentialIDs("run-2", "task-2", "step-2", "event-2"))
+
+		submission2, err := submitter2.Submit(ctx, "collie", "quick-fix", "Long detailed multi-line prompt\nwith steps", "  Custom Concise Title  ")
+		if err != nil {
+			t.Fatalf("Submit(explicit title) unexpected error: %v", err)
+		}
+		if submission2.Run.Task.Title != "Custom Concise Title" || submission2.Run.Task.Slug != "custom-concise-title" {
+			t.Errorf("explicit title/slug = %q / %q, want Custom Concise Title / custom-concise-title",
+				submission2.Run.Task.Title, submission2.Run.Task.Slug)
+		}
+	})
 }
 
 func openTestStore(t *testing.T, dir string) *sqlite.Store {

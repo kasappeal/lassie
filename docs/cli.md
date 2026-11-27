@@ -37,7 +37,7 @@ Checks that the Unix socket is responsive before binding, prints `collie ui list
 
 ## Runs
 
-### `collie run [-w <workflow>] [--project <name>] [--json] <task input...>`
+### `collie run [-w <workflow>] [--project <name>] [--title <title>] [--json] <task input...>`
 
 Submits a task and returns immediately once the run is created.
 
@@ -45,6 +45,7 @@ Submits a task and returns immediately once the run is created.
 | --- | --- |
 | `-w`, `--workflow <name>` | run this workflow directly, step by step, without a coordinator |
 | `--project <name>` | run against a registered project other than the one containing the working directory (the longest registered path containing the cwd wins by default) |
+| `--title <title>` | override the initial concise task title (when omitted, Collie derives a title and kebab-case slug deterministically from the task input) |
 | `--json` | print the raw API response |
 
 The task input is all remaining words, joined with spaces. Submission creates the run `queued` with its worktree pinned to the committed HEAD; the scheduler claims it as capacity allows.
@@ -54,7 +55,7 @@ Behavior by invocation:
 - **Coordinated** (no `-w`): no workflow at submission; the coordinator spawns in its Herdr tab, is briefed, and triages among the project's allowlist while `collie run` returns immediately. Step into the session any time with `collie attach <run-id> [--takeover]`. A workflow outside the project allowlist cannot be triaged; direct runs may still use it with a warning.
 - **Direct** (`-w`): the workflow is known immediately; no coordinator. The run executes step by step; each step's agent is prompted directly and its own words become the step summary.
 
-### `collie runs [--project <name>] [--status <status>] [--json]`
+### `collie ps [--project <name>] [--status <status>] [--json]`
 
 Lists runs in reverse creation order (newest first).
 
@@ -64,11 +65,11 @@ Lists runs in reverse creation order (newest first).
 | `--status <status>` | only show runs in this status (`queued`, `running`, `waiting_for_user`, `succeeded`, `failed`, `cancelled`) |
 | `--json` | print the raw API response |
 
-Without `--json`, prints one tab-separated line per run: `<id>\t<status>\t<project>\t<workflow>\t<task.input>` (using `-` when a coordinated run has no workflow selected yet, and normalizing newlines in `task.input` to spaces).
+Without `--json`, prints one tab-separated line per run: `<id>\t<status>\t<project>\t<workflow>\t<slug>\t<task.title>` (using `-` when a coordinated run has no workflow selected yet).
 
 ### `collie status <run-id> [--json]`
 
-The run header (state, project, workflow) and the per-step table (state, error, result summary), plus the run's execution metadata (session identifiers, settings).
+The run header (state, project, workflow, title, slug) and the per-step table (state, error, result summary), plus the run's execution metadata (session identifiers, settings). Any command accepting `<run-id>` (`status`, `events`, `attach`, `answer`, `cancel`) accepts the full run ID, the task slug (matching the newest run with that slug), or a unique run ID prefix of at least 6 characters.
 
 ### `collie events <run-id> [--json]`
 
@@ -102,14 +103,14 @@ Available workflows: name and description.
 ## Coordinator control
 
 ```bash
-collie coordinator select-workflow --workflow <name> [--reason "..."] [--run <id>]
+collie coordinator select-workflow --workflow <name> [--title "<concise 3-7 word title>"] [--reason "..."] [--run <id>]
 collie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]
 collie coordinator wait-step --step <id> [--run <id>]
 collie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--rewind-to <step-id>] [--run <id>]
 collie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]
 ```
 
-The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$COLLIE_RUN_ID`, which coordinator sessions carry. `wait-step` is a long poll that blocks until the step's agent settles and prints its state. `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker. You normally never type these — but they are the same API, useful for debugging a live run.
+The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$COLLIE_RUN_ID`, which coordinator sessions carry. Passing `--title` to `select-workflow` updates the run's task title and re-derives its slug, recording both in the `workflow_selected` event. `wait-step` is a long poll that blocks until the step's agent settles and prints its state. `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker. You normally never type these — but they are the same API, useful for debugging a live run.
 
 ## Global flags and conventions
 

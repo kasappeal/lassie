@@ -45,7 +45,7 @@ Coding agents are brilliant workers and terrible employees: they forget the plan
 ```
 
 - A background **service** owns all state (SQLite: runs, steps, events) and talks to agents through an **executor port**. Today's executor drives [Herdr](https://herdr.dev) and [pi](https://github.com/badlogic/pi-mono); the port is the seam for other environments.
-- A thin **CLI** over a Unix socket is the only interface you touch: `collie run`, `runs`, `status`, `events`, `attach`, `answer`, `cancel`, `ui`.
+- A thin **CLI** over a Unix socket is the only interface you touch: `collie run`, `ps`, `status`, `events`, `attach`, `answer`, `cancel`, `ui`.
 - **Per-step model and thinking level** are part of the workflow schema; sessions are launched with the right harness flags and split cleanly when a step needs a different model.
 
 ## Quick start
@@ -98,14 +98,15 @@ collie run "Fix the off-by-one in the pagination"
 ## The command surface
 
 ```bash
-collie run [-w <workflow>] <task input...>   # coordinated by default; -w is the direct escape hatch
+collie run [-w <workflow>] [--title <title>] <task input...>
+                                             # coordinated by default; -w is the direct escape hatch
 collie runs [--project <name>] [--status <status>] [--json]
                                              # list runs, newest first
-collie status <run-id>                       # state, steps, metadata
-collie events <run-id>                       # the full decision trail
-collie attach <run-id> [--takeover]          # step into any session
-collie answer <run-id> <reply...>            # resume a run that waits for you
-collie cancel <run-id>                       # stop a run
+collie status <run-id|slug>                  # state, title, slug, steps, metadata
+collie events <run-id|slug>                  # the full decision trail
+collie attach <run-id|slug> [--takeover]     # step into any session
+collie answer <run-id|slug> <reply...>       # resume a run that waits for you
+collie cancel <run-id|slug>                  # stop a run
 collie ui [--addr 127.0.0.1:8765]            # serve the embedded web UI over local HTTP
 collie down                                  # shut the factory (bounded drain, nothing hangs)
 collie help                                  # everything, with flags

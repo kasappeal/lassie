@@ -13,7 +13,7 @@ import (
 // Implemented by app.CoordinatorService; tests provide fakes.
 type RunCoordinatorAPI interface {
 	Cancel(ctx context.Context, runID string) error
-	SelectWorkflow(ctx context.Context, runID, workflow, reason string) error
+	SelectWorkflow(ctx context.Context, runID, workflow, reason string, title ...string) error
 	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error)
 	WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error)
 	ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error
@@ -55,6 +55,7 @@ func (s *Server) handleWaitStep(w http.ResponseWriter, r *http.Request) {
 type selectWorkflowRequest struct {
 	Workflow string `json:"workflow"`
 	Reason   string `json:"reason"`
+	Title    string `json:"title"`
 }
 
 func (s *Server) handleSelectWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +71,7 @@ func (s *Server) handleSelectWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeMessage(w, http.StatusBadRequest, "workflow is required")
 		return
 	}
-	if err := s.coordinator.SelectWorkflow(r.Context(), r.PathValue("id"), body.Workflow, body.Reason); err != nil {
+	if err := s.coordinator.SelectWorkflow(r.Context(), r.PathValue("id"), body.Workflow, body.Reason, body.Title); err != nil {
 		writeCoordinatorError(w, err)
 		return
 	}
