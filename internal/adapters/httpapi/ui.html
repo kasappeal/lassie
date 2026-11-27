@@ -574,20 +574,33 @@ main {
 .dag-arrow.done { color: var(--succeeded); }
 .dag-arrow svg { width: 28px; height: 16px; overflow: visible; }
 
-/* Right-side Detail Drawer */
-#drawer {
-  width: 490px;
-  max-width: 100vw;
-  flex: none;
-  border-left: 1px solid var(--border);
+/* Run Detail Modal */
+.run-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / .68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 18;
+  padding: 2.5vh 2.5vw;
+}
+.run-modal {
+  width: min(1440px, 95vw);
+  height: min(92vh, 1080px);
+  max-width: 95vw;
+  max-height: 92vh;
   background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  z-index: 4;
-  box-shadow: -8px 0 24px rgb(0 0 0 / .35);
+  overflow: hidden;
 }
 .drawer-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -604,11 +617,12 @@ main {
 }
 .drawer-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 14px 16px 24px;
+  padding: 18px 22px 28px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 .section-title {
   font-size: 11.5px;
@@ -701,7 +715,7 @@ main {
 /* Metadata grid */
 .meta-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 8px;
 }
 .meta-item {
@@ -1026,8 +1040,10 @@ main {
   <div class="workspace">
     <div id="board-view"></div>
   </div>
+</main>
 
-  <aside id="drawer" hidden aria-label="Run detail drawer">
+<div id="drawer" class="modal-backdrop run-modal-backdrop" hidden>
+  <div class="run-modal" role="dialog" aria-modal="true" aria-label="Run detail modal" aria-labelledby="drawer-run-id">
     <div class="drawer-head">
       <span id="drawer-status-badge"></span>
       <span id="drawer-run-id" class="cid" data-copy="" data-copy-label="ID"></span>
@@ -1036,8 +1052,8 @@ main {
       <button type="button" id="drawer-close-btn" class="ghost" title="Close (Esc)">✕</button>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
-  </aside>
-</main>
+  </div>
+</div>
 
 <div id="new-run-modal" class="modal-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -2024,6 +2040,11 @@ main {
     state.searchQuery = e.target.value;
     state.lastBoardSig = "";
     renderAll();
+  });
+
+  const drawerEl = document.getElementById("drawer");
+  drawerEl.addEventListener("click", (e) => {
+    if (e.target === drawerEl) selectRun(null);
   });
 
   document.getElementById("drawer-close-btn").addEventListener("click", () => {
