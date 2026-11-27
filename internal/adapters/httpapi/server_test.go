@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -353,11 +354,71 @@ func TestServerRoutes(t *testing.T) {
 			t.Errorf("GET / Content-Type = %q, want %q", got, "text/html; charset=utf-8")
 		}
 		body := recorder.Body.String()
-		for _, want := range []string{"<!doctype html>", "<title>Collie</title>", "/v1/runs", `id="desktop-notif-btn"`, "notifyRunWaiting", "collie-waiting-"} {
+		for _, want := range []string{
+			"<!doctype html>",
+			"<title>Collie</title>",
+			"/v1/runs",
+			`id="desktop-notif-btn"`,
+			"notifyRunWaiting",
+			"collie-waiting-",
+			"run_recovered",
+			"user_answered",
+			"restart_interrupted",
+			"Resume Run",
+			`id="waiting-resume-btn"`,
+		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body missing %q", want)
 			}
 		}
+
+		t.Run("findLatestNeedsUserEvent ignores answered wait events and resolves run_recovered", func(t *testing.T) {
+			fnSource, err := extractJSFunction(body, "findLatestNeedsUserEvent")
+			if err != nil {
+				t.Fatalf("extract findLatestNeedsUserEvent: %v", err)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := fnSource + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+// 1. [run_needs_user, user_answered, run_recovered] -> returns run_recovered
+const seqRecovered = [
+  { id: "e1", type: "run_needs_user", data: { reason: "Old question?", door: "manager" } },
+  { id: "e2", type: "user_answered", data: { answer: "Approach B" } },
+  { id: "e3", type: "run_recovered", data: { reason: "restart_interrupted" } }
+];
+const gotRecovered = findLatestNeedsUserEvent(seqRecovered);
+assert(gotRecovered && gotRecovered.id === "e3" && gotRecovered.type === "run_recovered",
+  "expected run_recovered (e3), got " + JSON.stringify(gotRecovered));
+
+// 2. [run_needs_user, user_answered] -> returns null (already answered)
+const seqAnswered = [
+  { id: "e1", type: "run_needs_user", data: { reason: "Old question?", door: "manager" } },
+  { id: "e2", type: "user_answered", data: { answer: "Approach B" } }
+];
+const gotAnswered = findLatestNeedsUserEvent(seqAnswered);
+assert(gotAnswered === null,
+  "expected null after user_answered, got " + JSON.stringify(gotAnswered));
+
+// 3. [run_needs_user, user_answered, run_needs_user] -> returns the new run_needs_user
+const seqNewQuestion = [
+  { id: "e1", type: "run_needs_user", data: { reason: "Old question?", door: "manager" } },
+  { id: "e2", type: "user_answered", data: { answer: "Approach B" } },
+  { id: "e3", type: "run_needs_user", data: { reason: "New question?", door: "manager" } }
+];
+const gotNewQuestion = findLatestNeedsUserEvent(seqNewQuestion);
+assert(gotNewQuestion && gotNewQuestion.id === "e3" && gotNewQuestion.data.reason === "New question?",
+  "expected latest unanswered run_needs_user (e3), got " + JSON.stringify(gotNewQuestion));
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("findLatestNeedsUserEvent failed: %v\n%s", err, string(out))
+			}
+		})
 
 		unknownRecorder := httptest.NewRecorder()
 		unknownRequest := httptest.NewRequest(http.MethodGet, "/unknown", nil)
@@ -380,6 +441,31 @@ func TestServerRoutes(t *testing.T) {
 			t.Error("the request context did not reach the storage dependency")
 		}
 	})
+}
+
+func extractJSFunction(htmlSource, funcName string) (string, error) {
+	sig := "function " + funcName + "("
+	start := strings.Index(htmlSource, sig)
+	if start < 0 {
+		return "", fmt.Errorf("function %s not found", funcName)
+	}
+	braceStart := strings.Index(htmlSource[start:], "{")
+	if braceStart < 0 {
+		return "", fmt.Errorf("opening brace for %s not found", funcName)
+	}
+	depth := 0
+	for i := start + braceStart; i < len(htmlSource); i++ {
+		switch htmlSource[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return htmlSource[start : i+1], nil
+			}
+		}
+	}
+	return "", fmt.Errorf("closing brace for %s not found", funcName)
 }
 
 func jsonContains(body, fragment string) bool {
