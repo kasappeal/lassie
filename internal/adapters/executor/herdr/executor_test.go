@@ -93,6 +93,10 @@ func TestExecutorExecute(t *testing.T) {
 		if len(runner.calls) != 6 {
 			t.Fatalf("herdr calls = %d, want workspace list, create, tab, agent start, prompt, read", len(runner.calls))
 		}
+		tabCall := runner.calls[2]
+		if !containsAll(tabCall.args, []string{"--label", "🐶 the validation error"}) {
+			t.Errorf("tab args = %v, want label '🐶 the validation error'", tabCall.args)
+		}
 		promptCall := runner.calls[4]
 		if !strings.Contains(promptCall.args[3], "Fix the validation error") {
 			t.Errorf("prompt text = %q, want the rendered task input", promptCall.args[3])
@@ -480,6 +484,9 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		if len(runner.calls) < 4 || runner.calls[2].args[0] != "tab" || runner.calls[2].args[1] != "create" {
 			t.Errorf("calls = %+v, want tab create after missing root pane", runner.calls)
 		}
+		if !containsAll(runner.calls[2].args, []string{"--label", "🐶 fix the count of changes / coordinator"}) {
+			t.Errorf("coordinator tab args = %v, want label '🐶 fix the count of changes / coordinator'", runner.calls[2].args)
+		}
 		if !containsAll(runner.calls[3].args, []string{"agent", "start", "collie-run1", "--pane", "w5B:p3"}) {
 			t.Errorf("agent start args = %v, want new tab pane w5B:p3", runner.calls[3].args)
 		}
@@ -517,8 +524,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			t.Errorf("session = %+v, want the per-step agent in the found workspace", session)
 		}
 		tabCall := runner.calls[2]
-		if !containsAll(tabCall.args, []string{"COLLIE_STEP_ID=implement"}) {
-			t.Errorf("tab env = %v, want the step identifier", tabCall.args)
+		if !containsAll(tabCall.args, []string{"--label", "🐶 fix the count of changes / implement", "COLLIE_STEP_ID=implement"}) {
+			t.Errorf("tab args = %v, want label and step identifier", tabCall.args)
 		}
 	})
 
@@ -1003,4 +1010,115 @@ func TestExecutorSessionSettings(t *testing.T) {
 			t.Errorf("metadata = %v, want the split session recorded", stored.Metadata)
 		}
 	})
+}
+
+func TestExecutorTabLabelsAndCommandStep(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("RunStepCommand opens a tab labeled with the run title and step ID", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+
+		run := newExecutorRun(t, store, nil)
+		run.Task.Title = "Fix validation"
+		definition := domain.WorkflowStep{
+			ID:   "check",
+			Type: domain.StepTypeCommand,
+			Run:  "make check",
+		}
+
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
+			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t4"}}}`},
+			{output: `{"id":"x","result":{"type":"pane_result"}}`},
+			{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"COLLIE-EXIT:0","read":{"text":"all checks passed"}}}`},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), nil, "", "sock", "collie")
+
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil {
+			t.Fatalf("RunStepCommand() unexpected error: %v", err)
+		}
+		if exitCode != 0 || summary != "all checks passed" {
+			t.Errorf("RunStepCommand() = (%d, %q), want (0, \"all checks passed\")", exitCode, summary)
+		}
+		tabCall := runner.calls[2]
+		if got := flagValue(tabCall.args, "--label"); got != "🐶 Fix validation / check" {
+			t.Errorf("command tab label = %q, want %q", got, "🐶 Fix validation / check")
+		}
+	})
+
+	t.Run("title resolution falls back from Task.Title to derived Task.Input to run.ID", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			title     string
+			input     string
+			wantLabel string
+		}{
+			{
+				name:      "uses explicit Task.Title when present",
+				title:     "  Explicit title  ",
+				input:     "Ignored input text",
+				wantLabel: "🐶 Explicit title",
+			},
+			{
+				name:      "derives title from Task.Input when Task.Title is empty",
+				title:     "   ",
+				input:     "Fix the count of changes: in the summary view.",
+				wantLabel: "🐶 Fix the count of changes",
+			},
+			{
+				name:      "falls back to run.ID when both Task.Title and Task.Input are empty",
+				title:     "",
+				input:     "   \n\t  ",
+				wantLabel: "🐶 run-1",
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+				if err != nil {
+					t.Fatalf("open store: %v", err)
+				}
+				defer store.Close()
+
+				run := newExecutorRun(t, store, nil)
+				run.Task.Title = tc.title
+				run.Task.Input = tc.input
+
+				runner := &fakeRunner{responses: []response{
+					{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
+					{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"},"root_pane":{"pane_id":"w5B:p1"}}}`},
+					{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t1"}}}`},
+					{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+					promptResponse("done"),
+					transcriptResponse("Done."),
+				}}
+				executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "collie")
+
+				if _, err := executor.Execute(ctx, run, "/worktree"); err != nil {
+					t.Fatalf("Execute() unexpected error: %v", err)
+				}
+				if got := flagValue(runner.calls[2].args, "--label"); got != tc.wantLabel {
+					t.Errorf("tab label = %q, want %q", got, tc.wantLabel)
+				}
+			})
+		}
+	})
+}
+
+func flagValue(args []string, flag string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
 }

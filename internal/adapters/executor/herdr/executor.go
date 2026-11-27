@@ -126,7 +126,7 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 		return sessionInfo{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
 	}
 
-	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, "collie: "+run.ID, map[string]string{
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, tabLabel(run, ""), map[string]string{
 		"COLLIE_RUN_ID": run.ID,
 	})
 	if err != nil {
@@ -276,6 +276,28 @@ func agentNameFor(runID string) string {
 	return name
 }
 
+// runTitle resolves the human-readable title for a run's tabs: the explicit or
+// coordinator-refined task title first, then the deterministic derivation from
+// the task input, and finally the run ID.
+func runTitle(run domain.TaskRun) string {
+	if title := strings.TrimSpace(run.Task.Title); title != "" {
+		return title
+	}
+	if title := strings.TrimSpace(domain.DeriveTaskTitle(run.Task.Input)); title != "" {
+		return title
+	}
+	return run.ID
+}
+
+// tabLabel formats the Herdr tab label for a run or one of its sub-sessions.
+func tabLabel(run domain.TaskRun, suffix string) string {
+	title := runTitle(run)
+	if suffix == "" {
+		return "🐶 " + title
+	}
+	return "🐶 " + title + " / " + suffix
+}
+
 // commandTimeout bounds one command step. A hung command must not hold a
 // capacity slot forever; the constant is deliberate until a real need for
 // configuration appears.
@@ -319,7 +341,7 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	}
 	// A fresh tab per command step: the shell is at its prompt, so the exit
 	// sentinel can never match output that was already there.
-	paneID, err := e.client.CreateTab(ctx, workspace.ID, e.stepRunDir(run), "collie: "+run.ID+" / "+definition.ID, map[string]string{
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, e.stepRunDir(run), tabLabel(run, definition.ID), map[string]string{
 		"COLLIE_RUN_ID": run.ID,
 	})
 	if err != nil {
@@ -604,7 +626,7 @@ func (e Executor) ensureCoordinatorPane(ctx context.Context, run domain.TaskRun,
 	if workspace.RootPane != "" && e.client.PaneAvailable(ctx, workspace.RootPane) {
 		return workspace, workspace.RootPane, nil
 	}
-	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, "collie coordinator: "+run.ID, e.coordinatorEnv(run))
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, tabLabel(run, "coordinator"), e.coordinatorEnv(run))
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
 	}
@@ -746,7 +768,7 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("find workspace for project %q: %w", run.Project, err)
 	}
-	paneID, err := e.client.CreateTab(ctx, workspace.ID, e.stepRunDir(run), "collie: "+run.ID+" / "+stepID, map[string]string{
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, e.stepRunDir(run), tabLabel(run, stepID), map[string]string{
 		"COLLIE_RUN_ID":  run.ID,
 		"COLLIE_STEP_ID": stepID,
 	})

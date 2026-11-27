@@ -76,7 +76,7 @@ func TestCreateTab(t *testing.T) {
 		output: `{"id":"cli:tab:create","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t1"}}}`,
 	}}}
 
-	paneID, err := herdr.NewClient(runner).CreateTab(ctx, "w5B", "/worktree", "collie: run-1", map[string]string{
+	paneID, err := herdr.NewClient(runner).CreateTab(ctx, "w5B", "/worktree", "🐶 Fix validation", map[string]string{
 		"COLLIE_RESULT_PATH": "/artifacts/run-1/result.json",
 	})
 	if err != nil {
@@ -90,7 +90,7 @@ func TestCreateTab(t *testing.T) {
 		t.Fatalf("calls = %d, want 1", len(runner.calls))
 	}
 	wantArgs := []string{
-		"tab", "create", "--workspace", "w5B", "--cwd", "/worktree", "--label", "collie: run-1",
+		"tab", "create", "--workspace", "w5B", "--cwd", "/worktree", "--label", "🐶 Fix validation",
 		"--no-focus", "--env", "COLLIE_RESULT_PATH=/artifacts/run-1/result.json",
 	}
 	if strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
