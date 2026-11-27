@@ -42,6 +42,17 @@ type Client struct {
 	runner CommandRunner
 }
 
+// Workspace is a Herdr workspace and the pane and tab it was born with: the
+// first tab's pane, the natural home for long-lived sessions like the
+// coordinator. RootTab is set when Collie created or opened the workspace;
+// a workspace found by label carries no tab, because its first tab may have
+// been closed.
+type Workspace struct {
+	ID       string
+	RootPane string
+	RootTab  string
+}
+
 // NewClient returns a Client backed by the Herdr binary. Tests pass a custom
 // runner with canned answers.
 func NewClient(runner ...CommandRunner) Client {
@@ -59,34 +70,32 @@ func (c Client) runnerOrDefault() CommandRunner {
 	return c.runner
 }
 
-// FindOrCreateWorkspace returns the workspace with the wanted label. When no
-// workspace uses that label, one is created rooted at cwd. The label is the
-// identity, so callers pick namespaced labels such as "collie/<project>".
-// Workspace is a Herdr workspace and its first tab's root pane, the pane the
-// workspace was born with.
-type Workspace struct {
-	ID       string
-	RootPane string
-}
-
-// FindOrCreateWorkspace resolves the collie workspace for a project and,
-// with it, its root pane: the natural home for long-lived sessions like the
-// coordinator.
-func (c Client) FindOrCreateWorkspace(ctx context.Context, label, cwd string) (Workspace, error) {
+// FindOrCreateWorkspace returns the workspace with the wanted label and
+// whether it had to be created. A workspace found by label is reused as is;
+// its root pane is looked up from the live tabs, because the tab it was born
+// with may have been closed.
+func (c Client) FindOrCreateWorkspace(ctx context.Context, label, cwd string) (Workspace, bool, error) {
 	runner := c.runnerOrDefault()
 
 	id, err := c.findWorkspace(ctx, runner, label)
 	if err != nil {
-		return Workspace{}, err
+		return Workspace{}, false, err
 	}
 	if id == "" {
-		return c.createWorkspace(ctx, runner, label, cwd)
+		workspace, err := c.createWorkspace(ctx, runner, label, cwd)
+		return workspace, true, err
 	}
 	rootPane, err := c.rootPane(ctx, runner, id)
 	if err != nil {
-		return Workspace{}, err
+		return Workspace{}, false, err
 	}
-	return Workspace{ID: id, RootPane: rootPane}, nil
+	return Workspace{ID: id, RootPane: rootPane}, false, nil
+}
+
+// CreateWorkspace always creates a workspace rooted at cwd; callers that must
+// not duplicate one detect it first.
+func (c Client) CreateWorkspace(ctx context.Context, label, cwd string) (Workspace, error) {
+	return c.createWorkspace(ctx, c.runnerOrDefault(), label, cwd)
 }
 
 func (c Client) findWorkspace(ctx context.Context, runner CommandRunner, label string) (string, error) {
@@ -107,9 +116,30 @@ func (c Client) findWorkspace(ctx context.Context, runner CommandRunner, label s
 }
 
 // rootPane finds the pane of the workspace's first tab, or returns an empty
-// string if the first tab is no longer open.
+// string if the first tab is no longer open. Tab identifiers are not
+// positional (Herdr assigns them freely); the first tab is the one numbered 1,
+// and a closed first tab is not replaced by a later one.
 func (c Client) rootPane(ctx context.Context, runner CommandRunner, workspaceID string) (string, error) {
-	output, err := runner.Output(ctx, "pane", "list", "--workspace", workspaceID)
+	output, err := runner.Output(ctx, "tab", "list", "--workspace", workspaceID)
+	if err != nil {
+		return "", fmt.Errorf("list tabs of workspace %q: %w", workspaceID, err)
+	}
+	tabs, err := decodeJSON[tabListResult](output)
+	if err != nil {
+		return "", fmt.Errorf("parse tab list: %w", err)
+	}
+	firstTab := ""
+	for _, tab := range tabs.Tabs {
+		if tab.TabID != "" && tab.Number == 1 {
+			firstTab = tab.TabID
+			break
+		}
+	}
+	if firstTab == "" {
+		return "", nil
+	}
+
+	output, err = runner.Output(ctx, "pane", "list", "--workspace", workspaceID)
 	if err != nil {
 		return "", fmt.Errorf("list panes of workspace %q: %w", workspaceID, err)
 	}
@@ -117,7 +147,6 @@ func (c Client) rootPane(ctx context.Context, runner CommandRunner, workspaceID 
 	if err != nil {
 		return "", fmt.Errorf("parse pane list: %w", err)
 	}
-	firstTab := workspaceID + ":t1"
 	for _, pane := range panes.Panes {
 		if pane.TabID == firstTab {
 			return pane.PaneID, nil
@@ -150,7 +179,70 @@ func (c Client) createWorkspace(ctx context.Context, runner CommandRunner, label
 	if result.Workspace.WorkspaceID == "" {
 		return Workspace{}, fmt.Errorf("workspace create response has no workspace id")
 	}
-	return Workspace{ID: result.Workspace.WorkspaceID, RootPane: result.RootPane.PaneID}, nil
+	return Workspace{
+		ID:       result.Workspace.WorkspaceID,
+		RootPane: result.RootPane.PaneID,
+		RootTab:  result.Tab.TabID,
+	}, nil
+}
+
+// WorktreeSource returns the workspace that owns the checkout at cwd, or an
+// empty id when no workspace has it open. Herdr resolves the source from the
+// repository itself, so a renamed project workspace is still found.
+func (c Client) WorktreeSource(ctx context.Context, cwd string) (string, error) {
+	output, err := c.runnerOrDefault().Output(ctx, "worktree", "list", "--cwd", cwd)
+	if err != nil {
+		return "", fmt.Errorf("list worktrees of %q: %w", cwd, err)
+	}
+	result, err := decodeJSON[worktreeListResult](output)
+	if err != nil {
+		return "", fmt.Errorf("parse worktree list: %w", err)
+	}
+	return result.Source.SourceWorkspaceID, nil
+}
+
+// OpenWorktree opens an existing Git worktree as a workspace nested under
+// source, the tree Herdr renders under the project workspace. alreadyOpen
+// reports a rerun or a restart that found the worktree already open.
+func (c Client) OpenWorktree(ctx context.Context, sourceID, worktreePath, label string) (Workspace, bool, error) {
+	output, err := c.runnerOrDefault().Output(ctx, "worktree", "open",
+		"--workspace", sourceID, "--path", worktreePath, "--label", label, "--no-focus")
+	if err != nil {
+		return Workspace{}, false, fmt.Errorf("open worktree %q: %w", worktreePath, err)
+	}
+	result, err := decodeJSON[worktreeOpenResult](output)
+	if err != nil {
+		return Workspace{}, false, fmt.Errorf("parse worktree open response: %w", err)
+	}
+	if result.Workspace.WorkspaceID == "" {
+		return Workspace{}, false, fmt.Errorf("worktree open response has no workspace id")
+	}
+	rootTab := result.Tab.TabID
+	if rootTab == "" {
+		rootTab = result.RootPane.TabID
+	}
+	return Workspace{
+		ID:       result.Workspace.WorkspaceID,
+		RootPane: result.RootPane.PaneID,
+		RootTab:  rootTab,
+	}, result.AlreadyOpen, nil
+}
+
+// RenameWorkspace changes a workspace's display label. Naming is cosmetic:
+// Collie's state never depends on it.
+func (c Client) RenameWorkspace(ctx context.Context, workspaceID, label string) error {
+	if _, err := c.runnerOrDefault().Output(ctx, "workspace", "rename", workspaceID, label); err != nil {
+		return fmt.Errorf("rename workspace %q: %w", workspaceID, err)
+	}
+	return nil
+}
+
+// RenameTab changes a tab's display label.
+func (c Client) RenameTab(ctx context.Context, tabID, label string) error {
+	if _, err := c.runnerOrDefault().Output(ctx, "tab", "rename", tabID, label); err != nil {
+		return fmt.Errorf("rename tab %q: %w", tabID, err)
+	}
+	return nil
 }
 
 // CreateTab opens a tab inside the workspace and returns its pane id. The tab
@@ -330,7 +422,38 @@ type workspaceResult struct {
 	Workspace workspace `json:"workspace"`
 	RootPane  struct {
 		PaneID string `json:"pane_id"`
+		TabID  string `json:"tab_id"`
 	} `json:"root_pane"`
+	Tab struct {
+		TabID string `json:"tab_id"`
+	} `json:"tab"`
+}
+
+type tabListResult struct {
+	Tabs []tab `json:"tabs"`
+}
+
+type tab struct {
+	TabID  string `json:"tab_id"`
+	Number int    `json:"number"`
+}
+
+type worktreeListResult struct {
+	Source struct {
+		SourceWorkspaceID string `json:"source_workspace_id"`
+	} `json:"source"`
+}
+
+type worktreeOpenResult struct {
+	AlreadyOpen bool      `json:"already_open"`
+	Workspace   workspace `json:"workspace"`
+	RootPane    struct {
+		PaneID string `json:"pane_id"`
+		TabID  string `json:"tab_id"`
+	} `json:"root_pane"`
+	Tab struct {
+		TabID string `json:"tab_id"`
+	} `json:"tab"`
 }
 
 type paneListResult struct {

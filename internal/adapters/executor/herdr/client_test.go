@@ -15,52 +15,53 @@ func TestFindOrCreateWorkspace(t *testing.T) {
 
 	t.Run("returns an existing workspace without creating one", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w33","label":"Collie"},{"workspace_id":"w4A","label":"collie/demo"}]}}`},
-			{output: `{"id":"cli:pane:list","result":{"type":"pane_list","panes":[{"pane_id":"w4A:p1","tab_id":"w4A:t1"}]}}`},
+			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w33","label":"Collie"},{"workspace_id":"w4A","label":"collie"}]}}`},
+			{output: `{"id":"cli:tab:list","result":{"type":"tab_list","tabs":[{"tab_id":"w4A:t7","number":1},{"tab_id":"w4A:t3","number":2}]}}`},
+			{output: `{"id":"cli:pane:list","result":{"type":"pane_list","panes":[{"pane_id":"w4A:p1","tab_id":"w4A:t7"},{"pane_id":"w4A:p2","tab_id":"w4A:t3"}]}}`},
 		}}
 
-		id, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie/demo", "/project")
+		workspace, created, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie", "/project")
 		if err != nil {
 			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
 		}
-		if id.ID != "w4A" || id.RootPane != "w4A:p1" {
-			t.Errorf("workspace = %+v, want w4A with its root pane", id)
+		if created {
+			t.Error("created = true, want false for a workspace found by label")
 		}
-		if len(runner.calls) != 2 || runner.calls[1].args[0] != "pane" || runner.calls[1].args[1] != "list" {
-			t.Errorf("calls = %+v, want list then pane list", runner.calls)
+		if workspace.ID != "w4A" || workspace.RootPane != "w4A:p1" {
+			t.Errorf("workspace = %+v, want w4A with the first tab's pane", workspace)
 		}
 	})
 
 	t.Run("creates a workspace when the label is unused", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w33","label":"Collie"}]}}`},
-			{output: `{"id":"cli:workspace:create","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie/demo"},"root_pane":{"pane_id":"w5B:p1"}}}`},
+			{output: `{"id":"cli:workspace:create","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
 		}}
 
-		id, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie/demo", "/project")
+		workspace, created, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie", "/project")
 		if err != nil {
 			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
 		}
-		if id.ID != "w5B" || id.RootPane != "w5B:p1" {
-			t.Errorf("workspace = %+v, want w5B with its root pane", id)
+		if !created {
+			t.Error("created = false, want true for a fresh workspace")
+		}
+		if workspace.ID != "w5B" || workspace.RootPane != "w5B:p1" || workspace.RootTab != "w5B:t1" {
+			t.Errorf("workspace = %+v, want w5B with its first tab and pane", workspace)
 		}
 
-		if len(runner.calls) != 2 {
-			t.Fatalf("calls = %d, want list then create", len(runner.calls))
-		}
 		create := runner.calls[1]
-		if strings.Join(create.args, " ") != "workspace create --label collie/demo --cwd /project" {
+		if strings.Join(create.args, " ") != "workspace create --label collie --cwd /project" {
 			t.Errorf("create args = %v", create.args)
 		}
 	})
 
 	t.Run("returns an empty root pane when the first tab was closed", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w4A","label":"collie/demo"}]}}`},
-			{output: `{"id":"cli:pane:list","result":{"type":"pane_list","panes":[{"pane_id":"w4A:p2","tab_id":"w4A:t2"}]}}`},
+			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w4A","label":"collie"}]}}`},
+			{output: `{"id":"cli:tab:list","result":{"type":"tab_list","tabs":[{"tab_id":"w4A:t2","number":2}]}}`},
 		}}
 
-		workspace, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie/demo", "/project")
+		workspace, _, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie", "/project")
 		if err != nil {
 			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
 		}
@@ -68,6 +69,85 @@ func TestFindOrCreateWorkspace(t *testing.T) {
 			t.Errorf("workspace = %+v, want w4A with an empty root pane", workspace)
 		}
 	})
+}
+
+func TestWorktreeSource(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("returns the workspace that owns the checkout", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{
+			output: `{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"source_workspace_id":"w33"},"worktrees":[]}}`,
+		}}}
+
+		id, err := herdr.NewClient(runner).WorktreeSource(ctx, "/project")
+		if err != nil {
+			t.Fatalf("WorktreeSource() unexpected error: %v", err)
+		}
+		if id != "w33" {
+			t.Errorf("workspace id = %q, want w33", id)
+		}
+		if got := strings.Join(runner.calls[0].args, " "); got != "worktree list --cwd /project" {
+			t.Errorf("args = %q", got)
+		}
+	})
+
+	t.Run("returns an empty id when no workspace has the checkout open", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{
+			output: `{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/project"},"worktrees":[]}}`,
+		}}}
+
+		id, err := herdr.NewClient(runner).WorktreeSource(ctx, "/project")
+		if err != nil {
+			t.Fatalf("WorktreeSource() unexpected error: %v", err)
+		}
+		if id != "" {
+			t.Errorf("workspace id = %q, want empty", id)
+		}
+	})
+}
+
+func TestOpenWorktree(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{responses: []response{{
+		output: `{"id":"cli:worktree:open","result":{"type":"worktree_opened","already_open":false,"workspace":{"workspace_id":"w52","label":"🐶 Fix validation"},"root_pane":{"pane_id":"w52:p1","tab_id":"w52:t1"},"tab":{"tab_id":"w52:t1"}}}`,
+	}}}
+
+	workspace, alreadyOpen, err := herdr.NewClient(runner).OpenWorktree(ctx, "w33", "/worktrees/run-1", "🐶 Fix validation")
+	if err != nil {
+		t.Fatalf("OpenWorktree() unexpected error: %v", err)
+	}
+	if alreadyOpen {
+		t.Error("alreadyOpen = true, want false for a fresh open")
+	}
+	if workspace.ID != "w52" || workspace.RootPane != "w52:p1" || workspace.RootTab != "w52:t1" {
+		t.Errorf("workspace = %+v, want w52 with its first tab and pane", workspace)
+	}
+	wantArgs := []string{
+		"worktree", "open", "--workspace", "w33", "--path", "/worktrees/run-1",
+		"--label", "🐶 Fix validation", "--no-focus",
+	}
+	if got := runner.calls[0].args; strings.Join(got, " ") != strings.Join(wantArgs, " ") {
+		t.Errorf("args = %v, want %v", got, wantArgs)
+	}
+}
+
+func TestRenameWorkspaceAndTab(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{responses: []response{{output: `{}`}, {output: `{}`}}}
+	client := herdr.NewClient(runner)
+
+	if err := client.RenameWorkspace(ctx, "w52", "🐶 Final title"); err != nil {
+		t.Fatalf("RenameWorkspace() unexpected error: %v", err)
+	}
+	if err := client.RenameTab(ctx, "w52:t1", "coordinator"); err != nil {
+		t.Fatalf("RenameTab() unexpected error: %v", err)
+	}
+	if got := strings.Join(runner.calls[0].args, " "); got != "workspace rename w52 🐶 Final title" {
+		t.Errorf("workspace rename args = %q", got)
+	}
+	if got := strings.Join(runner.calls[1].args, " "); got != "tab rename w52:t1 coordinator" {
+		t.Errorf("tab rename args = %q", got)
+	}
 }
 
 func TestCreateTab(t *testing.T) {

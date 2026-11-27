@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -45,34 +44,24 @@ func TestHerdrRealExecution(t *testing.T) {
 
 	client := newAPIClient(paths.socket)
 
-	var workspaceIDs []string
+	// Collie names workspaces after the project and the run title, so the
+	// cleanup cannot recognise them by label. Snapshot what existed before the
+	// test and track what appeared since.
+	initial := herdrWorkspaceIDs(t)
+	tracked := map[string]bool{}
+	trackWorkspaces := func() {
+		for id := range herdrWorkspaceIDs(t) {
+			if initial[id] || tracked[id] {
+				continue
+			}
+			tracked[id] = true
+		}
+	}
 	t.Cleanup(func() {
-		for _, id := range workspaceIDs {
+		for id := range tracked {
 			exec.Command("herdr", "workspace", "close", id).Run()
 		}
 	})
-	trackWorkspaces := func() {
-		list, err := exec.Command("herdr", "workspace", "list").Output()
-		if err != nil {
-			return
-		}
-		var response struct {
-			Result struct {
-				Workspaces []struct {
-					WorkspaceID string `json:"workspace_id"`
-					Label       string `json:"label"`
-				} `json:"workspaces"`
-			} `json:"result"`
-		}
-		if json.Unmarshal(list, &response) != nil {
-			return
-		}
-		for _, workspace := range response.Result.Workspaces {
-			if strings.HasPrefix(workspace.Label, "collie/") {
-				workspaceIDs = append(workspaceIDs, workspace.WorkspaceID)
-			}
-		}
-	}
 
 	waitForStatus := func(t *testing.T, runID string, statuses ...string) runEntry {
 		t.Helper()
@@ -279,4 +268,30 @@ steps:
 	}
 
 	return deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
+}
+
+// herdrWorkspaceIDs lists the workspaces Herdr currently has open.
+func herdrWorkspaceIDs(t *testing.T) map[string]bool {
+	t.Helper()
+	list, err := exec.Command("herdr", "workspace", "list").Output()
+	if err != nil {
+		t.Logf("list herdr workspaces: %v", err)
+		return nil
+	}
+	var response struct {
+		Result struct {
+			Workspaces []struct {
+				WorkspaceID string `json:"workspace_id"`
+			} `json:"workspaces"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(list, &response); err != nil {
+		t.Logf("parse herdr workspaces: %v", err)
+		return nil
+	}
+	ids := make(map[string]bool, len(response.Result.Workspaces))
+	for _, workspace := range response.Result.Workspaces {
+		ids[workspace.WorkspaceID] = true
+	}
+	return ids
 }

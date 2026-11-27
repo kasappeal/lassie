@@ -102,6 +102,9 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	if isSpawner && isCommander && isMessenger && isWatcher {
 		coordinatorService = app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, spawner, commander, messenger, watcher)
 		coordinatorService.OnSettled = scheduler.ProcessQueued
+		if namer, ok := executor.(app.RunWorkspaceNamer); ok {
+			coordinatorService.Workspaces = namer
+		}
 	}
 
 	ctx := context.Background()

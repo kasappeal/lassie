@@ -56,9 +56,9 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 ## Where agents live
 
-**Workspace** — the Herdr workspace for one project (`collie/<project>`), found by label or created on demand. Home of the coordinator and the workers. Tabs opened inside it use the run's human-readable task title (falling back to a title derived from the task input, then the run ID): `🐶 <title>` for direct runs, `🐶 <title> / <step>` for step workers and command steps, and `🐶 <title> / coordinator` when a coordinator opens its own tab.
+**Workspace** — a Herdr workspace. Each project has one at its checkout, labelled with the project key (`collie`); Collie finds it through Herdr's worktree source (Herdr resolves the repository, so a renamed workspace is still found) and creates it when it is not open. Each run has its own workspace, labelled `🐶 <title>` (the human-readable task title, falling back to a title derived from the task input, then the run ID): a worktree workspace nested under the project's workspace when the run has a worktree, otherwise a plain workspace at the project path. Triage may refine the title, and the coordinator service renames the workspace to match. Tabs are short: `coordinator` for the coordinator, `<step>` for step workers and command steps.
 
-**Root pane** — the first tab's pane of a workspace: the coordinator's desk. When it is occupied or the first tab has been closed, coordinators open their own tab (`🐶 <title> / coordinator`) instead.
+**Root pane** — the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator` for a coordinated run, the first step's ID for a direct run. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead.
 
 **Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach.
 
