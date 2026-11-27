@@ -485,27 +485,28 @@ main {
 .step-dots {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   flex-wrap: wrap;
-}
-.step-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font: 600 10.5px var(--mono);
-  background: color-mix(in srgb, var(--c) 18%, var(--surface-2));
-  color: color-mix(in srgb, var(--c) 85%, var(--text));
-  border: 1px solid color-mix(in srgb, var(--c) 40%, var(--border));
+  row-gap: 4px;
 }
 .step-dot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--c, var(--faint));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c) 45%, var(--border));
   display: inline-block;
+  flex: none;
 }
+.step-link {
+  width: 10px;
+  height: 1.5px;
+  background: var(--edge);
+  display: inline-block;
+  flex: none;
+}
+.step-link.done { background: var(--succeeded); }
+.step-link.active { background: var(--running); }
 .rel-time {
   font-size: 11px;
   color: var(--faint);
@@ -1423,13 +1424,14 @@ main {
     if (!steps || steps.length === 0) {
       return `<span class="rel-time">no steps yet</span>`;
     }
-    return `<div class="step-dots">` + steps.map(st => {
+    return `<div class="step-dots">` + steps.map((st, idx) => {
       const s = st.status || "pending";
       const att = st.attempts && st.attempts > 0 ? ` (#${st.attempts})` : "";
-      return `<span class="step-pill s-${escapeHTML(s)}" title="${escapeHTML(st.step_id)}: ${escapeHTML(s)}${escapeHTML(att)}">` +
-        `<span class="step-dot s-${escapeHTML(s)}"></span>` +
-        `<span>${escapeHTML(st.step_id)}</span>` +
-        `</span>`;
+      const dot = `<span class="step-dot s-${escapeHTML(s)}" title="${escapeHTML(st.step_id)}: ${escapeHTML(s)}${escapeHTML(att)}"></span>`;
+      const link = idx < steps.length - 1
+        ? `<span class="step-link${s === "succeeded" ? " done" : (s === "running" ? " active" : "")}" aria-hidden="true"></span>`
+        : "";
+      return dot + link;
     }).join("") + `</div>`;
   }
 
@@ -1439,11 +1441,10 @@ main {
     return `
       <article class="kcard s-${escapeHTML(run.status)}${isSel ? " sel" : ""}" data-run-id="${escapeHTML(run.id)}">
         <div class="card-head">
-          ${statusBadgeHTML(run.status)}
+          <span class="chip">${escapeHTML(run.project)}</span>
           <span class="cid" data-copy="${escapeHTML(run.id)}" data-copy-label="ID" title="Click to copy ID: ${escapeHTML(run.id)}">${escapeHTML(shortID(run.id))}</span>
         </div>
         <div class="card-badges">
-          <span class="chip">${escapeHTML(run.project)}</span>
           ${workflowBadgeHTML(run.workflow)}
           ${slugBadgeHTML(run.task)}
         </div>

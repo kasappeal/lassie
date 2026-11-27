@@ -425,6 +425,84 @@ assert(gotNewQuestion && gotNewQuestion.id === "e3" && gotNewQuestion.data.reaso
 			}
 		})
 
+		t.Run("renderStepProgressHTML and renderRunCardHTML render project in header and linked colored step dots", func(t *testing.T) {
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			var fnSources []string
+			for _, fnName := range []string{
+				"escapeHTML",
+				"shortID",
+				"relativeTime",
+				"workflowBadgeHTML",
+				"slugBadgeHTML",
+				"displayTaskTitle",
+				"renderStepProgressHTML",
+				"renderRunCardHTML",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+			script := "const state = { selectedRunId: null };\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+// 1. Empty steps
+assert(renderStepProgressHTML([]) === '<span class="rel-time">no steps yet</span>', "empty array should render no steps yet");
+assert(renderStepProgressHTML(null) === '<span class="rel-time">no steps yet</span>', "null steps should render no steps yet");
+
+// 2. Multiple steps with linked colored dots
+const steps = [
+  { step_id: "plan", status: "succeeded", attempts: 1 },
+  { step_id: "implement", status: "running", attempts: 2 },
+  { step_id: "verify", status: "pending", attempts: 0 }
+];
+const progressHTML = renderStepProgressHTML(steps);
+const expectedProgress = '<div class="step-dots">' +
+  '<span class="step-dot s-succeeded" title="plan: succeeded (#1)"></span>' +
+  '<span class="step-link done" aria-hidden="true"></span>' +
+  '<span class="step-dot s-running" title="implement: running (#2)"></span>' +
+  '<span class="step-link active" aria-hidden="true"></span>' +
+  '<span class="step-dot s-pending" title="verify: pending"></span>' +
+  '</div>';
+assert(progressHTML === expectedProgress, "unexpected progressHTML: " + progressHTML);
+assert(!progressHTML.includes("step-pill"), "progressHTML should not include .step-pill");
+assert(!progressHTML.includes(">plan<") && !progressHTML.includes(">implement<"), "progressHTML should not render visible step_id text labels");
+
+// 3. renderRunCardHTML header and badges
+const run = {
+  id: "01a21e0c-bd67-7551-929c-f9fdf386a9ed",
+  project: "collie",
+  workflow: "quick-fix",
+  status: "running",
+  task: { title: "Redesign card", slug: "redesign-card", input: "Redesign UI card" },
+  steps: steps,
+  created_at: new Date().toISOString()
+};
+const cardHTML = renderRunCardHTML(run);
+assert(!cardHTML.includes('class="badge'), "cardHTML should not include statusBadgeHTML/.badge");
+
+const headMatch = cardHTML.match(/<div class="card-head">([\s\S]*?)<\/div>/);
+assert(headMatch, "card-head not found");
+assert(headMatch[1].includes('<span class="chip">collie</span>'), "card-head should include project chip: " + headMatch[1]);
+assert(headMatch[1].includes('class="cid"'), "card-head should include .cid: " + headMatch[1]);
+
+const badgesMatch = cardHTML.match(/<div class="card-badges">([\s\S]*?)<\/div>/);
+assert(badgesMatch, "card-badges not found");
+assert(!badgesMatch[1].includes('<span class="chip">collie</span>'), "card-badges should not duplicate project chip: " + badgesMatch[1]);
+assert(badgesMatch[1].includes('<span class="chip mono">quick-fix</span>'), "card-badges should include workflow chip: " + badgesMatch[1]);
+assert(badgesMatch[1].includes('class="chip slug"'), "card-badges should include slug chip: " + badgesMatch[1]);
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("card redesign JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
 		unknownRecorder := httptest.NewRecorder()
 		unknownRequest := httptest.NewRequest(http.MethodGet, "/unknown", nil)
 		server.Handler().ServeHTTP(unknownRecorder, unknownRequest)
