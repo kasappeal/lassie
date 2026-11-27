@@ -884,9 +884,14 @@ main {
   border-color: color-mix(in srgb, var(--running) 65%, var(--border));
   background: color-mix(in srgb, var(--running) 10%, var(--surface-2));
 }
-.event-item.ev-run_needs_user {
+.event-item.ev-run_needs_user,
+.event-item.ev-run_recovered {
   border-color: var(--waiting-amber);
   background: color-mix(in srgb, var(--waiting-amber) 12%, var(--surface-2));
+}
+.event-item.ev-user_answered {
+  border-color: color-mix(in srgb, var(--succeeded) 65%, var(--border));
+  background: color-mix(in srgb, var(--succeeded) 10%, var(--surface-2));
 }
 .event-head {
   display: flex;
@@ -912,10 +917,16 @@ main {
   border-color: var(--running);
   background: color-mix(in srgb, var(--running) 22%, var(--surface));
 }
-.ev-run_needs_user .event-type {
+.ev-run_needs_user .event-type,
+.ev-run_recovered .event-type {
   color: #ffe29e;
   border-color: var(--waiting-amber);
   background: color-mix(in srgb, var(--waiting-amber) 22%, var(--surface));
+}
+.ev-user_answered .event-type {
+  color: #8ef0b4;
+  border-color: var(--succeeded);
+  background: color-mix(in srgb, var(--succeeded) 22%, var(--surface));
 }
 .event-time {
   font: 11px var(--mono);
@@ -1660,8 +1671,13 @@ main {
   function findLatestNeedsUserEvent(events) {
     if (!Array.isArray(events)) return null;
     for (let i = events.length - 1; i >= 0; i--) {
-      if (events[i].type === "run_needs_user") {
-        return events[i];
+      const ev = events[i];
+      if (!ev) continue;
+      if (ev.type === "user_answered") {
+        return null;
+      }
+      if (ev.type === "run_needs_user" || ev.type === "run_recovered") {
+        return ev;
       }
     }
     return null;
@@ -1724,10 +1740,14 @@ main {
     let waitingHTML = "";
     if (run.status === "waiting_for_user") {
       const needsEv = findLatestNeedsUserEvent(events);
+      const isRecovered = Boolean(needsEv && needsEv.type === "run_recovered");
       const evData = (needsEv && needsEv.data) || {};
-      const reason = evData.reason || "This run is waiting for your input to continue.";
-      const stepName = evData.step || "";
-      const door = evData.door || "user";
+      const recoveryReason = evData.reason || "restart_interrupted";
+      const reason = isRecovered
+        ? `Run interrupted by service restart (${recoveryReason}). Send an answer to resume the coordinator.`
+        : (evData.reason || "This run is waiting for your input to continue.");
+      const stepName = isRecovered ? "" : (evData.step || "");
+      const door = isRecovered ? "recovered" : (evData.door || "user");
       const isCoordinated = run.metadata && run.metadata.role === "coordinator";
 
       waitingHTML = `
@@ -1746,6 +1766,7 @@ main {
           <form id="waiting-answer-form" class="waiting-form">
             <textarea id="waiting-answer-input" placeholder="${isCoordinated ? "Type your answer for the coordinator…" : "Type your answer (requires coordinated run)…"}" required>${escapeHTML(savedAnswerText)}</textarea>
             <div class="waiting-actions">
+              ${isRecovered ? `<button type="button" id="waiting-resume-btn">Resume Run</button>` : ""}
               <button type="submit" id="waiting-send-btn" class="amber">Send Answer</button>
             </div>
           </form>
@@ -1886,14 +1907,16 @@ main {
     // Bind waiting answer form submission
     const answerForm = document.getElementById("waiting-answer-form");
     if (answerForm) {
-      answerForm.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const ta = document.getElementById("waiting-answer-input");
-        const btn = document.getElementById("waiting-send-btn");
-        const answer = ta.value.trim();
+      const ta = document.getElementById("waiting-answer-input");
+      const sendBtn = document.getElementById("waiting-send-btn");
+      const resumeBtn = document.getElementById("waiting-resume-btn");
+
+      const submitAnswer = async (rawAnswer, activeBtn, busyText, idleText) => {
+        const answer = (rawAnswer || "").trim();
         if (!answer) return;
-        btn.disabled = true;
-        btn.textContent = "Sending…";
+        if (sendBtn) sendBtn.disabled = true;
+        if (resumeBtn) resumeBtn.disabled = true;
+        if (activeBtn) activeBtn.textContent = busyText;
         try {
           const res = await fetch(`/v1/runs/${encodeURIComponent(run.id)}/answer`, {
             method: "POST",
@@ -1903,19 +1926,33 @@ main {
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
             showToast(data.error || `Answer failed (${res.status})`);
-            btn.disabled = false;
-            btn.textContent = "Send Answer";
+            if (sendBtn) sendBtn.disabled = false;
+            if (resumeBtn) resumeBtn.disabled = false;
+            if (activeBtn) activeBtn.textContent = idleText;
             return;
           }
-          ta.value = "";
+          if (ta) ta.value = "";
           showToast("Answer delivered to coordinator");
           await pollAll();
         } catch (err) {
           showToast("Network error delivering answer");
-          btn.disabled = false;
-          btn.textContent = "Send Answer";
+          if (sendBtn) sendBtn.disabled = false;
+          if (resumeBtn) resumeBtn.disabled = false;
+          if (activeBtn) activeBtn.textContent = idleText;
         }
+      };
+
+      answerForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        await submitAnswer(ta ? ta.value : "", sendBtn, "Sending…", "Send Answer");
       });
+
+      if (resumeBtn) {
+        resumeBtn.addEventListener("click", async () => {
+          const typed = ta ? ta.value.trim() : "";
+          await submitAnswer(typed || "Resume interrupted run.", resumeBtn, "Resuming…", "Resume Run");
+        });
+      }
     }
 
     // Restore focus if the user was typing an answer
