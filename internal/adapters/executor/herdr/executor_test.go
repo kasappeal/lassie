@@ -863,6 +863,44 @@ func TestTranscriptSummary(t *testing.T) {
 	}
 }
 
+func TestCommandSummary(t *testing.T) {
+	longOutput := func() string {
+		lines := []string{"FAIL\tgithub.com/kasappeal/Collie/cmd/collie\t0.581s"}
+		for i := 0; i < 16; i++ {
+			lines = append(lines, fmt.Sprintf("ok  \tpackage %02d", i))
+		}
+		lines = append(lines, "make: *** [Makefile:7: integration-tests] Error 1")
+		return strings.Join(lines, "\n")
+	}
+
+	t.Run("a failure keeps the FAIL line above the tail", func(t *testing.T) {
+		got := herdr.CommandSummary(longOutput(), 1)
+		if !strings.Contains(got, "FAIL\tgithub.com/kasappeal/Collie/cmd/collie") {
+			t.Errorf("summary dropped the failing package: %q", got)
+		}
+		if !strings.HasSuffix(got, "make: *** [Makefile:7: integration-tests] Error 1") {
+			t.Errorf("summary dropped the tail: %q", got)
+		}
+	})
+
+	t.Run("a success keeps only the tail", func(t *testing.T) {
+		got := herdr.CommandSummary(longOutput(), 0)
+		if strings.Contains(got, "FAIL") {
+			t.Errorf("summary kept an earlier FAIL line on success: %q", got)
+		}
+		if !strings.HasSuffix(got, "make: *** [Makefile:7: integration-tests] Error 1") {
+			t.Errorf("summary dropped the tail: %q", got)
+		}
+	})
+
+	t.Run("a short failure is unchanged", func(t *testing.T) {
+		const output = "panic: boom"
+		if got := herdr.CommandSummary(output, 2); got != output {
+			t.Errorf("summary = %q, want %q", got, output)
+		}
+	})
+}
+
 // testCatalog is the workflow source for coordinator tests: one described
 // workflow the coordinator can triage to.
 func testCatalog() fakeCatalog {
