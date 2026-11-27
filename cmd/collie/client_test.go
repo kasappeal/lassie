@@ -301,7 +301,7 @@ func captureStdout(t *testing.T, fn func()) string {
 	return buf.String()
 }
 
-func TestRunRunsCommand(t *testing.T) {
+func TestRunPsCommand(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "collie.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -347,8 +347,8 @@ func TestRunRunsCommand(t *testing.T) {
 
 	t.Run("tabular formatting with empty workflow placeholder and newline replacement", func(t *testing.T) {
 		output := captureStdout(t, func() {
-			if err := runRunsCommand(paths, nil); err != nil {
-				t.Fatalf("runRunsCommand() unexpected error: %v", err)
+			if err := runPsCommand(paths, nil); err != nil {
+				t.Fatalf("runPsCommand() unexpected error: %v", err)
 			}
 		})
 
@@ -361,8 +361,8 @@ func TestRunRunsCommand(t *testing.T) {
 
 	t.Run("filters by project and status", func(t *testing.T) {
 		output := captureStdout(t, func() {
-			if err := runRunsCommand(paths, []string{"--project", "other", "--status", "queued"}); err != nil {
-				t.Fatalf("runRunsCommand() unexpected error: %v", err)
+			if err := runPsCommand(paths, []string{"--project", "other", "--status", "queued"}); err != nil {
+				t.Fatalf("runPsCommand() unexpected error: %v", err)
 			}
 		})
 
@@ -374,8 +374,8 @@ func TestRunRunsCommand(t *testing.T) {
 
 	t.Run("--json prints raw JSON array", func(t *testing.T) {
 		output := captureStdout(t, func() {
-			if err := runRunsCommand(paths, []string{"--project", "collie", "--json"}); err != nil {
-				t.Fatalf("runRunsCommand() unexpected error: %v", err)
+			if err := runPsCommand(paths, []string{"--project", "collie", "--json"}); err != nil {
+				t.Fatalf("runPsCommand() unexpected error: %v", err)
 			}
 		})
 
@@ -385,6 +385,13 @@ func TestRunRunsCommand(t *testing.T) {
 		}
 		if len(got) != 1 || got[0].ID != "run-2" || got[0].Workflow != "quick-fix" {
 			t.Errorf("JSON runs = %+v, want [run-2]", got)
+		}
+	})
+
+	t.Run("rejects extra positional arguments with usage error", func(t *testing.T) {
+		err := runPsCommand(paths, []string{"unexpected"})
+		if err == nil || err.Error() != "usage: collie ps [--project <name>] [--status <status>] [--json]" {
+			t.Fatalf("runPsCommand(unexpected) error = %v, want usage error", err)
 		}
 	})
 }

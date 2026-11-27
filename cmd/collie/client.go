@@ -198,8 +198,8 @@ type runEntry struct {
 	} `json:"steps"`
 }
 
-func runRunsCommand(paths runtimePaths, args []string) error {
-	flags := flag.NewFlagSet("runs", flag.ContinueOnError)
+func runPsCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("ps", flag.ContinueOnError)
 	project := flags.String("project", "", "filter runs by project")
 	statusFilter := flags.String("status", "", "filter runs by status")
 	asJSON := flags.Bool("json", false, "print the raw API response")
@@ -207,7 +207,7 @@ func runRunsCommand(paths runtimePaths, args []string) error {
 		return err
 	}
 	if len(flags.Args()) > 0 {
-		return fmt.Errorf("usage: collie runs [--project <name>] [--status <status>] [--json]")
+		return fmt.Errorf("usage: collie ps [--project <name>] [--status <status>] [--json]")
 	}
 
 	query := url.Values{}
