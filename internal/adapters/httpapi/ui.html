@@ -891,7 +891,8 @@ main {
 }
 .modal {
   width: 100%;
-  max-width: 500px;
+  max-width: 780px;
+  max-height: calc(100vh - 32px);
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 12px;
@@ -899,6 +900,12 @@ main {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+#new-run-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 .modal-head {
   display: flex;
@@ -914,6 +921,13 @@ main {
   display: flex;
   flex-direction: column;
   gap: 13px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+#new-run-input {
+  min-height: 260px;
+  max-height: 60vh;
 }
 .field {
   display: flex;
@@ -1065,7 +1079,7 @@ main {
         </div>
         <div class="field">
           <label for="new-run-input">Task Input</label>
-          <textarea id="new-run-input" rows="5" placeholder="Describe the problem or feature to implement…" required></textarea>
+          <textarea id="new-run-input" rows="14" placeholder="Describe the problem or feature to implement…" required></textarea>
         </div>
       </div>
       <div class="modal-foot">
