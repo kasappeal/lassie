@@ -69,15 +69,46 @@ type Submission struct {
 	Warnings []string
 }
 
+// SubmitRequest carries the arguments to create a new run.
+type SubmitRequest struct {
+	Project  string
+	Workflow string
+	Title    string
+	Input    string
+}
+
 // Submit resolves the workflow, prepares the execution environment declared by
 // the project's worktree mode, and stores the run. An empty workflow name is
 // a coordinated run: no workflow is selected, the run's coordinator triages
 // among the project's allowlisted workflows. The worktree is created during
 // submission so the run starts from the captured base commit.
-func (s RunSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (Submission, error) {
+func (s RunSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string, title ...string) (Submission, error) {
+	explicitTitle := ""
+	if len(title) > 0 {
+		explicitTitle = title[0]
+	}
+	return s.SubmitRun(ctx, SubmitRequest{
+		Project:  project,
+		Workflow: workflowName,
+		Title:    explicitTitle,
+		Input:    taskInput,
+	})
+}
+
+// SubmitRun submits a task run from a structured request.
+func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submission, error) {
+	project := req.Project
+	workflowName := req.Workflow
+	taskInput := req.Input
 	if taskInput == "" {
 		return Submission{}, fmt.Errorf("task input is required")
 	}
+
+	taskTitle := domain.DeriveTaskTitle(req.Title)
+	if taskTitle == "" {
+		taskTitle = domain.DeriveTaskTitle(taskInput)
+	}
+	taskSlug := domain.DeriveTaskSlug(taskTitle)
 
 	configured, ok := s.projects.Projects[project]
 	if !ok {
@@ -136,6 +167,8 @@ func (s RunSubmitter) Submit(ctx context.Context, project, workflowName, taskInp
 		ID: runID,
 		Task: domain.Task{
 			ID:        s.newID(),
+			Title:     taskTitle,
+			Slug:      taskSlug,
 			Input:     taskInput,
 			CreatedAt: createdAt,
 		},

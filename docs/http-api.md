@@ -15,13 +15,14 @@ Responses are JSON. Errors carry a message; contract violations map to 404 (miss
 Submit a run.
 
 ```json
-{"project": "my-project", "workflow": "", "input": "Fix the pagination"}
+{"project": "my-project", "workflow": "", "title": "Fix pagination off-by-one", "input": "Fix the pagination"}
 ```
 
 - `workflow` empty (or omitted): a **coordinated** run — no workflow at submission, the coordinator triages.
 - `workflow` set: a **direct** run; the workflow must exist, and outside the project allowlist only produces a warning (returned in the response).
+- `title` empty (or omitted): Collie deterministically derives `task.title` (first clause/line, max 60 characters) and `task.slug` (lowercase kebab-case, max 40 characters) from `input`.
 
-`201` with the run (id, state, steps, warnings) · `404` unknown project or workflow · `409` the project already has an active run (path-running projects allow one run at a time).
+`201` with the run (id, state, task with `id`, `title`, `slug`, `input`, steps, warnings) · `404` unknown project or workflow · `409` the project already has an active run (path-running projects allow one run at a time).
 
 ### `GET /v1/runs`
 
@@ -34,7 +35,7 @@ Optional query parameters:
 
 ### `GET /v1/runs/{id}`
 
-Run header (id, state, project, base commit, timestamps), steps with states and summaries, execution metadata (session identifiers, harness settings).
+Run header (id, state, project, base commit, timestamps, task with `id`, `title`, `slug`, `input`), steps with states and summaries, execution metadata (session identifiers, harness settings). Every `/v1/runs/{id}...` endpoint resolves `{id}` by exact run ID first, then exact task slug (returning the newest run with that slug), or a unique run ID prefix of at least 6 characters.
 
 ### `GET /v1/runs/{id}/events`
 
@@ -53,10 +54,10 @@ One verb per contract operation (see [architecture](architecture.md) for the ful
 Triage — exactly once per run, only while `running`, only within the project allowlist, only for workflows that have a description.
 
 ```json
-{"workflow": "quick-fix", "reason": "single-file display bug"}
+{"workflow": "quick-fix", "title": "Fix display bug", "reason": "single-file display bug"}
 ```
 
-Takes the immutable workflow snapshot, creates the step plan, records `workflow_selected` with the reason.
+Takes the immutable workflow snapshot, creates the step plan, optionally updates `task.title` and re-derives `task.slug` when `title` is non-empty, and records `workflow_selected` with the workflow, reason, title, and slug.
 
 ### `POST /v1/runs/{id}/steps/{step}/start`
 

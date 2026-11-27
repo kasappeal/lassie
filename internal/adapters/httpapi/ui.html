@@ -178,11 +178,12 @@ kbd {
   text-overflow: ellipsis;
 }
 .chip.mono { font-family: var(--mono); font-size: 11px; }
-.chip.triage {
-  color: var(--waiting-amber);
-  border-color: color-mix(in srgb, var(--waiting-amber) 35%, var(--border));
-  background: color-mix(in srgb, var(--waiting-amber) 10%, var(--surface));
-  font-style: italic;
+.chip.slug {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: color-mix(in srgb, var(--accent) 85%, var(--text));
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
 
 /* Top bar */
@@ -1090,6 +1091,10 @@ main {
           <span class="hint">Leave as Coordinated to let the manager session triage and select a workflow.</span>
         </div>
         <div class="field">
+          <label for="new-run-title">Task Title (optional)</label>
+          <input type="text" id="new-run-title" placeholder="Concise 3–7 word summary (auto-derived if left blank)">
+        </div>
+        <div class="field">
           <label for="new-run-input">Task Input</label>
           <textarea id="new-run-input" rows="5" placeholder="Describe the problem or feature to implement…" required></textarea>
         </div>
@@ -1210,6 +1215,21 @@ main {
     return `<span class="chip mono">${escapeHTML(workflow)}</span>`;
   }
 
+  function slugBadgeHTML(task) {
+    const slug = (task && task.slug) || "";
+    if (!slug) return "";
+    return `<span class="chip slug" title="Task slug: ${escapeHTML(slug)}">${escapeHTML(slug)}</span>`;
+  }
+
+  function displayTaskTitle(task) {
+    if (!task) return "";
+    if (task.title) return task.title;
+    const raw = (task.input || "").trim();
+    if (!raw) return "";
+    const firstLine = raw.split("\n").map(l => l.trim()).find(Boolean) || raw;
+    return firstLine.length > 60 ? firstLine.slice(0, 59).trimEnd() + "…" : firstLine;
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     const el = document.getElementById("toast");
@@ -1227,9 +1247,11 @@ main {
       if (q) {
         const idMatch = (run.id || "").toLowerCase().includes(q);
         const wfMatch = (run.workflow || "triage").toLowerCase().includes(q);
+        const titleMatch = ((run.task && run.task.title) || "").toLowerCase().includes(q);
+        const slugMatch = ((run.task && run.task.slug) || "").toLowerCase().includes(q);
         const taskMatch = ((run.task && run.task.input) || "").toLowerCase().includes(q);
         const projMatch = (run.project || "").toLowerCase().includes(q);
-        if (!idMatch && !wfMatch && !taskMatch && !projMatch) return false;
+        if (!idMatch && !wfMatch && !titleMatch && !slugMatch && !taskMatch && !projMatch) return false;
       }
       return true;
     });
@@ -1292,7 +1314,7 @@ main {
 
   function renderRunCardHTML(run) {
     const isSel = state.selectedRunId === run.id;
-    const taskInput = (run.task && run.task.input) || "";
+    const taskTitle = displayTaskTitle(run.task);
     return `
       <article class="kcard s-${escapeHTML(run.status)}${isSel ? " sel" : ""}" data-run-id="${escapeHTML(run.id)}">
         <div class="card-head">
@@ -1302,8 +1324,9 @@ main {
         <div class="card-badges">
           <span class="chip">${escapeHTML(run.project)}</span>
           ${workflowBadgeHTML(run.workflow)}
+          ${slugBadgeHTML(run.task)}
         </div>
-        <div class="card-title">${escapeHTML(taskInput)}</div>
+        <div class="card-title" title="${escapeHTML(taskTitle)}">${escapeHTML(taskTitle)}</div>
         <div class="card-foot">
           ${renderStepProgressHTML(run.steps)}
           <span class="rel-time" title="${escapeHTML(run.created_at)}">${escapeHTML(relativeTime(run.created_at))}</span>
@@ -1436,14 +1459,15 @@ main {
     for (const [proj, projRuns] of byProject.entries()) {
       const lanes = projRuns.map(run => {
         const isSel = state.selectedRunId === run.id;
-        const taskInput = (run.task && run.task.input) || "";
+        const taskTitle = displayTaskTitle(run.task);
         return `
           <article class="swimlane s-${escapeHTML(run.status)}${isSel ? " sel" : ""}" data-run-id="${escapeHTML(run.id)}">
             <div class="swimlane-head">
               ${statusBadgeHTML(run.status)}
               <span class="cid" title="${escapeHTML(run.id)}">${escapeHTML(shortID(run.id))}</span>
               ${workflowBadgeHTML(run.workflow)}
-              <span class="swimlane-task" title="${escapeHTML(taskInput)}">${escapeHTML(taskInput)}</span>
+              ${slugBadgeHTML(run.task)}
+              <span class="swimlane-task" title="${escapeHTML(taskTitle)}">${escapeHTML(taskTitle)}</span>
               <span class="rel-time">${escapeHTML(relativeTime(run.created_at))}</span>
             </div>
             ${renderDAGRowHTML(run)}
@@ -1571,9 +1595,15 @@ main {
       </div>
     `).join("");
 
+    const taskTitle = displayTaskTitle(run.task);
+    const taskSlug = (run.task && run.task.slug) || "";
     const infoHTML = `
       <section>
-        <div class="section-title">Task Input</div>
+        <div class="section-title">
+          <span>Task</span>
+          ${slugBadgeHTML(run.task)}
+        </div>
+        ${taskTitle ? `<div style="font-weight:700;font-size:15px;margin-bottom:8px;color:var(--text);">${escapeHTML(taskTitle)}</div>` : ""}
         <div class="task-box">${escapeHTML((run.task && run.task.input) || "")}</div>
       </section>
       <section>
@@ -1587,6 +1617,11 @@ main {
             <span class="meta-label">Workflow</span>
             <span class="meta-val">${run.workflow ? escapeHTML(run.workflow) : "triage…"}</span>
           </div>
+          ${taskSlug ? `
+          <div class="meta-item">
+            <span class="meta-label">Slug</span>
+            <span class="meta-val" title="${escapeHTML(taskSlug)}">${escapeHTML(taskSlug)}</span>
+          </div>` : ""}
           <div class="meta-item">
             <span class="meta-label">Base Commit</span>
             <span class="meta-val" title="${escapeHTML(run.base_commit || "—")}">${escapeHTML(run.base_commit || "—")}</span>
@@ -1911,6 +1946,8 @@ main {
     errEl.hidden = true;
     const project = document.getElementById("new-run-project").value;
     const workflow = document.getElementById("new-run-workflow").value;
+    const titleEl = document.getElementById("new-run-title");
+    const title = titleEl ? titleEl.value.trim() : "";
     const input = document.getElementById("new-run-input").value.trim();
     if (!project || !input) return;
 
@@ -1918,10 +1955,12 @@ main {
     submitBtn.disabled = true;
     submitBtn.textContent = "Submitting…";
     try {
+      const payload = { project, workflow, input };
+      if (title) payload.title = title;
       const res = await fetch("/v1/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project, workflow, input })
+        body: JSON.stringify(payload)
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -1929,6 +1968,7 @@ main {
         errEl.hidden = false;
         return;
       }
+      if (titleEl) titleEl.value = "";
       document.getElementById("new-run-input").value = "";
       closeNewRunModal();
       showToast(`Submitted run ${shortID(data.id)}`);

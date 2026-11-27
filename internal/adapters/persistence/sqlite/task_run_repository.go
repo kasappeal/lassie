@@ -29,9 +29,18 @@ func (s *Store) CreateTaskRun(ctx context.Context, run domain.TaskRun, event dom
 	}
 	defer tx.Rollback()
 
+	title := run.Task.Title
+	if title == "" {
+		title = domain.DeriveTaskTitle(run.Task.Input)
+	}
+	slug := run.Task.Slug
+	if slug == "" {
+		slug = domain.DeriveTaskSlug(title)
+	}
+
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO tasks (id, input, created_at) VALUES (?, ?, ?)",
-		run.Task.ID, run.Task.Input, run.Task.CreatedAt.UnixNano(),
+		"INSERT INTO tasks (id, title, slug, input, created_at) VALUES (?, ?, ?, ?, ?)",
+		run.Task.ID, title, slug, run.Task.Input, run.Task.CreatedAt.UnixNano(),
 	); err != nil {
 		return fmt.Errorf("insert task: %w", err)
 	}
@@ -98,15 +107,40 @@ func (s *Store) StartTaskRun(ctx context.Context, claim domain.TaskRun) (domain.
 	return run, nil
 }
 
-func (s *Store) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, error) {
-	runs, err := s.listTaskRuns(ctx, "r.id = ?", id)
+const minRunIDPrefixLength = 6
+
+func (s *Store) GetTaskRun(ctx context.Context, idOrSlug string) (domain.TaskRun, error) {
+	if idOrSlug == "" {
+		return domain.TaskRun{}, fmt.Errorf("%w: %s", app.ErrTaskRunNotFound, idOrSlug)
+	}
+
+	runs, err := s.listTaskRuns(ctx, "r.id = ?", idOrSlug)
 	if err != nil {
 		return domain.TaskRun{}, err
 	}
-	if len(runs) == 0 {
-		return domain.TaskRun{}, fmt.Errorf("%w: %s", app.ErrTaskRunNotFound, id)
+	if len(runs) > 0 {
+		return runs[0], nil
 	}
-	return runs[0], nil
+
+	bySlug, err := s.listTaskRunsOrdered(ctx, "t.slug = ?", "r.created_at DESC, r.rowid DESC LIMIT 1", idOrSlug)
+	if err != nil {
+		return domain.TaskRun{}, err
+	}
+	if len(bySlug) > 0 {
+		return bySlug[0], nil
+	}
+
+	if len(idOrSlug) >= minRunIDPrefixLength {
+		byPrefix, err := s.listTaskRuns(ctx, "SUBSTR(r.id, 1, ?) = ?", len(idOrSlug), idOrSlug)
+		if err != nil {
+			return domain.TaskRun{}, err
+		}
+		if len(byPrefix) == 1 {
+			return byPrefix[0], nil
+		}
+	}
+
+	return domain.TaskRun{}, fmt.Errorf("%w: %s", app.ErrTaskRunNotFound, idOrSlug)
 }
 
 // ListTaskRuns returns all runs in reverse creation order, newest first.
@@ -146,7 +180,7 @@ func (s *Store) CountActiveTaskRuns(ctx context.Context) (int, error) {
 }
 
 const taskRunColumns = `r.id, r.project, r.base_commit, r.execution_metadata, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
-	t.id, t.input, t.created_at`
+	t.id, t.title, t.slug, t.input, t.created_at`
 
 func (s *Store) listTaskRuns(ctx context.Context, condition string, args ...any) ([]domain.TaskRun, error) {
 	return s.listTaskRunsOrdered(ctx, condition, "r.created_at, r.id", args...)
@@ -195,9 +229,15 @@ func scanTaskRunRow(row interface {
 
 	if err := row.Scan(
 		&run.ID, &run.Project, &run.BaseCommit, &metadata, &snapshot, &run.Status, &run.CurrentStep, &createdAt, &completedAt,
-		&run.Task.ID, &run.Task.Input, &taskCreatedAt,
+		&run.Task.ID, &run.Task.Title, &run.Task.Slug, &run.Task.Input, &taskCreatedAt,
 	); err != nil {
 		return domain.TaskRun{}, fmt.Errorf("scan task run: %w", err)
+	}
+	if run.Task.Title == "" {
+		run.Task.Title = domain.DeriveTaskTitle(run.Task.Input)
+		run.Task.Slug = domain.DeriveTaskSlug(run.Task.Title)
+	} else if run.Task.Slug == "" {
+		run.Task.Slug = domain.DeriveTaskSlug(run.Task.Title)
 	}
 	run.Metadata = map[string]string{}
 	if err := json.Unmarshal(metadata, &run.Metadata); err != nil {
@@ -268,6 +308,21 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 	}
 	if updated == 0 {
 		return fmt.Errorf("%w: %s", app.ErrTaskRunNotFound, run.ID)
+	}
+
+	title := run.Task.Title
+	if title == "" {
+		title = domain.DeriveTaskTitle(run.Task.Input)
+	}
+	slug := run.Task.Slug
+	if slug == "" {
+		slug = domain.DeriveTaskSlug(title)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE tasks SET title = ?, slug = ? WHERE id = (SELECT task_id FROM task_runs WHERE id = ?)`,
+		title, slug, run.ID,
+	); err != nil {
+		return fmt.Errorf("update task title and slug: %w", err)
 	}
 
 	// Workflow selection can replace the whole plan, so unknown step rows

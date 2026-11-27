@@ -4,7 +4,9 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // ErrInvalidTransition identifies a lifecycle change that is not allowed.
@@ -45,8 +47,125 @@ const (
 
 type Task struct {
 	ID        string
+	Title     string
+	Slug      string
 	Input     string
 	CreatedAt time.Time
+}
+
+const (
+	maxTaskTitleRunes = 60
+	maxTaskSlugBytes  = 40
+)
+
+// DeriveTaskTitle extracts a short human-readable title from a task input by
+// taking the first non-empty line or clause before a colon or period,
+// collapsing whitespace, and truncating at a word boundary to at most 60
+// characters (with '…' if truncated).
+func DeriveTaskTitle(input string) string {
+	var firstLine string
+	for _, line := range strings.Split(input, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			firstLine = trimmed
+			break
+		}
+	}
+	if firstLine == "" {
+		return ""
+	}
+
+	clause := firstLineClause(firstLine)
+	collapsed := strings.Join(strings.Fields(clause), " ")
+	if collapsed == "" {
+		collapsed = strings.Join(strings.Fields(firstLine), " ")
+	}
+	return truncateAtWordBoundary(collapsed, maxTaskTitleRunes)
+}
+
+func firstLineClause(line string) string {
+	runes := []rune(line)
+	for i, r := range runes {
+		if r == ':' {
+			if i > 0 {
+				return string(runes[:i])
+			}
+			continue
+		}
+		if r == '.' {
+			prevIsAlnumOrDot := i > 0 && (unicode.IsLetter(runes[i-1]) || unicode.IsDigit(runes[i-1]) || runes[i-1] == '_' || runes[i-1] == '.')
+			nextIsAlnum := i+1 < len(runes) && (unicode.IsLetter(runes[i+1]) || unicode.IsDigit(runes[i+1]) || runes[i+1] == '_')
+			if prevIsAlnumOrDot && nextIsAlnum {
+				continue
+			}
+			if i > 0 {
+				return string(runes[:i])
+			}
+		}
+	}
+	return line
+}
+
+func truncateAtWordBoundary(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	limit := maxRunes - 1
+	if limit <= 0 {
+		return "…"
+	}
+	cut := limit
+	if !unicode.IsSpace(runes[limit]) {
+		lastSpace := -1
+		for i := limit - 1; i >= 0; i-- {
+			if unicode.IsSpace(runes[i]) {
+				lastSpace = i
+				break
+			}
+		}
+		if lastSpace > 0 {
+			cut = lastSpace
+		}
+	}
+	prefix := strings.TrimRightFunc(string(runes[:cut]), func(r rune) bool {
+		return unicode.IsSpace(r) || r == ',' || r == ';' || r == ':' || r == '-'
+	})
+	if prefix == "" {
+		prefix = string(runes[:limit])
+	}
+	return prefix + "…"
+}
+
+// DeriveTaskSlug converts a title into a lowercase kebab-case identifier
+// ([a-z0-9-], consecutive hyphens collapsed, leading and trailing hyphens
+// trimmed, at most 40 characters).
+func DeriveTaskSlug(title string) string {
+	var b strings.Builder
+	lastHyphen := true
+	for _, r := range strings.ToLower(title) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			lastHyphen = false
+		default:
+			if !lastHyphen {
+				b.WriteByte('-')
+				lastHyphen = true
+			}
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if len(slug) <= maxTaskSlugBytes {
+		return slug
+	}
+	truncated := slug[:maxTaskSlugBytes]
+	if slug[maxTaskSlugBytes] != '-' {
+		if idx := strings.LastIndexByte(truncated, '-'); idx > 0 {
+			truncated = truncated[:idx]
+		}
+	}
+	return strings.Trim(truncated, "-")
 }
 
 type TaskRun struct {
