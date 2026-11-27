@@ -71,6 +71,7 @@ type StepRun struct {
 	RunID         string
 	StepID        string
 	Status        StepStatus
+	Attempts      int
 	ResultSummary string
 	Error         string
 }
@@ -126,9 +127,11 @@ func validStepTransition(from, to StepStatus) bool {
 	case StepPending:
 		return to == StepRunning || to == StepCancelled
 	case StepRunning:
-		return to == StepWaitingForUser || to == StepSucceeded || to == StepFailed || to == StepCancelled
+		return to == StepPending || to == StepWaitingForUser || to == StepSucceeded || to == StepFailed || to == StepCancelled
 	case StepWaitingForUser:
 		return to == StepRunning || to == StepFailed || to == StepCancelled
+	case StepSucceeded, StepFailed:
+		return to == StepPending
 	default:
 		return false
 	}

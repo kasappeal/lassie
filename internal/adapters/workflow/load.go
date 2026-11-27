@@ -11,16 +11,17 @@ import (
 )
 
 type fileStep struct {
-	ID         string `yaml:"id"`
-	Type       string `yaml:"type"`
-	Harness    string `yaml:"harness"`
-	Model      string `yaml:"model"`
-	Thinking   string `yaml:"thinking"`
-	Prompt     string `yaml:"prompt"`
-	PromptFile string `yaml:"prompt_file"`
-	Title      string `yaml:"title"`
-	Message    string `yaml:"message"`
-	Run        string `yaml:"run"`
+	ID          string `yaml:"id"`
+	Type        string `yaml:"type"`
+	Harness     string `yaml:"harness"`
+	Model       string `yaml:"model"`
+	Thinking    string `yaml:"thinking"`
+	Prompt      string `yaml:"prompt"`
+	PromptFile  string `yaml:"prompt_file"`
+	Title       string `yaml:"title"`
+	Message     string `yaml:"message"`
+	Run         string `yaml:"run"`
+	MaxAttempts *int   `yaml:"max_attempts"`
 }
 
 type fileWorkflow struct {
@@ -30,7 +31,7 @@ type fileWorkflow struct {
 	Steps       []fileStep `yaml:"steps"`
 }
 
-func (raw fileWorkflow) domainWorkflow() domain.Workflow {
+func (raw fileWorkflow) domainWorkflow() (domain.Workflow, error) {
 	workflow := domain.Workflow{
 		Version:     raw.Version,
 		Name:        raw.Name,
@@ -38,20 +39,28 @@ func (raw fileWorkflow) domainWorkflow() domain.Workflow {
 		Steps:       make([]domain.WorkflowStep, 0, len(raw.Steps)),
 	}
 	for _, step := range raw.Steps {
+		maxAttempts := domain.DefaultMaxStepAttempts
+		if step.MaxAttempts != nil {
+			if *step.MaxAttempts < 1 {
+				return domain.Workflow{}, fmt.Errorf("step %q: max_attempts must be at least 1, got %d", step.ID, *step.MaxAttempts)
+			}
+			maxAttempts = *step.MaxAttempts
+		}
 		workflow.Steps = append(workflow.Steps, domain.WorkflowStep{
-			ID:         step.ID,
-			Type:       domain.StepType(step.Type),
-			Harness:    step.Harness,
-			Model:      step.Model,
-			Thinking:   step.Thinking,
-			Prompt:     step.Prompt,
-			PromptFile: step.PromptFile,
-			Title:      step.Title,
-			Message:    step.Message,
-			Run:        step.Run,
+			ID:          step.ID,
+			Type:        domain.StepType(step.Type),
+			Harness:     step.Harness,
+			Model:       step.Model,
+			Thinking:    step.Thinking,
+			Prompt:      step.Prompt,
+			PromptFile:  step.PromptFile,
+			Title:       step.Title,
+			Message:     step.Message,
+			Run:         step.Run,
+			MaxAttempts: maxAttempts,
 		})
 	}
-	return workflow
+	return workflow, nil
 }
 
 // Load reads and validates a workflow from path.
@@ -70,7 +79,10 @@ func Load(path string) (domain.Workflow, error) {
 		return domain.Workflow{}, fmt.Errorf("decode workflow %q: %w", path, err)
 	}
 
-	workflow := raw.domainWorkflow()
+	workflow, err := raw.domainWorkflow()
+	if err != nil {
+		return domain.Workflow{}, fmt.Errorf("validate workflow %q: %w", path, err)
+	}
 	if err := workflow.Validate(); err != nil {
 		return domain.Workflow{}, fmt.Errorf("validate workflow %q: %w", path, err)
 	}

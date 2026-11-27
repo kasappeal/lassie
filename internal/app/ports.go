@@ -23,6 +23,7 @@ var ErrStepNotFound = errors.New("step not found")
 var ErrWorkflowNotSelected = errors.New("run has no workflow selected yet")
 var ErrStepNotPending = errors.New("step is not pending")
 var ErrStepNotRunning = errors.New("step is not running")
+var ErrInvalidRewindTarget = errors.New("invalid rewind target")
 
 type TaskRunRepository interface {
 	CreateTaskRun(context.Context, domain.TaskRun, domain.Event) error

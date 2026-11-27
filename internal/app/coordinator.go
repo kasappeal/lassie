@@ -33,6 +33,14 @@ type StepReportedEvent struct {
 	Summary string `json:"summary,omitempty"`
 }
 
+type StepRewoundEvent struct {
+	FromStep    string `json:"from_step"`
+	ToStep      string `json:"to_step"`
+	Attempt     int    `json:"attempt"`
+	MaxAttempts int    `json:"max_attempts"`
+	Summary     string `json:"summary,omitempty"`
+}
+
 type UserAnsweredEvent struct {
 	Answer string `json:"answer"`
 }
@@ -52,16 +60,17 @@ type CoordinatorBriefing struct {
 	Events      []domain.Event            `json:"events"`
 }
 
-// CoordinatorStepBriefing is one step as the coordinator sees it.
 // CoordinatorStepBriefing is one step as the coordinator sees it, including
 // the workflow's own prompt for it: the plan's intent the coordinator bases
 // its worker briefings on.
 type CoordinatorStepBriefing struct {
-	ID      string `json:"id"`
-	Status  string `json:"status"`
-	Error   string `json:"error,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	Prompt  string `json:"prompt,omitempty"`
+	ID          string `json:"id"`
+	Status      string `json:"status"`
+	Attempts    int    `json:"attempts"`
+	MaxAttempts int    `json:"max_attempts"`
+	Error       string `json:"error,omitempty"`
+	Summary     string `json:"summary,omitempty"`
+	Prompt      string `json:"prompt,omitempty"`
 }
 
 // WaitOutcome is the answer to a step wait: the executor-reported state of
@@ -156,6 +165,7 @@ func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows Workf
 	// Step prompts travel rendered: the coordinator sees exactly the intent
 	// the executor would act on, with the task already filled in.
 	definitions := map[string]string{}
+	maxAttempts := map[string]int{}
 	summaries := map[string]string{}
 	for _, step := range run.Steps {
 		if step.ResultSummary != "" {
@@ -185,14 +195,21 @@ func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows Workf
 			rendered = "shell: " + rendered
 		}
 		definitions[definition.ID] = rendered
+		maxAttempts[definition.ID] = definition.EffectiveMaxAttempts()
 	}
 	for _, step := range run.Steps {
+		limit := maxAttempts[step.StepID]
+		if limit < 1 {
+			limit = domain.DefaultMaxStepAttempts
+		}
 		briefing.Steps = append(briefing.Steps, CoordinatorStepBriefing{
-			ID:      step.StepID,
-			Status:  string(step.Status),
-			Error:   step.Error,
-			Summary: step.ResultSummary,
-			Prompt:  definitions[step.StepID],
+			ID:          step.StepID,
+			Status:      string(step.Status),
+			Attempts:    step.Attempts,
+			MaxAttempts: limit,
+			Error:       step.Error,
+			Summary:     step.ResultSummary,
+			Prompt:      definitions[step.StepID],
 		})
 	}
 	for _, name := range triageCatalog(projects, workflows, run.Project) {
@@ -448,9 +465,12 @@ func (s *CoordinatorService) WaitStep(ctx context.Context, runID, stepID string)
 // ReportStep records the coordinator's judgment of a finished step. The
 // result artifact is written before any state change: the durable outcome
 // must exist even if the transaction fails. The last report settles the run.
-func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, status, summary string) error {
+func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error {
 	if status != "succeeded" && status != "failed" {
 		return fmt.Errorf("report status must be succeeded or failed, got %q", status)
+	}
+	if rewindTo != "" && status != "failed" {
+		return fmt.Errorf("%w: rewind_to is only valid when status is failed", ErrInvalidRewindTarget)
 	}
 
 	run, err := s.loadRun(ctx, runID)
@@ -468,6 +488,18 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 		return fmt.Errorf("%w: %q is %q", ErrStepNotRunning, stepID, step.Status)
 	}
 
+	stepPosition := s.stepIndex(run, stepID)
+	targetPosition := -1
+	if rewindTo != "" {
+		if _, err := s.stepByID(run, rewindTo); err != nil {
+			return err
+		}
+		targetPosition = s.stepIndex(run, rewindTo)
+		if targetPosition > stepPosition {
+			return fmt.Errorf("%w: %q is after %q in the workflow", ErrInvalidRewindTarget, rewindTo, stepID)
+		}
+	}
+
 	if err := WriteResultArtifact(s.artifacts, run.ID, stepID, status, summary); err != nil {
 		return err
 	}
@@ -483,12 +515,7 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 	if status == "failed" {
 		step.Error = summary
 	}
-	for position, candidate := range run.Steps {
-		if candidate.StepID == stepID {
-			run.CurrentStep = position + 1
-			break
-		}
-	}
+	run.CurrentStep = stepPosition + 1
 
 	payload, err := json.Marshal(StepReportedEvent{Step: stepID, Status: status, Summary: summary})
 	if err != nil {
@@ -499,12 +526,82 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 	}
 
 	if status == "failed" {
+		if rewindTo != "" {
+			return s.rewindStep(ctx, run, stepPosition, targetPosition, summary)
+		}
 		return s.failRun(ctx, run, fmt.Errorf("step %q failed: %s", stepID, summary))
 	}
 	if run.CurrentStep >= len(run.Steps) {
 		return s.settleSucceeded(ctx, run)
 	}
 	return nil
+}
+
+// rewindStep resets the plan from the rewind target through the failed step
+// back to pending. The deterministic circuit breaker counts attempts on the
+// target step and halts in waiting_for_user when max_attempts is reached.
+func (s *CoordinatorService) rewindStep(ctx context.Context, run domain.TaskRun, fromIndex, toIndex int, summary string) error {
+	fromStepID := run.Steps[fromIndex].StepID
+	target := &run.Steps[toIndex]
+	target.Attempts++
+	maxAttempts := s.stepMaxAttempts(run, target.StepID)
+
+	for position := toIndex; position <= fromIndex; position++ {
+		if run.Steps[position].Status != domain.StepPending {
+			if err := run.Steps[position].TransitionTo(domain.StepPending); err != nil {
+				return err
+			}
+		}
+		delete(run.Metadata, metadataAgentKey(run.Steps[position].StepID))
+	}
+	run.CurrentStep = toIndex
+
+	if target.Attempts >= maxAttempts {
+		if err := run.TransitionTo(domain.RunWaitingForUser); err != nil {
+			return err
+		}
+		reason := fmt.Sprintf("step %q exceeded max_attempts (%d/%d) on rewind from %q: %s",
+			target.StepID, target.Attempts, maxAttempts, fromStepID, summary)
+		payload, err := json.Marshal(RunNeedsUserEvent{
+			Reason: reason,
+			Step:   target.StepID,
+			Door:   "max_retries",
+		})
+		if err != nil {
+			return fmt.Errorf("encode run needs user event: %w", err)
+		}
+		return s.saveRun(ctx, run, "run_needs_user", payload)
+	}
+
+	payload, err := json.Marshal(StepRewoundEvent{
+		FromStep:    fromStepID,
+		ToStep:      target.StepID,
+		Attempt:     target.Attempts,
+		MaxAttempts: maxAttempts,
+		Summary:     summary,
+	})
+	if err != nil {
+		return fmt.Errorf("encode step rewound event: %w", err)
+	}
+	return s.saveRun(ctx, run, "step_rewound", payload)
+}
+
+func (s *CoordinatorService) stepIndex(run domain.TaskRun, stepID string) int {
+	for position := range run.Steps {
+		if run.Steps[position].StepID == stepID {
+			return position
+		}
+	}
+	return -1
+}
+
+func (s *CoordinatorService) stepMaxAttempts(run domain.TaskRun, stepID string) int {
+	for _, definition := range run.Workflow.Steps {
+		if definition.ID == stepID {
+			return definition.EffectiveMaxAttempts()
+		}
+	}
+	return domain.DefaultMaxStepAttempts
 }
 
 // RequestUser is the manager-detected blocked door: the coordinator judged

@@ -19,9 +19,11 @@ only the placeholders in <angle brackets>. Use the flags, not argument order:
       "shell:") need none of this: start-step executes and settles them
       itself — do not wait for them or report them, just continue.
 
-{{BINARY}} coordinator report-step --run {{RUN_ID}} --step <step> --status succeeded --summary "<what happened>"
+{{BINARY}} coordinator report-step --run {{RUN_ID}} --step <step> --status succeeded|failed --summary "<what happened>" [--rewind-to <step>]
       Your judgment of the step. The last report finishes the run.
-      --status failed ends the run as failed; tell the user why in the summary.
+      --status failed ends the run as failed unless --rewind-to <earlier-step>
+      rewinds the plan back to that step (valid only with --status failed,
+      bounded by the target step's max_attempts circuit breaker).
 
 {{BINARY}} coordinator request-user --run {{RUN_ID}} --question "<what you need>"
       The run waits for the user; you will receive the answer as a new

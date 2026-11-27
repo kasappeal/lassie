@@ -13,6 +13,8 @@ const (
 	StepTypeAgent    StepType = "agent"
 	StepTypeApproval StepType = "approval"
 	StepTypeCommand  StepType = "command"
+
+	DefaultMaxStepAttempts = 1
 )
 
 type Workflow struct {
@@ -23,16 +25,26 @@ type Workflow struct {
 }
 
 type WorkflowStep struct {
-	ID         string
-	Type       StepType
-	Harness    string
-	Model      string
-	Thinking   string
-	Prompt     string
-	PromptFile string
-	Title      string
-	Message    string
-	Run        string
+	ID          string
+	Type        StepType
+	Harness     string
+	Model       string
+	Thinking    string
+	Prompt      string
+	PromptFile  string
+	Title       string
+	Message     string
+	Run         string
+	MaxAttempts int
+}
+
+// EffectiveMaxAttempts returns the step's retry budget: the configured limit
+// when positive, or DefaultMaxStepAttempts when unset in Go struct literals.
+func (s WorkflowStep) EffectiveMaxAttempts() int {
+	if s.MaxAttempts < 1 {
+		return DefaultMaxStepAttempts
+	}
+	return s.MaxAttempts
 }
 
 // piThinkingLevels are the thinking levels pi accepts on its CLI. They live
@@ -78,6 +90,9 @@ func (w Workflow) Validate() error {
 		}
 		if previousSteps[step.ID] {
 			return fmt.Errorf("step %q: duplicate id", step.ID)
+		}
+		if step.MaxAttempts < 0 {
+			return fmt.Errorf("step %q: max_attempts must be at least 1, got %d", step.ID, step.MaxAttempts)
 		}
 
 		var templateText string

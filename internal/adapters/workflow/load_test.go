@@ -28,6 +28,7 @@ steps:
     message: "{{ steps.plan.summary }}"
   - id: implement
     type: agent
+    max_attempts: 3
     prompt: |
       Implement this plan:
       {{ steps.plan.summary }}
@@ -56,6 +57,12 @@ steps:
 	}
 	if workflow.Steps[1].Type != domain.StepTypeApproval {
 		t.Errorf("approval type = %q, want approval", workflow.Steps[1].Type)
+	}
+	if plan.MaxAttempts != 1 {
+		t.Errorf("default MaxAttempts = %d, want 1", plan.MaxAttempts)
+	}
+	if workflow.Steps[2].MaxAttempts != 3 {
+		t.Errorf("explicit MaxAttempts = %d, want 3", workflow.Steps[2].MaxAttempts)
 	}
 	if workflow.Steps[3].Run != "go test ./..." {
 		t.Errorf("command = %q, want go test ./...", workflow.Steps[3].Run)
@@ -87,6 +94,8 @@ func TestLoadRejectsInvalidWorkflow(t *testing.T) {
 		{name: "later step reference", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ steps.review.summary }}\"\n  - id: review\n    type: agent\n    prompt: Review\n"},
 		{name: "self reference", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ steps.build.summary }}\"\n"},
 		{name: "malformed variable", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ task.input\"\n"},
+		{name: "zero max_attempts", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    max_attempts: 0\n    prompt: Build\n"},
+		{name: "negative max_attempts", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    max_attempts: -2\n    prompt: Build\n"},
 	}
 
 	for _, tt := range tests {

@@ -64,7 +64,10 @@ func TestStepRunTransitionTo(t *testing.T) {
 		{name: "fail", from: StepRunning, to: StepFailed},
 		{name: "resume after waiting", from: StepWaitingForUser, to: StepRunning},
 		{name: "cancel after waiting", from: StepWaitingForUser, to: StepCancelled},
-		{name: "cannot restart succeeded step", from: StepSucceeded, to: StepRunning, wantErr: true},
+		{name: "rewind running step to pending", from: StepRunning, to: StepPending},
+		{name: "rewind succeeded step to pending", from: StepSucceeded, to: StepPending},
+		{name: "rewind failed step to pending", from: StepFailed, to: StepPending},
+		{name: "cannot restart succeeded step directly to running", from: StepSucceeded, to: StepRunning, wantErr: true},
 		{name: "cannot succeed before starting", from: StepPending, to: StepSucceeded, wantErr: true},
 	}
 

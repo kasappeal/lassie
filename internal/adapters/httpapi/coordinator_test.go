@@ -48,10 +48,11 @@ type fakeCoordinator struct {
 }
 
 type reportCall struct {
-	runID   string
-	stepID  string
-	status  string
-	summary string
+	runID    string
+	stepID   string
+	status   string
+	summary  string
+	rewindTo string
 }
 
 type userRequestCall struct {
@@ -83,8 +84,8 @@ func (f *fakeCoordinator) WaitStep(ctx context.Context, runID, stepID string) (a
 	return app.WaitOutcome{Step: stepID, State: f.waitState}, f.waitErr
 }
 
-func (f *fakeCoordinator) ReportStep(ctx context.Context, runID, stepID, status, summary string) error {
-	f.reports = append(f.reports, reportCall{runID, stepID, status, summary})
+func (f *fakeCoordinator) ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error {
+	f.reports = append(f.reports, reportCall{runID, stepID, status, summary, rewindTo})
 	return f.reportErr
 }
 
@@ -147,8 +148,21 @@ func TestCoordinatorEndpoints(t *testing.T) {
 			t.Fatalf("status = %d body %s reports = %+v", recorder.Code, recorder.Body.String(), coordinator.reports)
 		}
 		report := coordinator.reports[0]
-		if report.stepID != "implement" || report.status != "succeeded" || report.summary != "Fixed it" {
+		if report.stepID != "implement" || report.status != "succeeded" || report.summary != "Fixed it" || report.rewindTo != "" {
 			t.Errorf("report = %+v, want the reported outcome", report)
+		}
+
+		recorder = httptest.NewRecorder()
+		request = httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/steps/review/report",
+			bytes.NewReader([]byte(`{"status":"failed","summary":"Tests broken","rewind_to":"implement"}`)))
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK || len(coordinator.reports) != 2 {
+			t.Fatalf("status = %d body %s reports = %+v", recorder.Code, recorder.Body.String(), coordinator.reports)
+		}
+		rewindReport := coordinator.reports[1]
+		if rewindReport.stepID != "review" || rewindReport.status != "failed" || rewindReport.rewindTo != "implement" {
+			t.Errorf("rewind report = %+v, want rewind_to implement", rewindReport)
 		}
 	})
 
@@ -224,6 +238,7 @@ func TestCoordinatorEndpoints(t *testing.T) {
 			{fmt.Errorf("%w: busy", app.ErrStepNotRunning), http.StatusConflict},
 			{fmt.Errorf("%w: bad", app.ErrWorkflowUndescribed), http.StatusBadRequest},
 			{fmt.Errorf("%w: bad", app.ErrWorkflowNotSelected), http.StatusBadRequest},
+			{fmt.Errorf("%w: bad", app.ErrInvalidRewindTarget), http.StatusBadRequest},
 			{errors.New("boom"), http.StatusInternalServerError},
 		}
 		for _, errorCase := range errorCases {

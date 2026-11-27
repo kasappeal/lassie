@@ -72,19 +72,20 @@ collie run "task"
                                              model and thinking in a fresh worktree
                                              tab, session persisted, briefing delivered)
                               → wait-step   (long-poll until the worker settles)
-                              → report-step (validated, artifact written, state advances)
+                              → report-step (validated, artifact written, state advances,
+                                             or rewinds to an earlier step up to max_attempts)
        supervisor             → reloads the run after each coordinator turn; the
                                 ledger is the truth, nothing settles twice
   └─ last report              → succeeded; OnSettled offers capacity to the queue
 ```
 
-Failure paths: a dead coordinator is replaced (handoff from the event log) up to `max_deaths`; infrastructure errors fail the run; agent-level ambiguity waits for the user with a tagged door.
+Failure paths: a dead coordinator is replaced (handoff from the event log) up to `max_deaths`; a failed step report with `--rewind-to` resets the plan back to the target step (recording `step_rewound`) until the target step's `attempts` reaches `max_attempts`, at which point the deterministic circuit breaker moves the run to `waiting_for_user` (`door: "max_retries"`); infrastructure errors fail the run; agent-level ambiguity waits for the user with a tagged door.
 
 ## The division of labor
 
 | Concern | Owner | Why |
 | --- | --- | --- |
-| State transitions, capacity, recovery | Collie (deterministic) | crash-safe, auditable, no guessing |
+| State transitions, capacity, recovery, retry circuit breaker (`max_attempts`) | Collie (deterministic) | crash-safe, auditable, no guessing |
 | Which workflow fits the task | coordinator (LLM) | judgment |
 | How a worker is briefed | coordinator (LLM) | briefing quality is most of the work |
 | Whether work is done | coordinator (LLM), verified against the diff | trust is earned by verification |

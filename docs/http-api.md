@@ -70,10 +70,10 @@ Long-poll: blocks until the step's agent settles, returns `{"step": "...", "stat
 The coordinator's judgment of a finished step.
 
 ```json
-{"status": "succeeded", "summary": "what happened"}
+{"status": "succeeded", "summary": "what happened", "rewind_to": ""}
 ```
 
-Only `succeeded` and `failed` are accepted. The result artifact is written **before** any state change; a failed step fails the run; the last report settles the run as `succeeded` and frees capacity. `409` when the step never started or was already reported.
+Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid only when `status` is `"failed"` (it must name the current step or an earlier step in the workflow). The result artifact is written **before** any state change. Without `rewind_to`, a failed step fails the run; with `rewind_to`, Collie increments the target step's `attempts`, resets the target step and intermediate steps back to `pending`, and either records `step_rewound` (when `attempts < max_attempts`) or trips the deterministic circuit breaker into `waiting_for_user` with `run_needs_user` (`door: "max_retries"`) when `attempts >= max_attempts`. The last succeeding report settles the run as `succeeded` and frees capacity. `400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
 
 ### `POST /v1/runs/{id}/user-request`
 
