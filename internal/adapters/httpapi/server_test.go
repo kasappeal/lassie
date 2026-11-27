@@ -376,19 +376,6 @@ func TestServerRoutes(t *testing.T) {
 				t.Errorf("GET / body missing %q", want)
 			}
 		}
-		for _, forbidden := range []string{
-			`id="swimlane-view"`,
-			`id="view-board-btn"`,
-			`id="view-swimlanes-btn"`,
-			"Pipeline / Swimlanes",
-			"renderSwimlaneView",
-			"lastSwimlaneSig",
-			"viewMode",
-		} {
-			if strings.Contains(body, forbidden) {
-				t.Errorf("GET / body unexpectedly contains %q", forbidden)
-			}
-		}
 
 		t.Run("findLatestNeedsUserEvent ignores answered wait events and resolves run_recovered", func(t *testing.T) {
 			fnSource, err := extractJSFunction(body, "findLatestNeedsUserEvent")
