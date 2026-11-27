@@ -24,9 +24,9 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Step** — one unit of a workflow. `agent` steps are done by a coding agent (judged by the coordinator); `command` steps are deterministic shell commands run by Collie itself in a visible terminal, settled by their exit code; `approval` steps are declared but not yet executed.
 
-**Task** — the text the developer submits with `collie run`. Rendered into step prompts as `{{ task.input }}`.
+**Task** — the text the developer submits with `collie run` (`task.input`, rendered into step prompts as `{{ task.input }}`), paired with a concise human-readable **title** (`task.title`, up to 60 characters) and a lowercase kebab-case **slug** (`task.slug`, up to 40 characters). Collie derives the initial title and slug deterministically from the task input (unless `--title` is passed on submission), and the coordinator can refine both during workflow triage.
 
-**Run** — one execution of a task through a workflow: the primary object with an ID, states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history.
+**Run** — one execution of a task through a workflow: the primary object with an ID (addressable in the CLI and API by exact ID, task slug, or a unique ID prefix of at least 6 characters), states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history.
 
 **Snapshot** — the immutable copy of a workflow taken when a run is created, including prompt files. Later edits affect only new runs.
 
@@ -44,7 +44,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Briefing** — the coordinator's opening prompt: protocol (the CLI contract, with the binary path and run id already substituted), run facts (task, catalog, step intents and states, event history — injected directly, nothing fetched), and the persona.
 
-**Triage** — the coordinator's choice of workflow, recorded as a `workflow_selected` event with its reason. Allowed once, only within the project's allowlist, only for workflows that have a description.
+**Triage** — the coordinator's choice of workflow (and optionally a concise 3–7 word task title and derived slug), recorded as a `workflow_selected` event with its reason, title, and slug. Allowed once, only within the project's allowlist, only for workflows that have a description.
 
 **Rewind** — moving a coordinated run back to an earlier step (or the current step) when a step report fails (`--status failed --rewind-to <step>`). Collie resets the target step and every step through the failed step back to `pending`, records a `step_rewound` event, and increments the target step's attempt counter.
 

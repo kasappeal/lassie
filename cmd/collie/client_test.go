@@ -146,13 +146,19 @@ type fakeSubmitter struct {
 	err          error
 	lastProject  string
 	lastWorkflow string
+	lastTitle    string
 	lastInput    string
 }
 
-func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (app.Submission, error) {
+func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string, title ...string) (app.Submission, error) {
 	f.lastProject = project
 	f.lastWorkflow = workflowName
 	f.lastInput = taskInput
+	if len(title) > 0 {
+		f.lastTitle = title[0]
+	} else {
+		f.lastTitle = ""
+	}
 	return app.Submission{Run: f.run}, f.err
 }
 
@@ -269,6 +275,23 @@ func TestRunRunCommand(t *testing.T) {
 		}
 	})
 
+	t.Run("--title passes custom title to the submitter", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			err := runRunCommand(paths, []string{"--project", "collie", "--title", "Fix login bug", "Detailed", "multi-line", "description"})
+			if err != nil {
+				t.Fatalf("runRunCommand() unexpected error: %v", err)
+			}
+		})
+
+		want := "submitted run run-coord-1 (status queued, project collie)\n"
+		if output != want {
+			t.Errorf("stdout = %q, want %q", output, want)
+		}
+		if submitter.lastTitle != "Fix login bug" || submitter.lastInput != "Detailed multi-line description" {
+			t.Errorf("submitted title=%q input=%q, want title=%q input=%q", submitter.lastTitle, submitter.lastInput, "Fix login bug", "Detailed multi-line description")
+		}
+	})
+
 	t.Run("--detach flag is rejected as undefined", func(t *testing.T) {
 		err := runRunCommand(paths, []string{"--project", "collie", "--detach", "Fix", "the", "bug"})
 		if err == nil {
@@ -315,6 +338,8 @@ func TestRunPsCommand(t *testing.T) {
 		Workflow: domain.WorkflowSnapshot{Name: "quick-fix"},
 		Task: domain.Task{
 			ID:    "task-2",
+			Title: "Fix line one",
+			Slug:  "fix-line-one",
 			Input: "Fix line one\nand line two",
 		},
 	}
@@ -324,6 +349,8 @@ func TestRunPsCommand(t *testing.T) {
 		Status:  domain.RunQueued,
 		Task: domain.Task{
 			ID:    "task-1",
+			Title: "Triage task",
+			Slug:  "triage-task",
 			Input: "Triage task",
 		},
 	}
@@ -345,15 +372,15 @@ func TestRunPsCommand(t *testing.T) {
 	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
 	paths := runtimePaths{socket: socket}
 
-	t.Run("tabular formatting with empty workflow placeholder and newline replacement", func(t *testing.T) {
+	t.Run("tabular formatting with empty workflow placeholder, slug, and concise title", func(t *testing.T) {
 		output := captureStdout(t, func() {
 			if err := runPsCommand(paths, nil); err != nil {
 				t.Fatalf("runPsCommand() unexpected error: %v", err)
 			}
 		})
 
-		want := "run-2\trunning\tcollie\tquick-fix\tFix line one and line two\n" +
-			"run-1\tqueued\tother\t-\tTriage task\n"
+		want := "run-2\trunning\tcollie\tquick-fix\tfix-line-one\tFix line one\n" +
+			"run-1\tqueued\tother\t-\ttriage-task\tTriage task\n"
 		if output != want {
 			t.Errorf("stdout = %q, want %q", output, want)
 		}
@@ -366,7 +393,7 @@ func TestRunPsCommand(t *testing.T) {
 			}
 		})
 
-		want := "run-1\tqueued\tother\t-\tTriage task\n"
+		want := "run-1\tqueued\tother\t-\ttriage-task\tTriage task\n"
 		if output != want {
 			t.Errorf("stdout = %q, want %q", output, want)
 		}
@@ -392,6 +419,20 @@ func TestRunPsCommand(t *testing.T) {
 		err := runPsCommand(paths, []string{"unexpected"})
 		if err == nil || err.Error() != "usage: collie ps [--project <name>] [--status <status>] [--json]" {
 			t.Fatalf("runPsCommand(unexpected) error = %v, want usage error", err)
+		}
+	})
+  
+	t.Run("status prints title and slug lines when non-empty", func(t *testing.T) {
+		runs.runs = map[string]domain.TaskRun{"run-2": run1}
+		output := captureStdout(t, func() {
+			if err := runStatusCommand(paths, []string{"run-2"}); err != nil {
+				t.Fatalf("runStatusCommand() unexpected error: %v", err)
+			}
+		})
+
+		want := "run run-2\nstatus: running\nproject: collie\nworkflow: quick-fix\ntitle: Fix line one\nslug: fix-line-one\n"
+		if output != want {
+			t.Errorf("stdout = %q, want %q", output, want)
 		}
 	})
 }

@@ -19,7 +19,7 @@ import (
 
 // RunSubmitter is the slice of run submission the API needs.
 type RunSubmitter interface {
-	Submit(ctx context.Context, project, workflowName, taskInput string) (app.Submission, error)
+	Submit(ctx context.Context, project, workflowName, taskInput string, title ...string) (app.Submission, error)
 }
 
 // RunReader is the slice of run storage the API needs.
@@ -136,6 +136,7 @@ func (s *Server) handleWorkflows(w http.ResponseWriter, r *http.Request) {
 type submitRunRequest struct {
 	Project  string `json:"project"`
 	Workflow string `json:"workflow"`
+	Title    string `json:"title"`
 	Input    string `json:"input"`
 }
 
@@ -146,7 +147,7 @@ func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	submission, err := s.submitter.Submit(r.Context(), request.Project, request.Workflow, request.Input)
+	submission, err := s.submitter.Submit(r.Context(), request.Project, request.Workflow, request.Input, request.Title)
 	if err != nil {
 		writeSubmitError(w, err)
 		return
@@ -218,13 +219,13 @@ func writeGetRunError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) handleGetRunEvents(w http.ResponseWriter, r *http.Request) {
-	runID := r.PathValue("id")
-	if _, err := s.runs.GetTaskRun(r.Context(), runID); err != nil {
+	run, err := s.runs.GetTaskRun(r.Context(), r.PathValue("id"))
+	if err != nil {
 		writeGetRunError(w, err)
 		return
 	}
 
-	events, err := s.runs.TaskRunEvents(r.Context(), runID)
+	events, err := s.runs.TaskRunEvents(r.Context(), run.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -261,6 +262,8 @@ type runResponse struct {
 
 type taskResponse struct {
 	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Slug      string    `json:"slug"`
 	Input     string    `json:"input"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -296,6 +299,8 @@ func runResponseFrom(run domain.TaskRun) runResponse {
 		Workflow:   run.Workflow.Name,
 		Task: taskResponse{
 			ID:        run.Task.ID,
+			Title:     taskTitleFrom(run.Task),
+			Slug:      taskSlugFrom(run.Task),
 			Input:     run.Task.Input,
 			CreatedAt: run.Task.CreatedAt,
 		},
@@ -303,6 +308,20 @@ func runResponseFrom(run domain.TaskRun) runResponse {
 		CreatedAt:   run.CreatedAt,
 		CompletedAt: run.CompletedAt,
 	}
+}
+
+func taskTitleFrom(task domain.Task) string {
+	if task.Title != "" {
+		return task.Title
+	}
+	return domain.DeriveTaskTitle(task.Input)
+}
+
+func taskSlugFrom(task domain.Task) string {
+	if task.Slug != "" {
+		return task.Slug
+	}
+	return domain.DeriveTaskSlug(taskTitleFrom(task))
 }
 
 type eventResponse struct {

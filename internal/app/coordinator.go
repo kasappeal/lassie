@@ -16,6 +16,8 @@ import (
 type WorkflowSelectedEvent struct {
 	Workflow string `json:"workflow"`
 	Reason   string `json:"reason,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Slug     string `json:"slug,omitempty"`
 }
 
 type StepStartedEvent struct {
@@ -227,7 +229,7 @@ func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows Workf
 
 // SelectWorkflow performs triage: exactly once per run, only while running,
 // only within the project allowlist, and only for described workflows.
-func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, reason string) error {
+func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, reason string, title ...string) error {
 	run, err := s.loadRun(ctx, runID)
 	if err != nil {
 		return err
@@ -261,6 +263,19 @@ func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, re
 		return fmt.Errorf("%w: %q", ErrWorkflowNotFound, name)
 	}
 
+	if len(title) > 0 {
+		if cleanedTitle := domain.DeriveTaskTitle(title[0]); cleanedTitle != "" {
+			run.Task.Title = cleanedTitle
+			run.Task.Slug = domain.DeriveTaskSlug(cleanedTitle)
+		}
+	}
+	if run.Task.Title == "" {
+		run.Task.Title = domain.DeriveTaskTitle(run.Task.Input)
+	}
+	if run.Task.Slug == "" {
+		run.Task.Slug = domain.DeriveTaskSlug(run.Task.Title)
+	}
+
 	run.Workflow = snapshot
 	run.Steps = nil
 	for _, step := range snapshot.Steps {
@@ -273,7 +288,12 @@ func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, re
 	}
 	run.CurrentStep = 0
 
-	payload, err := json.Marshal(WorkflowSelectedEvent{Workflow: name, Reason: reason})
+	payload, err := json.Marshal(WorkflowSelectedEvent{
+		Workflow: name,
+		Reason:   reason,
+		Title:    run.Task.Title,
+		Slug:     run.Task.Slug,
+	})
 	if err != nil {
 		return fmt.Errorf("encode workflow selected event: %w", err)
 	}

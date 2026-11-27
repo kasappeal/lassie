@@ -28,7 +28,7 @@ Service lifecycle:
   ui [--addr <host:port>]        serve the web UI over local HTTP (default 127.0.0.1:8765)
 
 Runs:
-  run [-w <workflow>] [--project <name>] <task input...>
+  run [-w <workflow>] [--project <name>] [--title <title>] <task input...>
                                  submit a task: coordinated by default, -w goes
                                  directly to a workflow
   ps [--project <name>] [--status <status>] [--json]

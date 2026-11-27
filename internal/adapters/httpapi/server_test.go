@@ -303,6 +303,29 @@ func TestServerRoutes(t *testing.T) {
 		}
 	})
 
+	t.Run("events resolve run via GetTaskRun so slug or ID prefix forwards canonical run ID", func(t *testing.T) {
+		runs := &fakeRuns{runs: map[string]domain.TaskRun{"fix-the-validation-error": submittingRun}}
+		runs.events = []domain.Event{{
+			ID:        "event-1",
+			TaskRunID: "run-1",
+			Type:      "run_created",
+			Data:      json.RawMessage(`{"project":"collie"}`),
+			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
+		}}
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/runs/fix-the-validation-error/events", nil)
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		if runs.lastEventsRunID != "run-1" {
+			t.Errorf("TaskRunEvents called with %q, want canonical run ID %q", runs.lastEventsRunID, "run-1")
+		}
+	})
+
 	t.Run("events report missing runs", func(t *testing.T) {
 		runs := &fakeRuns{err: fmt.Errorf("%w: missing", app.ErrTaskRunNotFound)}
 		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
@@ -330,7 +353,7 @@ func TestServerRoutes(t *testing.T) {
 			t.Errorf("GET / Content-Type = %q, want %q", got, "text/html; charset=utf-8")
 		}
 		body := recorder.Body.String()
-		for _, want := range []string{"<!doctype html>", "<title>Collie</title>", "/v1/runs"} {
+		for _, want := range []string{"<!doctype html>", "<title>Collie</title>", "/v1/runs", `id="desktop-notif-btn"`, "notifyRunWaiting", "collie-waiting-"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body missing %q", want)
 			}
@@ -376,20 +399,25 @@ func stripWhitespace(text string) string {
 }
 
 type fakeSubmitter struct {
-	run domain.TaskRun
-	err error
+	run       domain.TaskRun
+	err       error
+	lastTitle string
 }
 
-func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (app.Submission, error) {
+func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string, title ...string) (app.Submission, error) {
+	if len(title) > 0 {
+		f.lastTitle = title[0]
+	}
 	return app.Submission{Run: f.run}, f.err
 }
 
 type fakeRuns struct {
-	runs        map[string]domain.TaskRun
-	list        []domain.TaskRun
-	events      []domain.Event
-	err         error
-	lastContext context.Context
+	runs            map[string]domain.TaskRun
+	list            []domain.TaskRun
+	events          []domain.Event
+	err             error
+	lastContext     context.Context
+	lastEventsRunID string
 }
 
 func (f *fakeRuns) ListTaskRuns(ctx context.Context) ([]domain.TaskRun, error) {
@@ -413,6 +441,7 @@ func (f *fakeRuns) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, e
 }
 
 func (f *fakeRuns) TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.Event, error) {
+	f.lastEventsRunID = taskRunID
 	return f.events, nil
 }
 

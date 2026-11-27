@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kasappeal/Collie/internal/domain"
 	_ "modernc.org/sqlite"
 )
 
@@ -54,7 +55,59 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := store.backfillTaskTitlesAndSlugs(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return store, nil
+}
+
+// backfillTaskTitlesAndSlugs populates missing title and slug columns for
+// historical task rows created before migration 003 so SQL slug lookups work
+// across all runs.
+func (s *Store) backfillTaskTitlesAndSlugs(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, input, title, slug FROM tasks WHERE title = '' OR slug = ''")
+	if err != nil {
+		return fmt.Errorf("query tasks for title/slug backfill: %w", err)
+	}
+	defer rows.Close()
+
+	type taskUpdate struct {
+		id    string
+		title string
+		slug  string
+	}
+	var updates []taskUpdate
+	for rows.Next() {
+		var id, input, title, slug string
+		if err := rows.Scan(&id, &input, &title, &slug); err != nil {
+			return fmt.Errorf("scan task for title/slug backfill: %w", err)
+		}
+		newTitle := title
+		if newTitle == "" {
+			newTitle = domain.DeriveTaskTitle(input)
+		}
+		newSlug := slug
+		if newSlug == "" {
+			newSlug = domain.DeriveTaskSlug(newTitle)
+		}
+		if newTitle != title || newSlug != slug {
+			updates = append(updates, taskUpdate{id: id, title: newTitle, slug: newSlug})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read tasks for title/slug backfill: %w", err)
+	}
+
+	for _, u := range updates {
+		if _, err := s.db.ExecContext(ctx,
+			"UPDATE tasks SET title = ?, slug = ? WHERE id = ?",
+			u.title, u.slug, u.id,
+		); err != nil {
+			return fmt.Errorf("backfill task %q title/slug: %w", u.id, err)
+		}
+	}
+	return nil
 }
 
 // Close closes the database connection pool.

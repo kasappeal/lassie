@@ -29,7 +29,7 @@ internal/
 
 ### Domain (`internal/domain`)
 
-Plain Go, no external libraries. Entities (`TaskRun`, `Workflow`, `Event`, `Config`), the state machines (`validRunTransition`, `validStepTransition`), prompt template rendering, and validation rules. If a state change is illegal, it is illegal here and nowhere else.
+Plain Go, no external libraries. Entities (`TaskRun`, `Workflow`, `Event`, `Config`), the state machines (`validRunTransition`, `validStepTransition`), deterministic task title and slug derivation (`DeriveTaskTitle`, `DeriveTaskSlug`), prompt template rendering, and validation rules. If a state change is illegal, it is illegal here and nowhere else.
 
 ### Application (`internal/app`)
 
@@ -67,7 +67,7 @@ collie run "task"
   └─ executor, coordinated path:
        spawn coordinator      → workspace root pane, session persisted BEFORE any prompt
        briefing prompt        → protocol (concrete commands) + run facts + persona
-       coordinator drives:    → select-workflow (triage, snapshot taken)
+       coordinator drives:    → select-workflow (triage, snapshot taken, title/slug refined)
                               → start-step  (worker spawned with the step's resolved
                                              model and thinking in a fresh worktree
                                              tab, session persisted, briefing delivered)
@@ -86,7 +86,8 @@ Failure paths: a dead coordinator is replaced (handoff from the event log) up to
 | Concern | Owner | Why |
 | --- | --- | --- |
 | State transitions, capacity, recovery, retry circuit breaker (`max_attempts`) | Collie (deterministic) | crash-safe, auditable, no guessing |
-| Which workflow fits the task | coordinator (LLM) | judgment |
+| Initial task title and slug derivation, slug / ID-prefix run resolution | Collie (deterministic) | immediate human-readable identifiers without waiting on an LLM |
+| Which workflow fits the task (and concise triage title) | coordinator (LLM) | judgment |
 | How a worker is briefed | coordinator (LLM) | briefing quality is most of the work |
 | Whether work is done | coordinator (LLM), verified against the diff | trust is earned by verification |
 | What "done" means | the workflow author (step intents) | intent belongs to the plan |

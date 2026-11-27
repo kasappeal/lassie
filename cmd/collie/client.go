@@ -168,6 +168,12 @@ func runStatusCommand(paths runtimePaths, args []string) error {
 		return printJSON(run)
 	}
 	fmt.Printf("run %s\nstatus: %s\nproject: %s\nworkflow: %s\n", run.ID, run.Status, run.Project, run.Workflow)
+	if run.Task.Title != "" {
+		fmt.Printf("title: %s\n", run.Task.Title)
+	}
+	if run.Task.Slug != "" {
+		fmt.Printf("slug: %s\n", run.Task.Slug)
+	}
 	if len(run.Steps) > 0 {
 		fmt.Println("steps:")
 		for _, step := range run.Steps {
@@ -189,6 +195,8 @@ type runEntry struct {
 	Metadata   map[string]string `json:"metadata"`
 	Warnings   []string          `json:"warnings"`
 	Task       struct {
+		Title string `json:"title"`
+		Slug  string `json:"slug"`
 		Input string `json:"input"`
 	} `json:"task"`
 	Steps []struct {
@@ -238,8 +246,15 @@ func runPsCommand(paths runtimePaths, args []string) error {
 		if workflow == "" {
 			workflow = "-"
 		}
-		input := strings.Join(strings.Fields(run.Task.Input), " ")
-		fmt.Printf("%s\t%s\t%s\t%s\t%s\n", run.ID, run.Status, run.Project, workflow, input)
+		slug := run.Task.Slug
+		if slug == "" {
+			slug = "-"
+		}
+		title := run.Task.Title
+		if title == "" {
+			title = strings.Join(strings.Fields(run.Task.Input), " ")
+		}
+		fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\n", run.ID, run.Status, run.Project, workflow, slug, title)
 	}
 	return nil
 }
@@ -263,13 +278,15 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	project := flags.String("project", "", "run against this registered project instead of the one containing the working directory")
 	workflowName := flags.String("workflow", "", "run this workflow directly instead of letting the coordinator triage")
+	flags.StringVar(workflowName, "w", "", "run this workflow directly instead of letting the coordinator triage")
+	title := flags.String("title", "", "concise task title (defaults to a title derived from the task input)")
 	asJSON := flags.Bool("json", false, "print the raw API response")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	rest := flags.Args()
 	if len(rest) < 1 {
-		return fmt.Errorf("usage: collie run [-w <workflow>] <task input...>")
+		return fmt.Errorf("usage: collie run [-w <workflow>] [--title <title>] <task input...>")
 	}
 	input := strings.Join(rest, " ")
 
@@ -294,12 +311,17 @@ func runRunCommand(paths runtimePaths, args []string) error {
 		}
 	}
 
-	var run runEntry
-	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs", map[string]string{
+	body := map[string]string{
 		"project":  chosen,
 		"workflow": *workflowName,
 		"input":    input,
-	}, &run)
+	}
+	if *title != "" {
+		body["title"] = *title
+	}
+
+	var run runEntry
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs", body, &run)
 	if err != nil {
 		return err
 	}
