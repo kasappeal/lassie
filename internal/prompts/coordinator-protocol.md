@@ -5,7 +5,7 @@ You control the run with the collie CLI (binary: {{BINARY}}, run: {{RUN_ID}}).
 The commands below already carry the run id — copy them exactly, replacing
 only the placeholders in <angle brackets>. Use the flags, not argument order:
 
-{{BINARY}} coordinator select-workflow --run {{RUN_ID}} --workflow <workflow> --reason "<why this plan>"
+{{BINARY}} coordinator select-workflow --run {{RUN_ID}} --workflow <workflow> --title "<short 3-7 word task title>" --reason "<why this plan>"
       Once, before any step. Only while no workflow is selected yet.
 
 {{BINARY}} coordinator start-step --run {{RUN_ID}} --step <step> --prompt "<your briefing for the worker>"

@@ -24,6 +24,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	runID := flags.String("run", os.Getenv("COLLIE_RUN_ID"), "run id (defaults to $COLLIE_RUN_ID)")
 	workflow := flags.String("workflow", "", "the workflow to select")
 	reason := flags.String("reason", "", "why this workflow fits")
+	title := flags.String("title", "", "concise 3-7 word task title")
 	step := flags.String("step", "", "the step id")
 	prompt := flags.String("prompt", "", "briefing for the step agent")
 	status := flags.String("status", "", "succeeded or failed")
@@ -48,10 +49,14 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	switch command {
 	case "select-workflow":
 		if *workflow == "" {
-			return fmt.Errorf(`usage: collie coordinator select-workflow --workflow <name> [--reason "..."] [--run <id>]`)
+			return fmt.Errorf(`usage: collie coordinator select-workflow --workflow <name> [--title "..."] [--reason "..."] [--run <id>]`)
+		}
+		body := map[string]string{"workflow": *workflow, "reason": *reason}
+		if *title != "" {
+			body["title"] = *title
 		}
 		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/workflow",
-			map[string]string{"workflow": *workflow, "reason": *reason}, &map[string]any{})
+			body, &map[string]any{})
 		if err != nil {
 			return err
 		}

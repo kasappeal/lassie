@@ -64,6 +64,9 @@ func TestTaskRunRepositoryRoundTrip(t *testing.T) {
 	if stored.Task.Input != "Fix the validation error" {
 		t.Errorf("task input = %q, want original input", stored.Task.Input)
 	}
+	if stored.Task.Title != "Fix the validation error" || stored.Task.Slug != "fix-the-validation-error" {
+		t.Errorf("task title/slug = %q / %q, want Fix the validation error / fix-the-validation-error", stored.Task.Title, stored.Task.Slug)
+	}
 	if stored.Project != "demo" {
 		t.Errorf("project = %q, want demo", stored.Project)
 	}
@@ -232,6 +235,161 @@ func TestListTaskRunsReverseCreationOrder(t *testing.T) {
 		if len(listed[i].Steps) != 1 || listed[i].Steps[0].RunID != wantID {
 			t.Errorf("listed[%d].Steps = %+v, want 1 step for %q", i, listed[i].Steps, wantID)
 		}
+	}
+}
+
+func TestBackfillAndLoadEmptyTitleAndSlug(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "collie.db")
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open() unexpected error: %v", err)
+	}
+
+	run := newTestTaskRun("run-legacy-123456")
+	run.Task.Input = "Fix the count of changes: it only shows changed programs\nand misses total"
+	if err := store.CreateTaskRun(ctx, run, newTestEvent("event-1", run.ID, "run_created", run.CreatedAt)); err != nil {
+		store.Close()
+		t.Fatalf("CreateTaskRun(): %v", err)
+	}
+
+	// Simulate a row created before migration 003 with empty title and slug.
+	if _, err := store.db.ExecContext(ctx, "UPDATE tasks SET title = '', slug = '' WHERE id = ?", run.Task.ID); err != nil {
+		store.Close()
+		t.Fatalf("clear title and slug: %v", err)
+	}
+
+	// Verify scanTaskRunRow derives Title and Slug dynamically on load even before reopen backfill.
+	loadedBeforeReopen, err := store.GetTaskRun(ctx, run.ID)
+	if err != nil {
+		store.Close()
+		t.Fatalf("GetTaskRun() before reopen: %v", err)
+	}
+	if loadedBeforeReopen.Task.Title != "Fix the count of changes" || loadedBeforeReopen.Task.Slug != "fix-the-count-of-changes" {
+		store.Close()
+		t.Fatalf("loadedBeforeReopen title/slug = %q / %q, want derived values", loadedBeforeReopen.Task.Title, loadedBeforeReopen.Task.Slug)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close(): %v", err)
+	}
+
+	// Reopening runs backfillTaskTitlesAndSlugs so slug queries match historical runs too.
+	store, err = Open(ctx, path)
+	if err != nil {
+		t.Fatalf("reopen Open(): %v", err)
+	}
+	defer store.Close()
+
+	bySlug, err := store.GetTaskRun(ctx, "fix-the-count-of-changes")
+	if err != nil {
+		t.Fatalf("GetTaskRun(slug) after reopen backfill: %v", err)
+	}
+	if bySlug.ID != run.ID {
+		t.Errorf("GetTaskRun(slug).ID = %q, want %q", bySlug.ID, run.ID)
+	}
+}
+
+func TestSaveTaskRunUpdatesTitleAndSlug(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	if err != nil {
+		t.Fatalf("Open() unexpected error: %v", err)
+	}
+	defer store.Close()
+
+	run := newTestTaskRun("run-triage-1")
+	if err := store.CreateTaskRun(ctx, run, newTestEvent("event-1", run.ID, "run_created", run.CreatedAt)); err != nil {
+		t.Fatalf("CreateTaskRun(): %v", err)
+	}
+
+	run.Task.Title = "Validate user email address"
+	run.Task.Slug = domain.DeriveTaskSlug(run.Task.Title)
+	if err := store.SaveTaskRun(ctx, run, newTestEvent("event-2", run.ID, "workflow_selected", run.CreatedAt)); err != nil {
+		t.Fatalf("SaveTaskRun(): %v", err)
+	}
+
+	stored, err := store.GetTaskRun(ctx, "validate-user-email-address")
+	if err != nil {
+		t.Fatalf("GetTaskRun(updated slug): %v", err)
+	}
+	if stored.ID != run.ID || stored.Task.Title != "Validate user email address" || stored.Task.Slug != "validate-user-email-address" {
+		t.Errorf("stored = %+v, want updated title and slug", stored.Task)
+	}
+}
+
+func TestGetTaskRunFlexibleLookup(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	if err != nil {
+		t.Fatalf("Open() unexpected error: %v", err)
+	}
+	defer store.Close()
+
+	baseTime := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+
+	run1 := newTestTaskRun("01937b40-aaaa-7000-8000-000000000001")
+	run1.Task.ID = "task-1"
+	run1.Task.Title = "Fix pagination bug"
+	run1.Task.Slug = "fix-pagination-bug"
+	run1.CreatedAt = baseTime
+	run1.Steps = []domain.StepRun{
+		{ID: "step-run-1", RunID: run1.ID, StepID: "implement", Status: domain.StepPending},
+	}
+
+	run2 := newTestTaskRun("01937b40-bbbb-7000-8000-000000000002")
+	run2.Task.ID = "task-2"
+	run2.Task.Title = "Fix pagination bug"
+	run2.Task.Slug = "fix-pagination-bug"
+	run2.CreatedAt = baseTime.Add(time.Minute)
+	run2.Steps = []domain.StepRun{
+		{ID: "step-run-2", RunID: run2.ID, StepID: "implement", Status: domain.StepPending},
+	}
+
+	run3 := newTestTaskRun("99887766-cccc-7000-8000-000000000003")
+	run3.Task.ID = "task-3"
+	run3.Task.Title = "Add SQLite migration"
+	run3.Task.Slug = "add-sqlite-migration"
+	run3.CreatedAt = baseTime.Add(2 * time.Minute)
+	run3.Steps = []domain.StepRun{
+		{ID: "step-run-3", RunID: run3.ID, StepID: "implement", Status: domain.StepPending},
+	}
+
+	for _, r := range []domain.TaskRun{run1, run2, run3} {
+		if err := store.CreateTaskRun(ctx, r, newTestEvent("ev-"+r.ID, r.ID, "run_created", r.CreatedAt)); err != nil {
+			t.Fatalf("CreateTaskRun(%s): %v", r.ID, err)
+		}
+	}
+
+	// 1. Exact ID match
+	got, err := store.GetTaskRun(ctx, run1.ID)
+	if err != nil || got.ID != run1.ID {
+		t.Fatalf("GetTaskRun(exact ID) = %q, %v; want %q", got.ID, err, run1.ID)
+	}
+
+	// 2. Exact slug match returns the newest run when multiple runs share a slug
+	got, err = store.GetTaskRun(ctx, "fix-pagination-bug")
+	if err != nil || got.ID != run2.ID {
+		t.Fatalf("GetTaskRun(shared slug) = %q, %v; want newest run %q", got.ID, err, run2.ID)
+	}
+
+	// 3. Unique ID prefix (>= 6 chars)
+	got, err = store.GetTaskRun(ctx, "998877")
+	if err != nil || got.ID != run3.ID {
+		t.Fatalf("GetTaskRun(unique 6-char prefix) = %q, %v; want %q", got.ID, err, run3.ID)
+	}
+	got, err = store.GetTaskRun(ctx, "01937b40-aaaa")
+	if err != nil || got.ID != run1.ID {
+		t.Fatalf("GetTaskRun(unique longer prefix) = %q, %v; want %q", got.ID, err, run1.ID)
+	}
+
+	// 4. Ambiguous prefix (matches both run1 and run2) returns ErrTaskRunNotFound
+	if _, err := store.GetTaskRun(ctx, "01937b40-"); !errors.Is(err, app.ErrTaskRunNotFound) {
+		t.Errorf("GetTaskRun(ambiguous prefix) error = %v, want ErrTaskRunNotFound", err)
+	}
+
+	// 5. Prefix shorter than 6 chars returns ErrTaskRunNotFound
+	if _, err := store.GetTaskRun(ctx, "99887"); !errors.Is(err, app.ErrTaskRunNotFound) {
+		t.Errorf("GetTaskRun(5-char prefix) error = %v, want ErrTaskRunNotFound", err)
 	}
 }
 
