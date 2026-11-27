@@ -1720,7 +1720,7 @@ main {
           <form id="waiting-answer-form" class="waiting-form">
             <textarea id="waiting-answer-input" placeholder="${isCoordinated ? "Type your answer for the coordinator…" : "Type your answer (requires coordinated run)…"}" required>${escapeHTML(savedAnswerText)}</textarea>
             <div class="waiting-actions">
-              <button type="submit" id="waiting-send-btn" class="amber">Send Answer</button>
+              <button type="submit" id="waiting-send-btn" class="amber" title="Send answer (Ctrl+Enter / ⌘+Enter)">Send Answer</button>
             </div>
           </form>
         </section>
@@ -1860,6 +1860,21 @@ main {
     // Bind waiting answer form submission
     const answerForm = document.getElementById("waiting-answer-form");
     if (answerForm) {
+      const answerInput = document.getElementById("waiting-answer-input");
+      if (answerInput) {
+        answerInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+            e.preventDefault();
+            const btn = document.getElementById("waiting-send-btn");
+            if (btn && btn.disabled) return;
+            if (typeof answerForm.requestSubmit === "function") {
+              answerForm.requestSubmit();
+            } else {
+              answerForm.dispatchEvent(new Event("submit", { cancelable: true }));
+            }
+          }
+        });
+      }
       answerForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         const ta = document.getElementById("waiting-answer-input");
