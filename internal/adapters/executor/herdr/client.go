@@ -237,6 +237,22 @@ func (c Client) RenameWorkspace(ctx context.Context, workspaceID, label string) 
 	return nil
 }
 
+// CloseWorkspace closes a Herdr workspace by ID, tolerating workspaces that
+// have already been closed or do not exist.
+func (c Client) CloseWorkspace(ctx context.Context, workspaceID string) error {
+	if workspaceID == "" {
+		return nil
+	}
+	if _, err := c.runnerOrDefault().Output(ctx, "workspace", "close", workspaceID); err != nil {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "not found") || strings.Contains(msg, "workspace_not_found") {
+			return nil
+		}
+		return fmt.Errorf("close workspace %q: %w", workspaceID, err)
+	}
+	return nil
+}
+
 // RenameTab changes a tab's display label.
 func (c Client) RenameTab(ctx context.Context, tabID, label string) error {
 	if _, err := c.runnerOrDefault().Output(ctx, "tab", "rename", tabID, label); err != nil {

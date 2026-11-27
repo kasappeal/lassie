@@ -230,6 +230,55 @@ func (c Client) CreateWorktree(ctx context.Context, projectPath, baseCommit, run
 	return domain.WorktreeInfo{Path: path, Branch: branch, CommitSHA: baseCommit}, nil
 }
 
+// RemoveWorktree removes a run's worktree directory and its collie/<runID>
+// branch. It tolerates missing worktree directories, unregistered directories,
+// and missing branches (such as in-place runs that never created a worktree).
+func (c Client) RemoveWorktree(ctx context.Context, projectPath, runID, worktreesDir string) error {
+	runner := c.runnerOrDefault()
+
+	if err := checkRunID(runID); err != nil {
+		return err
+	}
+
+	if worktreesDir != "" {
+		path := filepath.Join(worktreesDir, runID)
+		if _, err := os.Stat(path); err == nil {
+			removed := false
+			if projectPath != "" {
+				if _, err := runner.Output(ctx, projectPath, "worktree", "remove", "--force", path); err == nil {
+					removed = true
+				}
+			}
+			if !removed {
+				if err := os.RemoveAll(path); err != nil {
+					return fmt.Errorf("remove worktree directory %q: %w", path, err)
+				}
+				if projectPath != "" {
+					_, _ = runner.Output(ctx, projectPath, "worktree", "prune")
+				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("check worktree path: %w", err)
+		}
+	}
+
+	if projectPath != "" {
+		if _, err := runner.Output(ctx, projectPath, "branch", "-D", "collie/"+runID); err != nil {
+			if !isIgnorableBranchDeleteError(err) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func isIgnorableBranchDeleteError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") ||
+		strings.Contains(msg, "not a git repository") ||
+		strings.Contains(msg, "no such file or directory")
+}
+
 func checkRunID(runID string) error {
 	if !runIDPattern.MatchString(runID) {
 		return fmt.Errorf(

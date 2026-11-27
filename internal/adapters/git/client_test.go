@@ -393,6 +393,115 @@ func TestGetWorktree(t *testing.T) {
 	})
 }
 
+func TestRemoveWorktree(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("removes an existing worktree and deletes its branch", func(t *testing.T) {
+		project := t.TempDir()
+		worktrees, path := existingWorktreeDir(t)
+		runner := &fakeRunner{responses: []response{
+			{output: ""},
+			{output: "Deleted branch collie/run-1"},
+		}}
+
+		if err := git.NewClient(runner).RemoveWorktree(ctx, project, "run-1", worktrees); err != nil {
+			t.Fatalf("RemoveWorktree() unexpected error: %v", err)
+		}
+
+		wantCalls := [][]string{
+			{"worktree", "remove", "--force", path},
+			{"branch", "-D", "collie/run-1"},
+		}
+		if len(runner.calls) != len(wantCalls) {
+			t.Fatalf("RemoveWorktree() made %d git calls, want %d", len(runner.calls), len(wantCalls))
+		}
+		for i, wantArgs := range wantCalls {
+			call := runner.calls[i]
+			if call.dir != project {
+				t.Errorf("call %d ran in %q, want %q", i, call.dir, project)
+			}
+			if strings.Join(call.args, " ") != strings.Join(wantArgs, " ") {
+				t.Errorf("call %d args = %v, want %v", i, call.args, wantArgs)
+			}
+		}
+	})
+
+	t.Run("falls back to os.RemoveAll and worktree prune when git worktree remove fails", func(t *testing.T) {
+		project := t.TempDir()
+		worktrees, path := existingWorktreeDir(t)
+		runner := &fakeRunner{responses: []response{
+			{err: errors.New("git worktree remove: fatal: not a working tree")},
+			{output: ""},
+			{output: "Deleted branch collie/run-1"},
+		}}
+
+		if err := git.NewClient(runner).RemoveWorktree(ctx, project, "run-1", worktrees); err != nil {
+			t.Fatalf("RemoveWorktree() unexpected error: %v", err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("worktree directory %q still exists after fallback removal", path)
+		}
+
+		wantCalls := [][]string{
+			{"worktree", "remove", "--force", path},
+			{"worktree", "prune"},
+			{"branch", "-D", "collie/run-1"},
+		}
+		if len(runner.calls) != len(wantCalls) {
+			t.Fatalf("RemoveWorktree() made %d git calls, want %d", len(runner.calls), len(wantCalls))
+		}
+		for i, wantArgs := range wantCalls {
+			if strings.Join(runner.calls[i].args, " ") != strings.Join(wantArgs, " ") {
+				t.Errorf("call %d args = %v, want %v", i, runner.calls[i].args, wantArgs)
+			}
+		}
+	})
+
+	t.Run("tolerates missing worktree directory and missing branch", func(t *testing.T) {
+		project := t.TempDir()
+		worktrees := t.TempDir()
+		runner := &fakeRunner{responses: []response{
+			{err: errors.New("git branch -D collie/run-1: error: branch 'collie/run-1' not found")},
+		}}
+
+		if err := git.NewClient(runner).RemoveWorktree(ctx, project, "run-1", worktrees); err != nil {
+			t.Fatalf("RemoveWorktree() unexpected error: %v", err)
+		}
+		if len(runner.calls) != 1 {
+			t.Fatalf("RemoveWorktree() made %d git calls, want 1", len(runner.calls))
+		}
+		wantArgs := []string{"branch", "-D", "collie/run-1"}
+		if strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
+			t.Errorf("args = %v, want %v", runner.calls[0].args, wantArgs)
+		}
+	})
+
+	t.Run("removes directory when projectPath is empty", func(t *testing.T) {
+		worktrees, path := existingWorktreeDir(t)
+		runner := &fakeRunner{}
+
+		if err := git.NewClient(runner).RemoveWorktree(ctx, "", "run-1", worktrees); err != nil {
+			t.Fatalf("RemoveWorktree() unexpected error: %v", err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("worktree directory %q still exists", path)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("RemoveWorktree() made %d git calls, want 0", len(runner.calls))
+		}
+	})
+
+	t.Run("rejects invalid run id without calling git", func(t *testing.T) {
+		runner := &fakeRunner{}
+		if err := git.NewClient(runner).RemoveWorktree(ctx, t.TempDir(), "../escape", t.TempDir()); err == nil {
+			t.Fatal("RemoveWorktree() error = nil, want error for invalid run id")
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("RemoveWorktree() made %d git calls, want 0", len(runner.calls))
+		}
+	})
+}
+
 var boomError = errors.New("boom")
 
 // existingWorktreeDir creates the derived run path so GetWorktree gets past

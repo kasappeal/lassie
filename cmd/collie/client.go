@@ -394,6 +394,27 @@ func runCancelCommand(paths runtimePaths, args []string) error {
 	return nil
 }
 
+// runDeleteCommand removes a settled run and its worktree, branch, artifacts,
+// and Herdr workspace.
+func runDeleteCommand(paths runtimePaths, args []string) error {
+	rest := args
+	if len(rest) != 1 {
+		return fmt.Errorf("usage: collie delete <run-id>")
+	}
+	var response struct {
+		Status string `json:"status"`
+	}
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodDelete, "/v1/runs/"+rest[0], nil, &response)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("delete failed (status %d): %s", status, strings.TrimSpace(string(raw)))
+	}
+	fmt.Printf("run %s deleted\n", rest[0])
+	return nil
+}
+
 // runAnswerCommand delivers the user's reply to a run waiting for them: the
 // coordinator receives it as a new message and continues the run.
 func runAnswerCommand(paths runtimePaths, args []string) error {

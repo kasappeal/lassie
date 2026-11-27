@@ -393,6 +393,80 @@ func TestGetTaskRunFlexibleLookup(t *testing.T) {
 	}
 }
 
+func TestDeleteTaskRun(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	if err != nil {
+		t.Fatalf("Open() unexpected error: %v", err)
+	}
+	defer store.Close()
+
+	run1 := newTestTaskRun("run-1")
+	run1.Task.ID = "task-1"
+	run1.Steps = []domain.StepRun{
+		{ID: "step-run-1", RunID: "run-1", StepID: "implement", Status: domain.StepSucceeded},
+	}
+	if err := store.CreateTaskRun(ctx, run1, newTestEvent("event-1", run1.ID, "run_created", run1.CreatedAt)); err != nil {
+		t.Fatalf("CreateTaskRun(run-1): %v", err)
+	}
+	run1.Status = domain.RunSucceeded
+	if err := store.SaveTaskRun(ctx, run1, newTestEvent("event-2", run1.ID, "run_succeeded", run1.CreatedAt.Add(time.Minute))); err != nil {
+		t.Fatalf("SaveTaskRun(run-1): %v", err)
+	}
+
+	run2 := newTestTaskRun("run-2")
+	run2.Task.ID = "task-2"
+	run2.Steps = []domain.StepRun{
+		{ID: "step-run-2", RunID: "run-2", StepID: "implement", Status: domain.StepPending},
+	}
+	if err := store.CreateTaskRun(ctx, run2, newTestEvent("event-3", run2.ID, "run_created", run2.CreatedAt)); err != nil {
+		t.Fatalf("CreateTaskRun(run-2): %v", err)
+	}
+
+	if err := store.DeleteTaskRun(ctx, "run-1"); err != nil {
+		t.Fatalf("DeleteTaskRun(run-1) unexpected error: %v", err)
+	}
+
+	if _, err := store.GetTaskRun(ctx, "run-1"); !errors.Is(err, app.ErrTaskRunNotFound) {
+		t.Errorf("GetTaskRun(run-1) after delete error = %v, want ErrTaskRunNotFound", err)
+	}
+	events, err := store.TaskRunEvents(ctx, "run-1")
+	if err != nil {
+		t.Fatalf("TaskRunEvents(run-1): %v", err)
+	}
+	if len(events) != 0 {
+		t.Errorf("len(events) for deleted run = %d, want 0", len(events))
+	}
+
+	for _, table := range []struct {
+		query string
+		arg   any
+	}{
+		{"SELECT COUNT(*) FROM tasks WHERE id = ?", "task-1"},
+		{"SELECT COUNT(*) FROM task_runs WHERE id = ?", "run-1"},
+		{"SELECT COUNT(*) FROM step_runs WHERE task_run_id = ?", "run-1"},
+		{"SELECT COUNT(*) FROM events WHERE task_run_id = ?", "run-1"},
+	} {
+		var count int
+		if err := store.db.QueryRowContext(ctx, table.query, table.arg).Scan(&count); err != nil {
+			t.Fatalf("query %q: %v", table.query, err)
+		}
+		if count != 0 {
+			t.Errorf("query %q count = %d, want 0", table.query, count)
+		}
+	}
+
+	// Unrelated run-2 remains intact.
+	if _, err := store.GetTaskRun(ctx, "run-2"); err != nil {
+		t.Errorf("GetTaskRun(run-2) unexpected error: %v", err)
+	}
+
+	// Deleting a missing run returns ErrTaskRunNotFound.
+	if err := store.DeleteTaskRun(ctx, "run-1"); !errors.Is(err, app.ErrTaskRunNotFound) {
+		t.Errorf("DeleteTaskRun(missing) error = %v, want ErrTaskRunNotFound", err)
+	}
+}
+
 func newTestTaskRun(id string) domain.TaskRun {
 	createdAt := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	return domain.TaskRun{
