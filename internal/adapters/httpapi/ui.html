@@ -253,6 +253,30 @@ header.top {
   70%, 100% { box-shadow: 0 0 0 7px transparent; }
 }
 
+.notif-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.notif-toggle svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.notif-toggle.active {
+  border-color: color-mix(in srgb, var(--waiting-amber) 50%, var(--border));
+  color: #ffe29e;
+  background: color-mix(in srgb, var(--waiting-amber) 14%, var(--surface-2));
+}
+
 .spacer { flex: 1; }
 .tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -1000,6 +1024,13 @@ main {
   box-shadow: var(--shadow-lg);
   z-index: 30;
 }
+#toast.clickable {
+  cursor: pointer;
+  border-color: var(--waiting-amber);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--waiting-amber) 18%, var(--surface-3)), color-mix(in srgb, var(--waiting_for_user) 16%, var(--surface-3)));
+  color: #ffe29e;
+  font-weight: 600;
+}
 </style>
 </head>
 <body>
@@ -1018,6 +1049,14 @@ main {
   <button type="button" id="waiting-badge" class="notif-badge" title="Filter runs waiting for your input">
     <span class="notif-dot"></span>
     <span id="waiting-badge-text">0 waiting</span>
+  </button>
+
+  <button type="button" id="desktop-notif-btn" class="notif-toggle" title="Toggle desktop notifications for waiting runs" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+    </svg>
+    <span id="desktop-notif-text">Enable Alerts</span>
   </button>
 
   <div class="spacer"></div>
@@ -1117,11 +1156,28 @@ main {
     { key: "cancelled",        label: "Cancelled" }
   ];
 
+  function loadDesktopNotifPref() {
+    try {
+      return localStorage.getItem("collie.desktopNotifications") !== "off";
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function saveDesktopNotifPref(enabled) {
+    try {
+      localStorage.setItem("collie.desktopNotifications", enabled ? "on" : "off");
+    } catch (_) {}
+  }
+
   const state = {
     runs: [],
     projects: [],
     workflows: [],
     eventsByRun: {},
+    runStatuses: new Map(),
+    hasLoadedRuns: false,
+    desktopNotifEnabled: loadDesktopNotifPref(),
     selectedRunId: null,
     viewMode: "board", // "board" | "swimlanes"
     projectFilter: "",
@@ -1211,12 +1267,97 @@ main {
   }
 
   let toastTimer = null;
-  function showToast(msg) {
+  let toastClickHandler = null;
+  function showToast(msg, opts = {}) {
     const el = document.getElementById("toast");
     el.textContent = msg;
+    if (typeof opts.onClick === "function") {
+      toastClickHandler = opts.onClick;
+      el.classList.add("clickable");
+    } else {
+      toastClickHandler = null;
+      el.classList.remove("clickable");
+    }
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+    const duration = opts.duration || 3200;
+    toastTimer = setTimeout(() => {
+      el.hidden = true;
+      el.classList.remove("clickable");
+      toastClickHandler = null;
+    }, duration);
+  }
+
+  document.getElementById("toast").addEventListener("click", () => {
+    if (typeof toastClickHandler === "function") {
+      const fn = toastClickHandler;
+      toastClickHandler = null;
+      const el = document.getElementById("toast");
+      el.hidden = true;
+      el.classList.remove("clickable");
+      clearTimeout(toastTimer);
+      fn();
+    }
+  });
+
+  function updateDesktopNotifButton() {
+    const btn = document.getElementById("desktop-notif-btn");
+    const textEl = document.getElementById("desktop-notif-text");
+    if (!btn || !textEl) return;
+    if (!("Notification" in window)) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    const perm = Notification.permission;
+    if (perm === "denied") {
+      textEl.textContent = "Alerts Blocked";
+      btn.disabled = true;
+      btn.classList.remove("active");
+      btn.title = "Browser desktop notifications are blocked for this origin";
+    } else if (perm === "default") {
+      textEl.textContent = "Enable Alerts";
+      btn.disabled = false;
+      btn.classList.remove("active");
+      btn.title = "Enable browser desktop notifications when a run waits for your input";
+    } else if (perm === "granted") {
+      btn.disabled = false;
+      if (state.desktopNotifEnabled) {
+        textEl.textContent = "Alerts On";
+        btn.classList.add("active");
+        btn.title = "Desktop notifications enabled (click to mute)";
+      } else {
+        textEl.textContent = "Alerts Off";
+        btn.classList.remove("active");
+        btn.title = "Desktop notifications muted (click to enable)";
+      }
+    }
+  }
+
+  function notifyRunWaiting(run) {
+    const sid = shortID(run.id);
+    const project = run.project || "project";
+    const rawTask = ((run.task && run.task.input) || "").replace(/\s+/g, " ").trim();
+    const taskSummary = rawTask.length > 90 ? rawTask.slice(0, 87) + "…" : (rawTask || "Waiting for your input");
+
+    showToast(`Run ${sid} (${project}) is waiting for your input — click to open`, {
+      duration: 6000,
+      onClick: () => selectRun(run.id)
+    });
+
+    if ("Notification" in window && Notification.permission === "granted" && state.desktopNotifEnabled) {
+      try {
+        const notif = new Notification(`Collie: ${project} waiting for input`, {
+          body: `${sid} — ${taskSummary}`,
+          tag: `collie-waiting-${run.id}`
+        });
+        notif.onclick = () => {
+          window.focus();
+          selectRun(run.id);
+          notif.close();
+        };
+      } catch (_) {}
+    }
   }
 
   function filteredRuns() {
@@ -1773,7 +1914,29 @@ main {
       }
 
       const [runs, projects, workflows, events] = await Promise.all(promises);
-      state.runs = Array.isArray(runs) ? runs : [];
+      const nextRuns = Array.isArray(runs) ? runs : [];
+
+      if (!state.hasLoadedRuns) {
+        nextRuns.forEach(r => {
+          if (r && r.id) state.runStatuses.set(r.id, r.status);
+        });
+        state.hasLoadedRuns = true;
+      } else {
+        const newlyWaiting = [];
+        const nextStatuses = new Map();
+        nextRuns.forEach(r => {
+          if (!r || !r.id) return;
+          const prevStatus = state.runStatuses.get(r.id);
+          if (r.status === "waiting_for_user" && prevStatus !== "waiting_for_user") {
+            newlyWaiting.push(r);
+          }
+          nextStatuses.set(r.id, r.status);
+        });
+        state.runStatuses = nextStatuses;
+        newlyWaiting.forEach(notifyRunWaiting);
+      }
+
+      state.runs = nextRuns;
       state.projects = Array.isArray(projects) ? projects : [];
       state.workflows = Array.isArray(workflows) ? workflows : [];
       if (selId && Array.isArray(events)) {
@@ -1822,6 +1985,28 @@ main {
     state.lastBoardSig = "";
     state.lastSwimlaneSig = "";
     renderAll();
+  });
+
+  document.getElementById("desktop-notif-btn").addEventListener("click", async () => {
+    if (!("Notification" in window)) return;
+    if (Notification.permission === "default") {
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm === "granted") {
+          state.desktopNotifEnabled = true;
+          saveDesktopNotifPref(true);
+          showToast("Desktop notifications enabled");
+        } else {
+          showToast("Desktop notifications not granted");
+        }
+      } catch (_) {}
+      updateDesktopNotifButton();
+    } else if (Notification.permission === "granted") {
+      state.desktopNotifEnabled = !state.desktopNotifEnabled;
+      saveDesktopNotifPref(state.desktopNotifEnabled);
+      updateDesktopNotifButton();
+      showToast(state.desktopNotifEnabled ? "Desktop notifications enabled" : "Desktop notifications muted");
+    }
   });
 
   document.getElementById("project-filter").addEventListener("change", (e) => {
@@ -1965,6 +2150,7 @@ main {
   });
 
   // Start initial fetch + 2-second polling loop
+  updateDesktopNotifButton();
   pollAll();
   setInterval(pollAll, 2000);
 })();

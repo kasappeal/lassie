@@ -330,7 +330,7 @@ func TestServerRoutes(t *testing.T) {
 			t.Errorf("GET / Content-Type = %q, want %q", got, "text/html; charset=utf-8")
 		}
 		body := recorder.Body.String()
-		for _, want := range []string{"<!doctype html>", "<title>Collie</title>", "/v1/runs"} {
+		for _, want := range []string{"<!doctype html>", "<title>Collie</title>", "/v1/runs", `id="desktop-notif-btn"`, "notifyRunWaiting", "collie-waiting-"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body missing %q", want)
 			}
