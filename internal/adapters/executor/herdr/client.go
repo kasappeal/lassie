@@ -106,7 +106,8 @@ func (c Client) findWorkspace(ctx context.Context, runner CommandRunner, label s
 	return "", nil
 }
 
-// rootPane finds the pane of the workspace's first tab.
+// rootPane finds the pane of the workspace's first tab, or returns an empty
+// string if the first tab is no longer open.
 func (c Client) rootPane(ctx context.Context, runner CommandRunner, workspaceID string) (string, error) {
 	output, err := runner.Output(ctx, "pane", "list", "--workspace", workspaceID)
 	if err != nil {
@@ -122,7 +123,7 @@ func (c Client) rootPane(ctx context.Context, runner CommandRunner, workspaceID 
 			return pane.PaneID, nil
 		}
 	}
-	return "", fmt.Errorf("workspace %q has no pane in its first tab", workspaceID)
+	return "", nil
 }
 
 // PaneAvailable reports whether the pane hosts no live agent, so a shell

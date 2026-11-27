@@ -54,7 +54,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Workspace** — the Herdr workspace for one project (`collie/<project>`), found by label or created on demand. Home of the coordinator and the workers.
 
-**Root pane** — the first tab's pane of a workspace: the coordinator's desk. Occupied panes make replacements open their own tab instead.
+**Root pane** — the first tab's pane of a workspace: the coordinator's desk. When it is occupied or the first tab has been closed, coordinators open their own tab instead.
 
 **Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach.
 
