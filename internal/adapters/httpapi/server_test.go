@@ -371,6 +371,14 @@ func TestServerRoutes(t *testing.T) {
 				t.Errorf("GET / body missing %q", want)
 			}
 		}
+		for _, unexpected := range []string{
+			"Control Plane",
+			"brand-sub",
+		} {
+			if strings.Contains(body, unexpected) {
+				t.Errorf("GET / body unexpectedly contains %q", unexpected)
+			}
+		}
 
 		t.Run("findLatestNeedsUserEvent ignores answered wait events and resolves run_recovered", func(t *testing.T) {
 			fnSource, err := extractJSFunction(body, "findLatestNeedsUserEvent")
