@@ -487,26 +487,27 @@ main {
   align-items: center;
   gap: 0;
   flex-wrap: wrap;
-  row-gap: 4px;
+  row-gap: 8px;
+  padding: 3px 2px;
 }
+/* GitLab-style pipeline nodes: a status-coloured circle with a soft halo and
+   no inner glyph; the connector between two nodes stays neutral. */
 .step-dot {
-  width: 9px;
-  height: 9px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--c, var(--faint));
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c) 45%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--faint)) 24%, transparent);
   display: inline-block;
   flex: none;
 }
 .step-link {
-  width: 10px;
-  height: 1.5px;
+  width: 16px;
+  height: 2px;
   background: var(--edge);
   display: inline-block;
   flex: none;
 }
-.step-link.done { background: var(--succeeded); }
-.step-link.active { background: var(--running); }
 .rel-time {
   font-size: 11px;
   color: var(--faint);
