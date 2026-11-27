@@ -1166,3 +1166,111 @@ func TestSelectWorkflowRenamesRunWorkspace(t *testing.T) {
 		}
 	})
 }
+
+type fakeWorkspaceCloser struct {
+	closed []string
+	err    error
+}
+
+func (f *fakeWorkspaceCloser) CloseRunWorkspace(_ context.Context, run domain.TaskRun) error {
+	f.closed = append(f.closed, run.ID)
+	return f.err
+}
+
+type fakeDeleteGit struct {
+	removed []struct {
+		projectPath  string
+		runID        string
+		worktreesDir string
+	}
+	err error
+}
+
+func (f *fakeDeleteGit) Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error) {
+	return domain.GitInfo{}, nil
+}
+
+func (f *fakeDeleteGit) GetWorktree(ctx context.Context, runID, worktreesDir string) (domain.WorktreeInfo, error) {
+	return domain.WorktreeInfo{}, nil
+}
+
+func (f *fakeDeleteGit) CreateWorktree(ctx context.Context, projectPath, baseCommit, runID, worktreesDir string) (domain.WorktreeInfo, error) {
+	return domain.WorktreeInfo{}, nil
+}
+
+func (f *fakeDeleteGit) RemoveWorktree(ctx context.Context, projectPath, runID, worktreesDir string) error {
+	f.removed = append(f.removed, struct {
+		projectPath  string
+		runID        string
+		worktreesDir string
+	}{projectPath: projectPath, runID: runID, worktreesDir: worktreesDir})
+	return f.err
+}
+
+func TestCoordinatorDelete(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("rejects active runs with ErrRunNotSettled", func(t *testing.T) {
+		for _, status := range []domain.RunStatus{domain.RunQueued, domain.RunRunning, domain.RunWaitingForUser} {
+			t.Run(string(status), func(t *testing.T) {
+				dir := t.TempDir()
+				svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig(nil), nil, nil)
+				storeRunningRun(t, store, status)
+
+				err := svc.Delete(ctx, "run-1")
+				if !errors.Is(err, app.ErrRunNotSettled) {
+					t.Fatalf("Delete() error = %v, want ErrRunNotSettled", err)
+				}
+				if _, err := store.GetTaskRun(ctx, "run-1"); err != nil {
+					t.Errorf("run should remain in storage after rejected delete: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("returns ErrTaskRunNotFound for unknown run", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig(nil), nil, nil)
+		if err := svc.Delete(ctx, "missing-run"); !errors.Is(err, app.ErrTaskRunNotFound) {
+			t.Fatalf("Delete(missing) error = %v, want ErrTaskRunNotFound", err)
+		}
+	})
+
+	t.Run("deletes settled run, closes workspace, removes worktree and artifacts, and supports slug/prefix lookup", func(t *testing.T) {
+		for _, status := range []domain.RunStatus{domain.RunSucceeded, domain.RunFailed, domain.RunCancelled} {
+			t.Run(string(status), func(t *testing.T) {
+				dir := t.TempDir()
+				svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig(nil), nil, nil)
+				closer := &fakeWorkspaceCloser{}
+				gitFake := &fakeDeleteGit{}
+				worktreesDir := filepath.Join(dir, "worktrees")
+				svc.WorkspaceCloser = closer
+				svc.Git = gitFake
+				svc.Worktrees = worktreesDir
+
+				run := storeRunningRun(t, store, status)
+				if err := app.WriteResultArtifact(filepath.Join(dir, "artifacts"), run.ID, "implement", "succeeded", "ok"); err != nil {
+					t.Fatalf("WriteResultArtifact(): %v", err)
+				}
+
+				// Resolve by slug ("fix-the-validation-error") to verify flexible lookup in Delete.
+				if err := svc.Delete(ctx, "fix-the-validation-error"); err != nil {
+					t.Fatalf("Delete() unexpected error: %v", err)
+				}
+
+				if len(closer.closed) != 1 || closer.closed[0] != "run-1" {
+					t.Errorf("closed workspaces = %v, want [run-1]", closer.closed)
+				}
+				if len(gitFake.removed) != 1 || gitFake.removed[0].runID != "run-1" || gitFake.removed[0].projectPath != "/project" || gitFake.removed[0].worktreesDir != worktreesDir {
+					t.Errorf("git removed = %+v, want projectPath=/project runID=run-1 worktreesDir=%s", gitFake.removed, worktreesDir)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "artifacts", "run-1")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("artifacts directory still exists after Delete")
+				}
+				if _, err := store.GetTaskRun(ctx, "run-1"); !errors.Is(err, app.ErrTaskRunNotFound) {
+					t.Errorf("GetTaskRun(run-1) after Delete error = %v, want ErrTaskRunNotFound", err)
+				}
+			})
+		}
+	})
+}

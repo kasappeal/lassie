@@ -359,6 +359,42 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 	return nil
 }
 
+// DeleteTaskRun removes a run and its dependent events, step runs, and task in
+// child-to-parent order within a single transaction.
+func (s *Store) DeleteTaskRun(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete task run: %w", err)
+	}
+	defer tx.Rollback()
+
+	var taskID string
+	if err := tx.QueryRowContext(ctx, "SELECT task_id FROM task_runs WHERE id = ?", id).Scan(&taskID); err != nil {
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("%w: %s", app.ErrTaskRunNotFound, id)
+		}
+		return fmt.Errorf("lookup task for run %q: %w", id, err)
+	}
+
+	if _, err := tx.ExecContext(ctx, "DELETE FROM events WHERE task_run_id = ?", id); err != nil {
+		return fmt.Errorf("delete events for run %q: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM step_runs WHERE task_run_id = ?", id); err != nil {
+		return fmt.Errorf("delete step runs for run %q: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM task_runs WHERE id = ?", id); err != nil {
+		return fmt.Errorf("delete task run %q: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM tasks WHERE id = ?", taskID); err != nil {
+		return fmt.Errorf("delete task %q for run %q: %w", taskID, id, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete task run: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.Event, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, type, data, created_at
 		FROM events WHERE task_run_id = ? ORDER BY created_at, rowid`, taskRunID)

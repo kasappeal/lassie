@@ -46,6 +46,8 @@ type fakeCoordinator struct {
 	answerErr      error
 	cancelled      []string
 	cancelErr      error
+	deleted        []string
+	deleteErr      error
 }
 
 type reportCall struct {
@@ -65,6 +67,11 @@ type userRequestCall struct {
 func (f *fakeCoordinator) Cancel(ctx context.Context, runID string) error {
 	f.cancelled = append(f.cancelled, runID)
 	return f.cancelErr
+}
+
+func (f *fakeCoordinator) Delete(ctx context.Context, runID string) error {
+	f.deleted = append(f.deleted, runID)
+	return f.deleteErr
 }
 
 func (f *fakeCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, reason string, title ...string) error {
@@ -193,6 +200,23 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		}
 	})
 
+	t.Run("delete run calls coordinator and returns deleted status", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodDelete, "/v1/runs/run-1", nil)
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK || len(coordinator.deleted) != 1 || coordinator.deleted[0] != "run-1" {
+			t.Fatalf("status = %d body %s deleted = %v", recorder.Code, recorder.Body.String(), coordinator.deleted)
+		}
+		var body map[string]string
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode delete response: %v", err)
+		}
+		if body["status"] != "deleted" {
+			t.Errorf("status = %q, want deleted", body["status"])
+		}
+	})
+
 	t.Run("a command step start carries the outcome", func(t *testing.T) {
 		coordinator.startCommand = true
 		coordinator.commandExit = 0
@@ -241,6 +265,7 @@ func TestCoordinatorEndpoints(t *testing.T) {
 			{fmt.Errorf("%w: gone", app.ErrStepNotFound), http.StatusNotFound},
 			{fmt.Errorf("%w: busy", app.ErrRunNotRunning), http.StatusConflict},
 			{fmt.Errorf("%w: busy", app.ErrRunNotWaiting), http.StatusConflict},
+			{fmt.Errorf("%w: busy", app.ErrRunNotSettled), http.StatusConflict},
 			{fmt.Errorf("%w: busy", app.ErrWorkflowAlreadySelected), http.StatusConflict},
 			{fmt.Errorf("%w: busy", app.ErrWorkflowNotAllowed), http.StatusConflict},
 			{fmt.Errorf("%w: busy", app.ErrStepNotPending), http.StatusConflict},

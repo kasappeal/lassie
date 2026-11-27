@@ -45,6 +45,10 @@ The append-only event history, ordered: every transition, spawn, triage decision
 
 Stop a `queued`, `running`, or `waiting_for_user` run. Records `run_cancelled`, frees capacity; a coordinator mid-turn observes it on its next reload. `409` when the run is already settled.
 
+### `DELETE /v1/runs/{id}`
+
+Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `collie/<run-id>` branch, artifacts directory, and Herdr workspace. Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
+
 ## Coordinator contract
 
 One verb per contract operation (see [architecture](architecture.md) for the full contract). Each is validated against the state machine and recorded as exactly one event; an illegal call never silently passes.
@@ -121,4 +125,4 @@ Registered workflow names.
 
 ### `GET /`
 
-Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live Kanban board, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, plus an event ledger timeline. Typically accessed in a browser via `collie ui`.
+Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live Kanban board, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, cancelling active runs and deleting settled runs, plus an event ledger timeline. Typically accessed in a browser via `collie ui`.

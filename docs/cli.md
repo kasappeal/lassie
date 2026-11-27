@@ -69,7 +69,7 @@ Without `--json`, prints one tab-separated line per run: `<id>\t<status>\t<proje
 
 ### `collie status <run-id> [--json]`
 
-The run header (state, project, workflow, title, slug) and the per-step table (state, error, result summary), plus the run's execution metadata (session identifiers, settings). Any command accepting `<run-id>` (`status`, `events`, `attach`, `answer`, `cancel`) accepts the full run ID, the task slug (matching the newest run with that slug), or a unique run ID prefix of at least 6 characters.
+The run header (state, project, workflow, title, slug) and the per-step table (state, error, result summary), plus the run's execution metadata (session identifiers, settings). Any command accepting `<run-id>` (`status`, `events`, `attach`, `answer`, `cancel`, `delete`) accepts the full run ID, the task slug (matching the newest run with that slug), or a unique run ID prefix of at least 6 characters.
 
 ### `collie events <run-id> [--json]`
 
@@ -89,6 +89,10 @@ Delivers your reply to a **coordinated** run in `waiting_for_user`. The reply tr
 ### `collie cancel <run-id>`
 
 Stops a `queued`, `running`, or `waiting_for_user` run. The state change and a `run_cancelled` event are recorded immediately and capacity is freed; a coordinator still mid-turn observes the cancellation when its supervision reloads the run. Worker sessions it spawned stay open in Herdr for you to close deliberately.
+
+### `collie delete <run-id>`
+
+Removes a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `collie/<run-id>` branch, artifacts directory, and Herdr workspace. Active runs (`queued`, `running`, `waiting_for_user`) are rejected with a conflict — cancel or settle them first.
 
 ## Catalog
 

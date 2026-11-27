@@ -374,6 +374,8 @@ func TestServerRoutes(t *testing.T) {
 			"restart_interrupted",
 			"Resume Run",
 			`id="waiting-resume-btn"`,
+			"Delete Run",
+			`id="drawer-delete-btn"`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body missing %q", want)

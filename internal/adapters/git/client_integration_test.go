@@ -281,6 +281,36 @@ func TestCreateWorktreeWithRealGit(t *testing.T) {
 			t.Fatalf("GetWorktree() error = %v, want ErrWorktreeNotFound", err)
 		}
 	})
+
+	t.Run("removes worktree directory and branch even with uncommitted changes", func(t *testing.T) {
+		repo := initRepo(t)
+		sha := commitAll(t, repo, "initial commit")
+		worktrees := t.TempDir()
+
+		info, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", worktrees)
+		if err != nil {
+			t.Fatalf("CreateWorktree() unexpected error: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(info.Path, "dirty.txt"), []byte("uncommitted"), 0o600); err != nil {
+			t.Fatalf("write dirty file: %v", err)
+		}
+
+		if err := git.NewClient().RemoveWorktree(ctx, repo, "run-1", worktrees); err != nil {
+			t.Fatalf("RemoveWorktree() unexpected error: %v", err)
+		}
+		if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("worktree directory %q still exists", info.Path)
+		}
+		branches := run(t, repo, "branch", "--list", "collie/run-1")
+		if branches != "" {
+			t.Errorf("branch collie/run-1 still exists: %q", branches)
+		}
+
+		// Calling RemoveWorktree a second time is idempotent.
+		if err := git.NewClient().RemoveWorktree(ctx, repo, "run-1", worktrees); err != nil {
+			t.Fatalf("second RemoveWorktree() unexpected error: %v", err)
+		}
+	})
 }
 
 func run(t *testing.T, dir string, args ...string) string {

@@ -1198,3 +1198,35 @@ func TestRenameRunWorkspace(t *testing.T) {
 		t.Errorf("rename args = %q, want the dog-prefixed run title", got)
 	}
 }
+
+func TestCloseRunWorkspace(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	run := newExecutorRun(t, store, nil)
+	run.Metadata = map[string]string{"workspace_id": "w5B"}
+
+	runner := &fakeRunner{responses: []response{{output: `{"id":"x","result":{"type":"ok"}}`}}}
+	executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "collie")
+
+	if err := executor.CloseRunWorkspace(ctx, run); err != nil {
+		t.Fatalf("CloseRunWorkspace() unexpected error: %v", err)
+	}
+	if len(runner.calls) != 1 || strings.Join(runner.calls[0].args, " ") != "workspace close w5B" {
+		t.Errorf("close args = %+v, want workspace close w5B", runner.calls)
+	}
+
+	// No-op when workspace_id is empty.
+	run.Metadata = map[string]string{}
+	if err := executor.CloseRunWorkspace(ctx, run); err != nil {
+		t.Fatalf("CloseRunWorkspace() without workspace_id unexpected error: %v", err)
+	}
+	if len(runner.calls) != 1 {
+		t.Errorf("calls = %d, want 1", len(runner.calls))
+	}
+}

@@ -26,7 +26,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Task** — the text the developer submits with `collie run` (`task.input`, rendered into step prompts as `{{ task.input }}`), paired with a concise human-readable **title** (`task.title`, up to 60 characters) and a lowercase kebab-case **slug** (`task.slug`, up to 40 characters). Collie derives the initial title and slug deterministically from the task input (unless `--title` is passed on submission), and the coordinator can refine both during workflow triage.
 
-**Run** — one execution of a task through a workflow: the primary object with an ID (addressable in the CLI and API by exact ID, task slug, or a unique ID prefix of at least 6 characters), states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history.
+**Run** — one execution of a task through a workflow: the primary object with an ID (addressable in the CLI and API by exact ID, task slug, or a unique ID prefix of at least 6 characters), states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history. Settled runs (`succeeded`, `failed`, `cancelled`) and their worktrees, artifacts, and workspaces can be removed with `collie delete`.
 
 **Snapshot** — the immutable copy of a workflow taken when a run is created, including prompt files. Later edits affect only new runs.
 

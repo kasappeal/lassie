@@ -448,6 +448,95 @@ func TestRunCoordinatorReportStepRewindValidation(t *testing.T) {
 	}
 }
 
+type fakeClientCoordinator struct {
+	deleted   []string
+	deleteErr error
+}
+
+func (f *fakeClientCoordinator) Cancel(ctx context.Context, runID string) error { return nil }
+func (f *fakeClientCoordinator) Delete(ctx context.Context, runID string) error {
+	f.deleted = append(f.deleted, runID)
+	return f.deleteErr
+}
+func (f *fakeClientCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, reason string, title ...string) error {
+	return nil
+}
+func (f *fakeClientCoordinator) StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error) {
+	return app.StepStart{}, nil
+}
+func (f *fakeClientCoordinator) WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error) {
+	return app.WaitOutcome{}, nil
+}
+func (f *fakeClientCoordinator) ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error {
+	return nil
+}
+func (f *fakeClientCoordinator) RequestUser(ctx context.Context, runID, question, stepID string) error {
+	return nil
+}
+func (f *fakeClientCoordinator) Answer(ctx context.Context, runID, answer string) error {
+	return nil
+}
+
+func TestRunDeleteCommand(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "collie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+
+	coordinator := &fakeClientCoordinator{}
+	projects := domain.Config{
+		Version: 1,
+		Projects: map[string]domain.Project{
+			"collie": {Name: "collie", Path: "/project"},
+		},
+	}
+	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, coordinator)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+	paths := runtimePaths{socket: socket}
+
+	t.Run("deletes a settled run and prints confirmation", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := runDeleteCommand(paths, []string{"run-1"}); err != nil {
+				t.Fatalf("runDeleteCommand() unexpected error: %v", err)
+			}
+		})
+
+		if output != "run run-1 deleted\n" {
+			t.Errorf("stdout = %q, want %q", output, "run run-1 deleted\n")
+		}
+		if len(coordinator.deleted) != 1 || coordinator.deleted[0] != "run-1" {
+			t.Errorf("deleted = %v, want [run-1]", coordinator.deleted)
+		}
+	})
+
+	t.Run("reports error when run is not settled", func(t *testing.T) {
+		coordinator.deleteErr = fmt.Errorf("%w: run run-2 is \"running\"", app.ErrRunNotSettled)
+		defer func() { coordinator.deleteErr = nil }()
+
+		err := runDeleteCommand(paths, []string{"run-2"})
+		if err == nil || !strings.Contains(err.Error(), "delete failed (status 409)") {
+			t.Fatalf("runDeleteCommand() error = %v, want 409 conflict error", err)
+		}
+	})
+
+	t.Run("rejects missing or extra arguments with usage error", func(t *testing.T) {
+		if err := runDeleteCommand(paths, nil); err == nil || err.Error() != "usage: collie delete <run-id>" {
+			t.Fatalf("runDeleteCommand(nil) error = %v, want usage error", err)
+		}
+		if err := runDeleteCommand(paths, []string{"a", "b"}); err == nil || err.Error() != "usage: collie delete <run-id>" {
+			t.Fatalf("runDeleteCommand(a, b) error = %v, want usage error", err)
+		}
+	})
+}
+
 func TestRunUICommand(t *testing.T) {
 	t.Run("fails cleanly when the socket is down", func(t *testing.T) {
 		paths := runtimePaths{socket: filepath.Join(t.TempDir(), "missing.sock")}

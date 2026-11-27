@@ -150,6 +150,37 @@ func TestRenameWorkspaceAndTab(t *testing.T) {
 	}
 }
 
+func TestCloseWorkspace(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("closes a workspace by ID", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{output: `{"id":"cli:workspace:close","result":{"type":"ok"}}`}}}
+		if err := herdr.NewClient(runner).CloseWorkspace(ctx, "w52"); err != nil {
+			t.Fatalf("CloseWorkspace() unexpected error: %v", err)
+		}
+		if len(runner.calls) != 1 || strings.Join(runner.calls[0].args, " ") != "workspace close w52" {
+			t.Errorf("calls = %+v, want workspace close w52", runner.calls)
+		}
+	})
+
+	t.Run("tolerates already closed workspace", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{err: errors.New("herdr workspace close w52: workspace_not_found: workspace 'w52' not found")}}}
+		if err := herdr.NewClient(runner).CloseWorkspace(ctx, "w52"); err != nil {
+			t.Fatalf("CloseWorkspace() unexpected error for missing workspace: %v", err)
+		}
+	})
+
+	t.Run("returns nil without calling herdr when workspace ID is empty", func(t *testing.T) {
+		runner := &fakeRunner{}
+		if err := herdr.NewClient(runner).CloseWorkspace(ctx, ""); err != nil {
+			t.Fatalf("CloseWorkspace() unexpected error: %v", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("calls = %d, want 0", len(runner.calls))
+		}
+	})
+}
+
 func TestCreateTab(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{responses: []response{{

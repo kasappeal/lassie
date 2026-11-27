@@ -38,6 +38,7 @@ Runs:
   attach <run-id> [--takeover]   step into the run's agent session
   answer <run-id> <reply...>     resume a waiting coordinated run
   cancel <run-id>                stop a queued, running, or waiting run
+  delete <run-id>                remove a settled run and its worktree/artifacts
 
 Catalog:
   projects [--json]              registered projects
@@ -94,6 +95,8 @@ func dispatch(args []string) error {
 		return runAnswerCommand(paths, rest)
 	case "cancel":
 		return runCancelCommand(paths, rest)
+	case "delete":
+		return runDeleteCommand(paths, rest)
 	case "coordinator":
 		return runCoordinatorCommand(paths, rest)
 	default:

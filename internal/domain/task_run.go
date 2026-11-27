@@ -201,6 +201,16 @@ type Execution struct {
 	Status    ExecutionStatus
 }
 
+// IsFinal reports whether the run has reached a settled terminal state.
+func (s RunStatus) IsFinal() bool {
+	switch s {
+	case RunSucceeded, RunFailed, RunCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
 // TransitionTo changes the run status when the lifecycle allows the change.
 func (r *TaskRun) TransitionTo(next RunStatus) error {
 	if !validRunTransition(r.Status, next) {

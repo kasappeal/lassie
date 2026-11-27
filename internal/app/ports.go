@@ -24,6 +24,7 @@ var ErrWorkflowNotSelected = errors.New("run has no workflow selected yet")
 var ErrStepNotPending = errors.New("step is not pending")
 var ErrStepNotRunning = errors.New("step is not running")
 var ErrInvalidRewindTarget = errors.New("invalid rewind target")
+var ErrRunNotSettled = errors.New("run is not in a settled state")
 
 type TaskRunRepository interface {
 	CreateTaskRun(context.Context, domain.TaskRun, domain.Event) error
@@ -34,6 +35,7 @@ type TaskRunRepository interface {
 	StartTaskRun(context.Context, domain.TaskRun) (domain.TaskRun, error)
 	GetTaskRun(context.Context, string) (domain.TaskRun, error)
 	SaveTaskRun(context.Context, domain.TaskRun, domain.Event) error
+	DeleteTaskRun(context.Context, string) error
 	TaskRunEvents(context.Context, string) ([]domain.Event, error)
 	HasActiveTaskRun(context.Context, string) (bool, error)
 	ListTaskRuns(context.Context) ([]domain.TaskRun, error)
@@ -47,6 +49,7 @@ type Git interface {
 	Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error)
 	GetWorktree(ctx context.Context, runID, worktreesDir string) (domain.WorktreeInfo, error)
 	CreateWorktree(ctx context.Context, projectPath, baseCommit, runID, worktreesDir string) (domain.WorktreeInfo, error)
+	RemoveWorktree(ctx context.Context, projectPath, runID, worktreesDir string) error
 }
 
 // WorkflowSource resolves named workflows into immutable snapshots for new
@@ -112,4 +115,10 @@ type StepWatcher interface {
 // the task title. Display-only: the run never waits on it.
 type RunWorkspaceNamer interface {
 	RenameRunWorkspace(ctx context.Context, run domain.TaskRun) error
+}
+
+// RunWorkspaceCloser closes a settled run's execution workspace when the run
+// is deleted.
+type RunWorkspaceCloser interface {
+	CloseRunWorkspace(ctx context.Context, run domain.TaskRun) error
 }

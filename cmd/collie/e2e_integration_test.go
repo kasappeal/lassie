@@ -123,6 +123,17 @@ func TestMilestoneThreeServiceEndToEnd(t *testing.T) {
 		if fmt.Sprint(types) != "[run_created run_started run_failed]" {
 			t.Errorf("event order = %v, want run_created run_started run_failed", types)
 		}
+
+		// Delete the settled run and verify it and its artifacts are removed.
+		if err := runDeleteCommand(paths, []string{run.ID}); err != nil {
+			t.Fatalf("runDeleteCommand(): %v", err)
+		}
+		if _, err := fetchRun(paths, run.ID); err == nil {
+			t.Errorf("fetchRun() after delete succeeded, want not found")
+		}
+		if _, err := os.Stat(filepath.Join(paths.artifacts, run.ID)); !os.IsNotExist(err) {
+			t.Errorf("artifacts directory still exists after delete: %v", err)
+		}
 	})
 
 	t.Run("drafts interrupted runs into waiting on restart and rejects a second run", func(t *testing.T) {
