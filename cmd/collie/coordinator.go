@@ -28,6 +28,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	prompt := flags.String("prompt", "", "briefing for the step agent")
 	status := flags.String("status", "", "succeeded or failed")
 	summary := flags.String("summary", "", "what happened")
+	rewindTo := flags.String("rewind-to", "", "rewind to this step id on failure")
 	question := flags.String("question", "", "what you need from the user")
 	if err := flags.Parse(rest); err != nil {
 		return err
@@ -84,10 +85,17 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		return nil
 	case "report-step":
 		if *step == "" || *status == "" {
-			return fmt.Errorf(`usage: collie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--run <id>]`)
+			return fmt.Errorf(`usage: collie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--rewind-to <step-id>] [--run <id>]`)
+		}
+		if *rewindTo != "" && *status != "failed" {
+			return fmt.Errorf("--rewind-to is only valid when --status is failed")
+		}
+		body := map[string]string{"status": *status, "summary": *summary}
+		if *rewindTo != "" {
+			body["rewind_to"] = *rewindTo
 		}
 		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/steps/"+*step+"/report",
-			map[string]string{"status": *status, "summary": *summary}, &map[string]any{})
+			body, &map[string]any{})
 		if err != nil {
 			return err
 		}

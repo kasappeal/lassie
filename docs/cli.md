@@ -83,11 +83,11 @@ Available workflows: name and description.
 collie coordinator select-workflow --workflow <name> [--reason "..."] [--run <id>]
 collie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]
 collie coordinator wait-step --step <id> [--run <id>]
-collie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--run <id>]
+collie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--rewind-to <step-id>] [--run <id>]
 collie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]
 ```
 
-The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$COLLIE_RUN_ID`, which coordinator sessions carry. `wait-step` is a long poll that blocks until the step's agent settles and prints its state. You normally never type these — but they are the same API, useful for debugging a live run.
+The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$COLLIE_RUN_ID`, which coordinator sessions carry. `wait-step` is a long poll that blocks until the step's agent settles and prints its state. `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker. You normally never type these — but they are the same API, useful for debugging a live run.
 
 ## Global flags and conventions
 

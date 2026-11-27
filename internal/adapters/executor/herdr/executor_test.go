@@ -521,6 +521,36 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 	})
 
+	t.Run("StartStepAgent suffixes the agent name on rewound attempts", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.BaseCommit = "abc"
+		run.Steps = []domain.StepRun{
+			{ID: "step-1", RunID: run.ID, StepID: "implement", Status: domain.StepRunning, Attempts: 2},
+		}
+
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
+			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+
+		session, err := executor.StartStepAgent(ctx, run, "implement")
+		if err != nil {
+			t.Fatalf("StartStepAgent() unexpected error: %v", err)
+		}
+		if session.AgentName != "collie-run1-implement-a2" {
+			t.Errorf("session.AgentName = %q, want collie-run1-implement-a2", session.AgentName)
+		}
+	})
+
 	t.Run("StartStepAgent launches the agent with the step's settings", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))

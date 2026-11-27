@@ -243,6 +243,7 @@ type stepResponse struct {
 	ID            string `json:"id"`
 	StepID        string `json:"step_id"`
 	Status        string `json:"status"`
+	Attempts      int    `json:"attempts,omitempty"`
 	ResultSummary string `json:"result_summary,omitempty"`
 	Error         string `json:"error,omitempty"`
 }
@@ -254,6 +255,7 @@ func runResponseFrom(run domain.TaskRun) runResponse {
 			ID:            step.ID,
 			StepID:        step.StepID,
 			Status:        string(step.Status),
+			Attempts:      step.Attempts,
 			ResultSummary: step.ResultSummary,
 			Error:         step.Error,
 		})

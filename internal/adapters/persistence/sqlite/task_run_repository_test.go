@@ -38,6 +38,7 @@ func TestTaskRunRepositoryRoundTrip(t *testing.T) {
 	if err := run.Steps[0].TransitionTo(domain.StepWaitingForUser); err != nil {
 		t.Fatal(err)
 	}
+	run.Steps[0].Attempts = 2
 	waitingEvent := newTestEvent("event-2", run.ID, "run_waiting", run.CreatedAt.Add(time.Minute))
 	if err := store.SaveTaskRun(ctx, run, waitingEvent); err != nil {
 		store.Close()
@@ -75,8 +76,8 @@ func TestTaskRunRepositoryRoundTrip(t *testing.T) {
 	if !stored.CreatedAt.Equal(run.CreatedAt) || !stored.Task.CreatedAt.Equal(run.Task.CreatedAt) {
 		t.Error("stored timestamps do not match original timestamps")
 	}
-	if len(stored.Steps) != 1 || stored.Steps[0].Status != domain.StepWaitingForUser {
-		t.Errorf("stored steps = %+v, want one waiting step", stored.Steps)
+	if len(stored.Steps) != 1 || stored.Steps[0].Status != domain.StepWaitingForUser || stored.Steps[0].Attempts != 2 {
+		t.Errorf("stored steps = %+v, want one waiting step with 2 attempts", stored.Steps)
 	}
 	if stored.Workflow.Steps[0].Prompt != "Fix {{ task.input }}" {
 		t.Errorf("snapshot prompt = %q, want original prompt", stored.Workflow.Steps[0].Prompt)

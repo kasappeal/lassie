@@ -16,7 +16,7 @@ type RunCoordinatorAPI interface {
 	SelectWorkflow(ctx context.Context, runID, workflow, reason string) error
 	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error)
 	WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error)
-	ReportStep(ctx context.Context, runID, stepID, status, summary string) error
+	ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error
 	RequestUser(ctx context.Context, runID, question, stepID string) error
 	Answer(ctx context.Context, runID, answer string) error
 }
@@ -99,8 +99,9 @@ func (s *Server) handleStartStep(w http.ResponseWriter, r *http.Request) {
 }
 
 type reportStepRequest struct {
-	Status  string `json:"status"`
-	Summary string `json:"summary"`
+	Status   string `json:"status"`
+	Summary  string `json:"summary"`
+	RewindTo string `json:"rewind_to"`
 }
 
 func (s *Server) handleReportStep(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +113,7 @@ func (s *Server) handleReportStep(w http.ResponseWriter, r *http.Request) {
 		writeMessage(w, http.StatusBadRequest, "decode request: "+err.Error())
 		return
 	}
-	if err := s.coordinator.ReportStep(r.Context(), r.PathValue("id"), r.PathValue("step"), body.Status, body.Summary); err != nil {
+	if err := s.coordinator.ReportStep(r.Context(), r.PathValue("id"), r.PathValue("step"), body.Status, body.Summary, body.RewindTo); err != nil {
 		writeCoordinatorError(w, err)
 		return
 	}
@@ -179,7 +180,8 @@ func writeCoordinatorError(w http.ResponseWriter, err error) {
 		errors.Is(err, app.ErrWorkflowAlreadySelected), errors.Is(err, app.ErrWorkflowNotAllowed),
 		errors.Is(err, app.ErrStepNotPending), errors.Is(err, app.ErrStepNotRunning):
 		writeError(w, http.StatusConflict, err)
-	case errors.Is(err, app.ErrWorkflowUndescribed), errors.Is(err, app.ErrWorkflowNotSelected):
+	case errors.Is(err, app.ErrWorkflowUndescribed), errors.Is(err, app.ErrWorkflowNotSelected),
+		errors.Is(err, app.ErrInvalidRewindTarget):
 		writeError(w, http.StatusBadRequest, err)
 	default:
 		writeError(w, http.StatusInternalServerError, err)

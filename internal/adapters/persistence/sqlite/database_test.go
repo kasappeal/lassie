@@ -58,14 +58,14 @@ func TestOpenAppliesMigrationsOnce(t *testing.T) {
 
 		var count int
 		if err := store.db.QueryRowContext(ctx,
-			"SELECT COUNT(*) FROM schema_migrations WHERE version = 1",
+			"SELECT COUNT(*) FROM schema_migrations WHERE version IN (1, 2)",
 		).Scan(&count); err != nil {
 			store.Close()
 			t.Fatalf("count migrations: %v", err)
 		}
-		if count != 1 {
+		if count != 2 {
 			store.Close()
-			t.Fatalf("migration count = %d, want 1", count)
+			t.Fatalf("migration count = %d, want 2", count)
 		}
 		if err := store.Close(); err != nil {
 			t.Fatalf("Close() attempt %d: %v", attempt+1, err)

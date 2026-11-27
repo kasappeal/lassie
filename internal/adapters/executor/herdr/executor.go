@@ -422,7 +422,7 @@ func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string
 	}
 	text.WriteString("Steps:\n")
 	for _, step := range briefing.Steps {
-		fmt.Fprintf(&text, "- %s [%s]", step.ID, step.Status)
+		fmt.Fprintf(&text, "- %s [%s, attempts %d/%d]", step.ID, step.Status, step.Attempts, step.MaxAttempts)
 		if step.Summary != "" {
 			fmt.Fprintf(&text, " — %s", step.Summary)
 		}
@@ -489,11 +489,16 @@ func coordinatorAgentName(runID string, attempt int) string {
 	return "collie-" + digits
 }
 
-// stepAgentName derives the Herdr agent name for one step's worker.
-func stepAgentName(runID, stepID string) string {
+// stepAgentName derives the Herdr agent name for one step's worker; rewound
+// attempts get an attempt suffix so live previous worker tabs never collide.
+func stepAgentName(runID, stepID string, attempts int) string {
 	digits := strings.ReplaceAll(runID, "-", "")
 	if len(digits) > 20 {
 		digits = digits[:20]
+	}
+	attemptSuffix := ""
+	if attempts > 0 {
+		attemptSuffix = fmt.Sprintf("-a%d", attempts)
 	}
 	suffix := strings.Map(func(r rune) rune {
 		switch {
@@ -506,10 +511,22 @@ func stepAgentName(runID, stepID string) string {
 		}
 	}, stepID)
 	suffix = strings.Trim(suffix, "-")
-	for len("collie-"+digits+"-"+suffix) > 32 {
+	for len(suffix) > 0 && len("collie-"+digits+"-"+suffix+attemptSuffix) > 32 {
 		suffix = suffix[:len(suffix)-1]
 	}
-	return "collie-" + digits + "-" + suffix
+	for len(digits) > 0 && len("collie-"+digits+"-"+suffix+attemptSuffix) > 32 {
+		digits = digits[:len(digits)-1]
+	}
+	return "collie-" + digits + "-" + suffix + attemptSuffix
+}
+
+func stepAttemptsFor(run domain.TaskRun, stepID string) int {
+	for _, step := range run.Steps {
+		if step.StepID == stepID {
+			return step.Attempts
+		}
+	}
+	return 0
 }
 
 // coordinateRun spawns the run's coordinator and supervises it: the
@@ -736,7 +753,7 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("create tab for step %q: %w", stepID, err)
 	}
-	agentName := stepAgentName(run.ID, stepID)
+	agentName := stepAgentName(run.ID, stepID, stepAttemptsFor(run, stepID))
 	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}

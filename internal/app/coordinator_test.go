@@ -176,6 +176,9 @@ func TestCoordinatorBriefing(t *testing.T) {
 		if briefing.Steps[1].Prompt != "Second apply the fix" {
 			t.Errorf("second step prompt = %q, want the workflow text", briefing.Steps[1].Prompt)
 		}
+		if briefing.Steps[0].Attempts != 0 || briefing.Steps[0].MaxAttempts != 1 {
+			t.Errorf("first step attempts = %d/%d, want 0/1", briefing.Steps[0].Attempts, briefing.Steps[0].MaxAttempts)
+		}
 	})
 
 	t.Run("returns run facts with the allowlisted catalog", func(t *testing.T) {
@@ -424,7 +427,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 			t.Fatalf("StartStep(): %v", err)
 		}
 
-		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "Fixed the validation"); err != nil {
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "Fixed the validation", ""); err != nil {
 			t.Fatalf("ReportStep() unexpected error: %v", err)
 		}
 
@@ -467,7 +470,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 			t.Fatalf("StartStep(): %v", err)
 		}
 
-		if err := svc.ReportStep(ctx, "run-1", "first", "succeeded", "done first"); err != nil {
+		if err := svc.ReportStep(ctx, "run-1", "first", "succeeded", "done first", ""); err != nil {
 			t.Fatalf("ReportStep(): %v", err)
 		}
 
@@ -488,7 +491,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 		if _, err := svc.StartStep(ctx, "run-1", "second", "Second briefing"); err != nil {
 			t.Fatalf("StartStep(second): %v", err)
 		}
-		if err := svc.ReportStep(ctx, "run-1", "second", "succeeded", "done second"); err != nil {
+		if err := svc.ReportStep(ctx, "run-1", "second", "succeeded", "done second", ""); err != nil {
 			t.Fatalf("ReportStep(second): %v", err)
 		}
 		run, err = mustStore(t, dir).GetTaskRun(ctx, "run-1")
@@ -513,7 +516,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 			t.Fatalf("StartStep(): %v", err)
 		}
 
-		if err := svc.ReportStep(ctx, "run-1", "implement", "failed", "could not reproduce"); err != nil {
+		if err := svc.ReportStep(ctx, "run-1", "implement", "failed", "could not reproduce", ""); err != nil {
 			t.Fatalf("ReportStep(): %v", err)
 		}
 
@@ -542,7 +545,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 			t.Fatalf("StartStep(): %v", err)
 		}
 
-		err := svc.ReportStep(ctx, "run-1", "implement", "done", "ambiguous")
+		err := svc.ReportStep(ctx, "run-1", "implement", "done", "ambiguous", "")
 		if err == nil || (err.Error() != `report status must be succeeded or failed, got "done"`) {
 			t.Fatalf("ReportStep() error = %v, want the unknown status error", err)
 		}
@@ -561,9 +564,204 @@ func TestCoordinatorReportStep(t *testing.T) {
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
 
-		err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "premature")
+		err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "premature", "")
 		if !errors.Is(err, app.ErrStepNotRunning) {
 			t.Fatalf("ReportStep() error = %v, want ErrStepNotRunning", err)
+		}
+	})
+
+	t.Run("rewinds to an earlier step within max_attempts and allows re-running", func(t *testing.T) {
+		dir := t.TempDir()
+		workflows := fakeWorkflows{
+			"three-step": domain.WorkflowSnapshot{
+				Version:     1,
+				Name:        "three-step",
+				Description: "Implement, verify, review",
+				Steps: []domain.WorkflowStep{
+					{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Implement", MaxAttempts: 2},
+					{ID: "verify", Type: domain.StepTypeAgent, Prompt: "Verify"},
+					{ID: "review", Type: domain.StepTypeAgent, Prompt: "Review"},
+				},
+			},
+		}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		svc, settled, store := newCoordinator(t, dir, workflows, coordinatorConfig([]string{"three-step"}), spawner, &fakeMessenger{})
+		storeRunningRun(t, store, domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "three-step", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+
+		for _, stepID := range []string{"implement", "verify"} {
+			if _, err := svc.StartStep(ctx, "run-1", stepID, "Briefing "+stepID); err != nil {
+				t.Fatalf("StartStep(%s): %v", stepID, err)
+			}
+			if err := svc.ReportStep(ctx, "run-1", stepID, "succeeded", "done "+stepID, ""); err != nil {
+				t.Fatalf("ReportStep(%s): %v", stepID, err)
+			}
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "review", "Briefing review"); err != nil {
+			t.Fatalf("StartStep(review): %v", err)
+		}
+
+		if err := svc.ReportStep(ctx, "run-1", "review", "failed", "missing edge case", "implement"); err != nil {
+			t.Fatalf("ReportStep(review rewind): %v", err)
+		}
+
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunRunning {
+			t.Fatalf("run status = %q, want running after rewind", run.Status)
+		}
+		if run.CurrentStep != 0 {
+			t.Errorf("current step = %d, want 0 (implement)", run.CurrentStep)
+		}
+		if *settled != 0 {
+			t.Errorf("settled = %d, want 0", *settled)
+		}
+		if run.Steps[0].Attempts != 1 {
+			t.Errorf("implement attempts = %d, want 1", run.Steps[0].Attempts)
+		}
+		for i, step := range run.Steps {
+			if step.Status != domain.StepPending {
+				t.Errorf("step %d (%s) status = %q, want pending", i, step.StepID, step.Status)
+			}
+			if _, ok := run.Metadata["agent_name."+step.StepID]; ok {
+				t.Errorf("step %s agent_name metadata still present after rewind", step.StepID)
+			}
+		}
+
+		events, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		lastEvent := events[len(events)-1]
+		if lastEvent.Type != "step_rewound" {
+			t.Fatalf("last event = %q, want step_rewound (all: %v)", lastEvent.Type, eventTypes(events))
+		}
+		var rewound app.StepRewoundEvent
+		if err := json.Unmarshal(lastEvent.Data, &rewound); err != nil {
+			t.Fatalf("decode step_rewound: %v", err)
+		}
+		if rewound.FromStep != "review" || rewound.ToStep != "implement" || rewound.Attempt != 1 || rewound.MaxAttempts != 2 || rewound.Summary != "missing edge case" {
+			t.Errorf("step_rewound = %+v, want review -> implement (1/2)", rewound)
+		}
+
+		briefing, err := app.BuildBriefing(ctx, store, workflows, coordinatorConfig([]string{"three-step"}), "run-1")
+		if err != nil {
+			t.Fatalf("BuildBriefing(): %v", err)
+		}
+		if briefing.Steps[0].Attempts != 1 || briefing.Steps[0].MaxAttempts != 2 {
+			t.Errorf("briefing step 0 attempts = %d/%d, want 1/2", briefing.Steps[0].Attempts, briefing.Steps[0].MaxAttempts)
+		}
+
+		// Re-run from implement and trigger the circuit breaker on the second rewind.
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "Retry implement"); err != nil {
+			t.Fatalf("StartStep(implement retry): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "implement", "failed", "still failing", "implement"); err != nil {
+			t.Fatalf("ReportStep(implement second rewind): %v", err)
+		}
+
+		run, err = store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunWaitingForUser {
+			t.Fatalf("run status = %q, want waiting_for_user when circuit breaker trips", run.Status)
+		}
+		if run.CurrentStep != 0 || run.Steps[0].Status != domain.StepPending || run.Steps[0].Attempts != 2 {
+			t.Errorf("step 0 = %+v (currentStep %d), want pending with 2 attempts at currentStep 0", run.Steps[0], run.CurrentStep)
+		}
+
+		events, err = store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		lastEvent = events[len(events)-1]
+		if lastEvent.Type != "run_needs_user" {
+			t.Fatalf("last event = %q, want run_needs_user", lastEvent.Type)
+		}
+		var needsUser app.RunNeedsUserEvent
+		if err := json.Unmarshal(lastEvent.Data, &needsUser); err != nil {
+			t.Fatalf("decode run_needs_user: %v", err)
+		}
+		if needsUser.Door != "max_retries" || needsUser.Step != "implement" || !strings.Contains(needsUser.Reason, "exceeded max_attempts (2/2)") || !strings.Contains(needsUser.Reason, "still failing") {
+			t.Errorf("needsUser = %+v, want door max_retries with reason", needsUser)
+		}
+
+		// User answers after circuit breaker and coordinator resumes from the target step.
+		run.Metadata["role"] = "coordinator"
+		run.Metadata["agent_name"] = "collie-coordinator"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-coord", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save coordinator metadata: %v", err)
+		}
+		if err := svc.Answer(ctx, "run-1", "Try approach C"); err != nil {
+			t.Fatalf("Answer() after max_retries: %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "Implement with approach C"); err != nil {
+			t.Fatalf("StartStep(implement after answer): %v", err)
+		}
+	})
+
+	t.Run("trips circuit breaker immediately when unset max_attempts defaults to 1", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		svc, settled, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"two-step"}), spawner, &fakeMessenger{})
+		storeRunningRun(t, store, domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "first", "First"); err != nil {
+			t.Fatalf("StartStep(first): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "first", "succeeded", "done first", ""); err != nil {
+			t.Fatalf("ReportStep(first): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "second", "Second"); err != nil {
+			t.Fatalf("StartStep(second): %v", err)
+		}
+
+		if err := svc.ReportStep(ctx, "run-1", "second", "failed", "bad output", "first"); err != nil {
+			t.Fatalf("ReportStep(second rewind): %v", err)
+		}
+
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunWaitingForUser {
+			t.Fatalf("run status = %q, want waiting_for_user", run.Status)
+		}
+		if *settled != 0 {
+			t.Errorf("settled = %d, want 0", *settled)
+		}
+		if run.CurrentStep != 0 || run.Steps[0].Status != domain.StepPending || run.Steps[1].Status != domain.StepPending {
+			t.Errorf("steps = %+v (current %d), want both reset to pending at 0", run.Steps, run.CurrentStep)
+		}
+	})
+
+	t.Run("validates rewind_to target and status", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"two-step"}), spawner, &fakeMessenger{})
+		storeRunningRun(t, store, domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "first", "First"); err != nil {
+			t.Fatalf("StartStep(first): %v", err)
+		}
+
+		if err := svc.ReportStep(ctx, "run-1", "first", "succeeded", "ok", "first"); !errors.Is(err, app.ErrInvalidRewindTarget) {
+			t.Fatalf("rewind with succeeded error = %v, want ErrInvalidRewindTarget", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "first", "failed", "bad", "second"); !errors.Is(err, app.ErrInvalidRewindTarget) {
+			t.Fatalf("rewind to later step error = %v, want ErrInvalidRewindTarget", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "first", "failed", "bad", "nonexistent"); !errors.Is(err, app.ErrStepNotFound) {
+			t.Fatalf("rewind to missing step error = %v, want ErrStepNotFound", err)
 		}
 	})
 }
@@ -595,7 +793,7 @@ func TestCoordinatorCommandSteps(t *testing.T) {
 		if _, err := svc.StartStep(ctx, "run-1", "implement", "Go implement"); err != nil {
 			t.Fatalf("StartStep(implement): %v", err)
 		}
-		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done implementing"); err != nil {
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done implementing", ""); err != nil {
 			t.Fatalf("ReportStep(implement): %v", err)
 		}
 
@@ -645,7 +843,7 @@ func TestCoordinatorCommandSteps(t *testing.T) {
 		if _, err := svc.StartStep(ctx, "run-1", "implement", "Go implement"); err != nil {
 			t.Fatalf("StartStep(implement): %v", err)
 		}
-		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done"); err != nil {
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done", ""); err != nil {
 			t.Fatalf("ReportStep(implement): %v", err)
 		}
 
@@ -678,7 +876,7 @@ func TestCoordinatorCommandSteps(t *testing.T) {
 		if _, err := svc.StartStep(ctx, "run-1", "implement", "Go implement"); err != nil {
 			t.Fatalf("StartStep(implement): %v", err)
 		}
-		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done"); err != nil {
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done", ""); err != nil {
 			t.Fatalf("ReportStep(implement): %v", err)
 		}
 

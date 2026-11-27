@@ -292,3 +292,14 @@ func captureStdout(t *testing.T, fn func()) string {
 	}
 	return buf.String()
 }
+
+func TestRunCoordinatorReportStepRewindValidation(t *testing.T) {
+	paths := runtimePaths{socket: filepath.Join(t.TempDir(), "collie.sock")}
+	err := runCoordinatorCommand(paths, []string{
+		"report-step", "--run", "run-1", "--step", "implement",
+		"--status", "succeeded", "--summary", "done", "--rewind-to", "implement",
+	})
+	if err == nil || !strings.Contains(err.Error(), "--rewind-to is only valid when --status is failed") {
+		t.Fatalf("runCoordinatorCommand(--rewind-to with succeeded) error = %v, want validation error", err)
+	}
+}

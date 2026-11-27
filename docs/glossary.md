@@ -46,6 +46,10 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Triage** — the coordinator's choice of workflow, recorded as a `workflow_selected` event with its reason. Allowed once, only within the project's allowlist, only for workflows that have a description.
 
+**Rewind** — moving a coordinated run back to an earlier step (or the current step) when a step report fails (`--status failed --rewind-to <step>`). Collie resets the target step and every step through the failed step back to `pending`, records a `step_rewound` event, and increments the target step's attempt counter.
+
+**`max_attempts` (circuit breaker)** — the deterministic retry ceiling on a workflow step (defaults to `1`). When a rewind increments the target step's `attempts` to at least `max_attempts`, Collie trips the circuit breaker: instead of rewinding blindly or failing the run, it moves the run to `waiting_for_user` (`door: "max_retries"`) with the steps reset to `pending` at the target step so the coordinator can resume after the user answers.
+
 **Handoff** — what happens when a coordinator dies or stops early: a fresh coordinator is spawned and briefed from the event history ("your predecessor ended; continue where it says"). After `max_deaths` consecutive failures the run waits for the user.
 
 **Takeover** — `collie attach --takeover` moving a run's session out of Herdr's window into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running.
@@ -72,7 +76,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **`waiting_for_user`** — the designed holding state for anything ambiguous: a blocked agent, a dead coordinator past its budget, an empty transcript. Never a guess.
 
-**Door** — where a wait came from, tagged in the `run_needs_user` event: `manager` (the coordinator asked), `agent` (the environment reported blocked), or `result` (no usable outcome).
+**Door** — where a wait came from, tagged in the `run_needs_user` event: `manager` (the coordinator asked), `agent` (the environment reported blocked), `result` (no usable outcome), or `max_retries` (a step rewind reached the target step's `max_attempts` circuit breaker).
 
 **`max_deaths`** — how many consecutively dead coordinators a run tolerates before waiting for the user. Coordinator-level setting, inheriting from the defaults.
 

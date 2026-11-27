@@ -207,7 +207,7 @@ func scanTaskRunRow(row interface {
 }
 
 func (s *Store) loadSteps(ctx context.Context, run *domain.TaskRun) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, step_id, status, result_summary, error
+	rows, err := s.db.QueryContext(ctx, `SELECT id, step_id, status, attempts, result_summary, error
 		FROM step_runs WHERE task_run_id = ? ORDER BY position`, run.ID)
 	if err != nil {
 		return fmt.Errorf("query step runs: %w", err)
@@ -216,7 +216,7 @@ func (s *Store) loadSteps(ctx context.Context, run *domain.TaskRun) error {
 	for rows.Next() {
 		var step domain.StepRun
 		step.RunID = run.ID
-		if err := rows.Scan(&step.ID, &step.StepID, &step.Status, &step.ResultSummary, &step.Error); err != nil {
+		if err := rows.Scan(&step.ID, &step.StepID, &step.Status, &step.Attempts, &step.ResultSummary, &step.Error); err != nil {
 			return fmt.Errorf("scan step run: %w", err)
 		}
 		run.Steps = append(run.Steps, step)
@@ -266,8 +266,8 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 	// that was passed in.
 	for position, step := range run.Steps {
 		result, err := tx.ExecContext(ctx, `UPDATE step_runs
-			SET status = ?, result_summary = ?, error = ? WHERE id = ? AND task_run_id = ?`,
-			step.Status, step.ResultSummary, step.Error, step.ID, run.ID,
+			SET status = ?, attempts = ?, result_summary = ?, error = ? WHERE id = ? AND task_run_id = ?`,
+			step.Status, step.Attempts, step.ResultSummary, step.Error, step.ID, run.ID,
 		)
 		if err != nil {
 			return fmt.Errorf("update step run %q: %w", step.ID, err)
@@ -278,9 +278,9 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 		}
 		if updated == 0 {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO step_runs
-				(id, task_run_id, position, step_id, status, result_summary, error)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				step.ID, run.ID, position, step.StepID, step.Status, step.ResultSummary, step.Error,
+				(id, task_run_id, position, step_id, status, attempts, result_summary, error)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				step.ID, run.ID, position, step.StepID, step.Status, step.Attempts, step.ResultSummary, step.Error,
 			); err != nil {
 				return fmt.Errorf("insert step run %q: %w", step.ID, err)
 			}
@@ -350,9 +350,9 @@ func (s *Store) HasActiveTaskRun(ctx context.Context, project string) (bool, err
 func insertSteps(ctx context.Context, tx *sql.Tx, run domain.TaskRun) error {
 	for position, step := range run.Steps {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO step_runs
-			(id, task_run_id, position, step_id, status, result_summary, error)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			step.ID, run.ID, position, step.StepID, step.Status, step.ResultSummary, step.Error,
+			(id, task_run_id, position, step_id, status, attempts, result_summary, error)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			step.ID, run.ID, position, step.StepID, step.Status, step.Attempts, step.ResultSummary, step.Error,
 		); err != nil {
 			return fmt.Errorf("insert step run %q: %w", step.ID, err)
 		}
