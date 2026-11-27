@@ -661,6 +661,9 @@ func TestCoordinatorReportStep(t *testing.T) {
 			if _, ok := run.Metadata["agent_name."+step.StepID]; ok {
 				t.Errorf("step %s agent_name metadata still present after rewind", step.StepID)
 			}
+			if _, ok := run.Metadata["pane_id."+step.StepID]; ok {
+				t.Errorf("step %s pane_id metadata still present after rewind", step.StepID)
+			}
 		}
 
 		events, err := store.TaskRunEvents(ctx, "run-1")
@@ -1271,6 +1274,123 @@ func TestCoordinatorDelete(t *testing.T) {
 					t.Errorf("GetTaskRun(run-1) after Delete error = %v, want ErrTaskRunNotFound", err)
 				}
 			})
+		}
+	})
+}
+
+type fakeStepTabCloser struct {
+	calls []closeCall
+	err   error
+}
+
+type closeCall struct {
+	runID  string
+	stepID string
+	paneID string
+}
+
+func (f *fakeStepTabCloser) CloseStepTab(_ context.Context, run domain.TaskRun, stepID string) error {
+	f.calls = append(f.calls, closeCall{
+		runID:  run.ID,
+		stepID: stepID,
+		paneID: run.Metadata["pane_id."+stepID],
+	})
+	return f.err
+}
+
+func TestCoordinatorCloseStepTab(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("persists pane_id on StartStep, closes on succeeded ReportStep when close_tabs is enabled, and clears pane_id on rewind", func(t *testing.T) {
+		dir := t.TempDir()
+		workflows := fakeWorkflows{
+			"two-step-retry": domain.WorkflowSnapshot{
+				Version:     1,
+				Name:        "two-step-retry",
+				Description: "Implement then review",
+				Steps: []domain.WorkflowStep{
+					{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Implement", MaxAttempts: 2},
+					{ID: "review", Type: domain.StepTypeAgent, Prompt: "Review"},
+				},
+			},
+		}
+		projects := coordinatorConfig([]string{"two-step-retry"})
+		projects.Defaults.Coordinator.CloseTabs = true
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1-impl", PaneID: "w5B:p2"}}
+		closer := &fakeStepTabCloser{err: errors.New("pane already closed")}
+		svc, settled, store := newCoordinator(t, dir, workflows, projects, spawner, &fakeMessenger{})
+		svc.Tabs = closer
+		storeRunningRun(t, store, domain.RunRunning)
+
+		if err := svc.SelectWorkflow(ctx, "run-1", "two-step-retry", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "First implement"); err != nil {
+			t.Fatalf("StartStep(implement): %v", err)
+		}
+
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if got := run.Metadata["pane_id.implement"]; got != "w5B:p2" {
+			t.Errorf("pane_id.implement = %q, want w5B:p2", got)
+		}
+
+		// Best-effort close on succeeded report: error from closer does not fail ReportStep.
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done v1", ""); err != nil {
+			t.Fatalf("ReportStep(implement succeeded): %v", err)
+		}
+		if len(closer.calls) != 1 || closer.calls[0].stepID != "implement" || closer.calls[0].paneID != "w5B:p2" {
+			t.Fatalf("closer calls = %+v, want one close for implement (w5B:p2)", closer.calls)
+		}
+
+		// Failed step with rewind does NOT close the tab and clears pane_id across rewound steps.
+		spawner.session = app.StepSession{AgentName: "collie-run1-rev", PaneID: "w5B:p3"}
+		if _, err := svc.StartStep(ctx, "run-1", "review", "First review"); err != nil {
+			t.Fatalf("StartStep(review): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "review", "failed", "needs fix", "implement"); err != nil {
+			t.Fatalf("ReportStep(review failed rewind): %v", err)
+		}
+		if len(closer.calls) != 1 {
+			t.Errorf("closer calls after failed report = %d, want still 1", len(closer.calls))
+		}
+		run, err = store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if _, ok := run.Metadata["pane_id.implement"]; ok {
+			t.Errorf("pane_id.implement still present after rewind")
+		}
+		if _, ok := run.Metadata["pane_id.review"]; ok {
+			t.Errorf("pane_id.review still present after rewind")
+		}
+		if *settled != 0 {
+			t.Errorf("settled = %d, want 0", *settled)
+		}
+	})
+
+	t.Run("does not close tab on failed ReportStep or when close_tabs is disabled", func(t *testing.T) {
+		dir := t.TempDir()
+		projects := coordinatorConfig([]string{"quick-fix"})
+		projects.Defaults.Coordinator.CloseTabs = false
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1", PaneID: "w5B:p2"}}
+		closer := &fakeStepTabCloser{}
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, projects, spawner, &fakeMessenger{})
+		svc.Tabs = closer
+		storeRunningRun(t, store, domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "quick-fix", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "Briefing"); err != nil {
+			t.Fatalf("StartStep(): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "done", ""); err != nil {
+			t.Fatalf("ReportStep(): %v", err)
+		}
+		if len(closer.calls) != 0 {
+			t.Errorf("closer calls when close_tabs=false = %+v, want none", closer.calls)
 		}
 	})
 }

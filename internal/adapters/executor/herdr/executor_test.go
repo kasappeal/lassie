@@ -525,8 +525,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
 		}
-		if session.AgentName != "collie-run1-implement" || session.WorkspaceID != "w5B" {
-			t.Errorf("session = %+v, want the per-step agent in the found workspace", session)
+		if session.AgentName != "collie-run1-implement" || session.WorkspaceID != "w5B" || session.PaneID != "w5B:t3" {
+			t.Errorf("session = %+v, want the per-step agent and pane in the found workspace", session)
 		}
 		tabCall := runner.calls[2]
 		if !containsAll(tabCall.args, []string{"--label", "implement", "COLLIE_STEP_ID=implement"}) {
@@ -1229,4 +1229,253 @@ func TestCloseRunWorkspace(t *testing.T) {
 	if len(runner.calls) != 1 {
 		t.Errorf("calls = %d, want 1", len(runner.calls))
 	}
+}
+
+func TestExecutorCloseTabs(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("CloseStepTab closes the step's pane when close_tabs is enabled", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+
+		run := newCoordinatorRun(t, store)
+		run.Metadata["pane_id.implement"] = "w5B:t3"
+
+		projects := coordinatorProjects()
+		projects.Defaults.Coordinator.CloseTabs = true
+		runner := &fakeRunner{responses: []response{{output: `{}`}}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+
+		if err := executor.CloseStepTab(ctx, run, "implement"); err != nil {
+			t.Fatalf("CloseStepTab() unexpected error: %v", err)
+		}
+		if len(runner.calls) != 1 || strings.Join(runner.calls[0].args, " ") != "pane close w5B:t3" {
+			t.Errorf("calls = %+v, want pane close w5B:t3", runner.calls)
+		}
+	})
+
+	t.Run("CloseStepTab does nothing when close_tabs is disabled or pane_id is missing", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+
+		run := newCoordinatorRun(t, store)
+		run.Metadata["pane_id.implement"] = "w5B:t3"
+
+		runner := &fakeRunner{}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), nil, "", "sock", "collie")
+
+		if err := executor.CloseStepTab(ctx, run, "implement"); err != nil {
+			t.Fatalf("CloseStepTab(disabled) unexpected error: %v", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("calls when disabled = %+v, want none", runner.calls)
+		}
+
+		projects := coordinatorProjects()
+		projects.Defaults.Coordinator.CloseTabs = true
+		executor = herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+		if err := executor.CloseStepTab(ctx, run, "verify"); err != nil {
+			t.Fatalf("CloseStepTab(missing pane) unexpected error: %v", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("calls when missing pane = %+v, want none", runner.calls)
+		}
+	})
+
+	t.Run("RunStepCommand closes pane on exitCode 0 when close_tabs is enabled, not on failure", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+
+		run := newExecutorRun(t, store, nil)
+		definition := domain.WorkflowStep{
+			ID:   "check",
+			Type: domain.StepTypeCommand,
+			Run:  "make check",
+		}
+		projects := coordinatorProjects()
+		projects.Defaults.Coordinator.CloseTabs = true
+
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
+			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"x","result":{"type":"ok"}}`},
+			{output: `{"id":"x","result":{"type":"pane_result"}}`},
+			{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"COLLIE-EXIT:0","read":{"text":"all checks passed"}}}`},
+			{output: `{}`},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+
+		exitCode, _, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil || exitCode != 0 {
+			t.Fatalf("RunStepCommand() = (%d, %v), want (0, nil)", exitCode, err)
+		}
+		lastCall := runner.calls[len(runner.calls)-1]
+		if got := strings.Join(lastCall.args, " "); got != "pane close w5B:p1" {
+			t.Errorf("last call = %q, want pane close w5B:p1", got)
+		}
+
+		// Non-zero exit code keeps the tab open for debugging.
+		failRunner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
+			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"x","result":{"type":"ok"}}`},
+			{output: `{"id":"x","result":{"type":"pane_result"}}`},
+			{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"COLLIE-EXIT:1","read":{"text":"FAIL"}}}`},
+		}}
+		failExecutor := herdr.NewExecutor(herdr.NewClient(failRunner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+		exitCode, _, err = failExecutor.RunStepCommand(ctx, run, definition)
+		if err != nil || exitCode != 1 {
+			t.Fatalf("RunStepCommand() = (%d, %v), want (1, nil)", exitCode, err)
+		}
+		for _, call := range failRunner.calls {
+			if strings.Join(call.args, " ") == "pane close w5B:p1" {
+				t.Errorf("unexpected pane close on failed command")
+			}
+		}
+	})
+
+	t.Run("direct Execute closes the step pane on success when close_tabs is enabled, not when blocked", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+
+		run := newExecutorRun(t, store, nil)
+		projects := executorProjects()
+		projects.Defaults.Coordinator.CloseTabs = true
+
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
+			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"x","result":{"type":"ok"}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+			promptResponse("done"),
+			transcriptResponse("Fixed the validation."),
+			{output: `{}`},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+
+		outcome, err := executor.Execute(ctx, run, "/worktree")
+		if err != nil || outcome.NeedsUser != nil {
+			t.Fatalf("Execute() = (%+v, %v), want succeeded outcome", outcome, err)
+		}
+		lastCall := runner.calls[len(runner.calls)-1]
+		if got := strings.Join(lastCall.args, " "); got != "pane close w5B:p1" {
+			t.Errorf("last call = %q, want pane close w5B:p1", got)
+		}
+		stored, err := store.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if stored.Metadata["pane_id"] != "w5B:p1" {
+			t.Errorf("stored pane_id = %q, want w5B:p1", stored.Metadata["pane_id"])
+		}
+	})
+
+	t.Run("multi-step direct Execute with nil metadata and close_tabs closes each step tab and starts a fresh session per step", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+
+		createdAt := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+		run := domain.TaskRun{
+			ID:       "run-1",
+			Task:     domain.Task{ID: "task-1", Input: "the validation error", CreatedAt: createdAt},
+			Project:  "demo",
+			Metadata: nil,
+			Workflow: domain.WorkflowSnapshot{
+				Version: 1,
+				Name:    "two-step",
+				Steps: []domain.WorkflowStep{
+					{ID: "implement", Type: domain.StepTypeAgent, Prompt: "First step"},
+					{ID: "verify", Type: domain.StepTypeAgent, Prompt: "Second step"},
+				},
+			},
+			Status:    domain.RunRunning,
+			CreatedAt: createdAt,
+			Steps: []domain.StepRun{
+				{ID: "step-1", RunID: "run-1", StepID: "implement", Status: domain.StepPending},
+				{ID: "step-2", RunID: "run-1", StepID: "verify", Status: domain.StepPending},
+			},
+		}
+		if err := store.CreateTaskRun(ctx, run, domain.Event{
+			ID: "event-1", TaskRunID: run.ID, Type: "run_created", CreatedAt: createdAt,
+		}); err != nil {
+			t.Fatalf("create run: %v", err)
+		}
+
+		projects := executorProjects()
+		projects.Defaults.Coordinator.CloseTabs = true
+
+		runner := &fakeRunner{responses: []response{
+			// Step 1: workspace list, workspace create, tab rename, agent start, prompt, read, pane close.
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
+			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"x","result":{"type":"ok"}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+			promptResponse("done"),
+			transcriptResponse("Step 1 completed."),
+			{output: `{}`},
+			// Step 2: workspace list (existing), tab list, pane list, tab create, agent start, prompt, read, pane close.
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"🐶 the validation error"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_list","tabs":[{"tab_id":"w5B:t1","number":1}]}}`},
+			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:p2"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+			promptResponse("done"),
+			transcriptResponse("Step 2 completed."),
+			{output: `{}`},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+
+		outcome, err := executor.Execute(ctx, run, "/worktree")
+		if err != nil || outcome.NeedsUser != nil {
+			t.Fatalf("Execute() = (%+v, %v), want succeeded two-step outcome", outcome, err)
+		}
+		if len(outcome.Steps) != 2 || outcome.Steps[0].Summary != "Step 1 completed." || outcome.Steps[1].Summary != "Step 2 completed." {
+			t.Fatalf("outcome.Steps = %+v, want both step summaries", outcome.Steps)
+		}
+
+		var closeCalls, promptCalls []string
+		for _, call := range runner.calls {
+			joined := strings.Join(call.args, " ")
+			if strings.HasPrefix(joined, "pane close ") {
+				closeCalls = append(closeCalls, joined)
+			}
+			if len(call.args) > 2 && call.args[0] == "agent" && call.args[1] == "prompt" {
+				promptCalls = append(promptCalls, call.args[2])
+			}
+		}
+		if strings.Join(closeCalls, ", ") != "pane close w5B:p1, pane close w5B:p2" {
+			t.Errorf("close calls = %v, want [pane close w5B:p1, pane close w5B:p2]", closeCalls)
+		}
+		if strings.Join(promptCalls, ", ") != "collie-run1, collie-run1-s2" {
+			t.Errorf("prompted agents = %v, want [collie-run1, collie-run1-s2]", promptCalls)
+		}
+
+		stored, err := store.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if stored.Metadata["session_count"] != "2" || stored.Metadata["agent_name"] != "collie-run1-s2" {
+			t.Errorf("stored metadata = %v, want session_count=2 and agent_name=collie-run1-s2", stored.Metadata)
+		}
+	})
 }

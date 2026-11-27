@@ -261,6 +261,14 @@ func (c Client) RenameTab(ctx context.Context, tabID, label string) error {
 	return nil
 }
 
+// ClosePane closes a pane (and its enclosing tab when it is the only pane).
+func (c Client) ClosePane(ctx context.Context, paneID string) error {
+	if _, err := c.runnerOrDefault().Output(ctx, "pane", "close", paneID); err != nil {
+		return fmt.Errorf("close pane %q: %w", paneID, err)
+	}
+	return nil
+}
+
 // CreateTab opens a tab inside the workspace and returns its pane id. The tab
 // starts at a plain shell prompt, ready for an agent to be installed.
 func (c Client) CreateTab(ctx context.Context, workspaceID, cwd, label string, env map[string]string) (string, error) {

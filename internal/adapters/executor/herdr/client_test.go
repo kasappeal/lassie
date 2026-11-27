@@ -133,7 +133,7 @@ func TestOpenWorktree(t *testing.T) {
 
 func TestRenameWorkspaceAndTab(t *testing.T) {
 	ctx := context.Background()
-	runner := &fakeRunner{responses: []response{{output: `{}`}, {output: `{}`}}}
+	runner := &fakeRunner{responses: []response{{output: `{}`}, {output: `{}`}, {output: `{}`}}}
 	client := herdr.NewClient(runner)
 
 	if err := client.RenameWorkspace(ctx, "w52", "🐶 Final title"); err != nil {
@@ -142,11 +142,17 @@ func TestRenameWorkspaceAndTab(t *testing.T) {
 	if err := client.RenameTab(ctx, "w52:t1", "coordinator"); err != nil {
 		t.Fatalf("RenameTab() unexpected error: %v", err)
 	}
+	if err := client.ClosePane(ctx, "w52:p2"); err != nil {
+		t.Fatalf("ClosePane() unexpected error: %v", err)
+	}
 	if got := strings.Join(runner.calls[0].args, " "); got != "workspace rename w52 🐶 Final title" {
 		t.Errorf("workspace rename args = %q", got)
 	}
 	if got := strings.Join(runner.calls[1].args, " "); got != "tab rename w52:t1 coordinator" {
 		t.Errorf("tab rename args = %q", got)
+	}
+	if got := strings.Join(runner.calls[2].args, " "); got != "pane close w52:p2" {
+		t.Errorf("pane close args = %q", got)
 	}
 }
 

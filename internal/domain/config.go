@@ -10,6 +10,7 @@ const (
 	DefaultHarness              = "pi"
 	DefaultExecutor             = "fake"
 	DefaultMaxCoordinatorDeaths = 2
+	DefaultCoordinatorCloseTabs = true
 )
 
 // Supported executors. "fake" runs the deterministic fake executor; "herdr"
@@ -45,6 +46,7 @@ type CoordinatorDefaults struct {
 	Model     string
 	Thinking  string
 	MaxDeaths int
+	CloseTabs bool
 }
 
 // Coordinator is a named manager persona. A project references one by ID;
@@ -60,6 +62,7 @@ type Coordinator struct {
 	Model      string
 	Thinking   string
 	MaxDeaths  int
+	CloseTabs  bool
 }
 
 type Project struct {
@@ -90,6 +93,18 @@ func (p Project) WorktreeMode() WorktreeMode {
 	default:
 		return WorktreeNever
 	}
+}
+
+// CloseTabsFor resolves whether step execution tabs are closed on step success
+// for the given project: the project's configured coordinator setting when the
+// project references one, or the coordinator default otherwise.
+func (c Config) CloseTabsFor(project string) bool {
+	if p, ok := c.Projects[project]; ok && p.Coordinator != "" {
+		if coordinator, ok := c.Coordinators[p.Coordinator]; ok {
+			return coordinator.CloseTabs
+		}
+	}
+	return c.Defaults.Coordinator.CloseTabs
 }
 
 func (c Config) Validate() error {

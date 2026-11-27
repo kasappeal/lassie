@@ -80,4 +80,6 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **`max_deaths`** — how many consecutively dead coordinators a run tolerates before waiting for the user. Coordinator-level setting, inheriting from the defaults.
 
+**`close_tabs`** — whether a step's execution tab is closed automatically once the step succeeds (defaults to `true`). Coordinator-level setting, inheriting from `defaults.coordinator`. Cleanup is best-effort: the coordinator's own tab and any failed or waiting step tabs stay open for inspection.
+
 **Allowlist** — the workflows a project's coordinator may triage among (`projects.<name>.workflows`). Direct `-w` runs may use any registered workflow, with a warning when outside the list.

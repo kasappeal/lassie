@@ -39,7 +39,7 @@ Use cases and **ports** — the interfaces adapters fulfill and the app consumes
 - `Git` — inspection, worktree creation, and worktree/branch removal on run deletion. A deep module: four methods, a lot of behavior (orphan-branch recovery, reattachment, base-commit pinning, safe teardown).
 - `WorkflowSource` — resolve a named workflow into an immutable snapshot; list names.
 - `RunExecutor` — runs one run to settlement, returning facts (the scheduler owns transitions).
-- `StepAgentSpawner`, `AgentMessenger`, `StepWatcher` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker.
+- `StepAgentSpawner`, `AgentMessenger`, `StepWatcher`, `StepCommandRunner`, `StepTabCloser` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker, run a deterministic command step, and close a step's execution tab once the step succeeds.
 - `BuildBriefing` — the single builder of run facts, shared by the socket API (when it existed) and the executors that inject facts into prompts.
 
 The **coordinator service** (`internal/app/coordinator.go`) implements the contract verbs: every call is validated against the state machine and recorded as exactly one event. Settlements (succeeded, failed, cancelled) happen here, and an `OnSettled` hook (wired to the scheduler in `cmd`) offers freed capacity back to the queue — one of the three reactive triggers; nothing polls.
@@ -48,8 +48,8 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 
 **Herdr executor** (`adapters/executor/herdr`) — the real environment. Two execution paths in one executor:
 
-- *Direct path* (`run -w`): one session per settings-group in the run's workspace (the first tab is the first step, later sessions open `<step>` tabs), prompts rendered from the workflow, prompts delivered with `herdr agent prompt --wait` until the agent settles, transcript read for the summary, artifact written server-side. Command steps skip sessions entirely: `pane run` in a fresh shell tab with an exit-code sentinel, `pane wait-output` for the verdict.
-- *Coordinated path* (`collie run` with a task): the coordinator drives agent steps through the contract; command steps are executed and settled by Collie itself — the coordinator starts them but never judges them.
+- *Direct path* (`run -w`): one session per settings-group in the run's workspace (the first tab is the first step, later sessions open `<step>` tabs), prompts rendered from the workflow, prompts delivered with `herdr agent prompt --wait` until the agent settles, transcript read for the summary, artifact written server-side (and the step's tab closed on success when `close_tabs` is enabled). Command steps skip sessions entirely: `pane run` in a fresh shell tab with an exit-code sentinel, `pane wait-output` for the verdict (closing the tab on exit code `0` when `close_tabs` is enabled).
+- *Coordinated path* (`collie run` with a task): the coordinator drives agent steps through the contract (when `report-step --status succeeded` records a step's success, `StepTabCloser` closes the worker's tab when `close_tabs` is enabled; the coordinator's own tab and failed or waiting step tabs are never closed); command steps are executed and settled by Collie itself — the coordinator starts them but never judges them.
 - *Coordinated path* (`collie run` with a task): spawn the coordinator session in the run workspace's first tab (`coordinator`), deliver the briefing (protocol + injected run facts + persona), supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`.
 
 **Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...`.
@@ -72,7 +72,8 @@ collie run "task"
                                              model and thinking in a fresh worktree
                                              workspace, `<step>` tab, session persisted, briefing delivered)
                               → wait-step   (long-poll until the worker settles)
-                              → report-step (validated, artifact written, state advances,
+                              → report-step (validated, artifact written, state advances
+                                             and the step tab is closed when close_tabs is enabled,
                                              or rewinds to an earlier step up to max_attempts)
        supervisor             → reloads the run after each coordinator turn; the
                                 ledger is the truth, nothing settles twice
