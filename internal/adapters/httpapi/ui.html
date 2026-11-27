@@ -1822,7 +1822,7 @@ main {
             <textarea id="waiting-answer-input" placeholder="${isCoordinated ? "Type your answer for the coordinator…" : "Type your answer (requires coordinated run)…"}" required>${escapeHTML(savedAnswerText)}</textarea>
             <div class="waiting-actions">
               ${isRecovered ? `<button type="button" id="waiting-resume-btn">Resume Run</button>` : ""}
-              <button type="submit" id="waiting-send-btn" class="amber">Send Answer</button>
+              <button type="submit" id="waiting-send-btn" class="amber" title="Send answer (Ctrl+Enter / ⌘+Enter)">Send Answer</button>
             </div>
           </form>
         </section>
@@ -1966,6 +1966,21 @@ main {
       const sendBtn = document.getElementById("waiting-send-btn");
       const resumeBtn = document.getElementById("waiting-resume-btn");
 
+      if (ta) {
+        ta.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+            e.preventDefault();
+            const btn = document.getElementById("waiting-send-btn");
+            if (btn && btn.disabled) return;
+            if (typeof answerForm.requestSubmit === "function") {
+              answerForm.requestSubmit();
+            } else {
+              answerForm.dispatchEvent(new Event("submit", { cancelable: true }));
+            }
+          }
+        });
+      }
+  
       const submitAnswer = async (rawAnswer, activeBtn, busyText, idleText) => {
         const answer = (rawAnswer || "").trim();
         if (!answer) return;
@@ -1996,7 +2011,7 @@ main {
           if (activeBtn) activeBtn.textContent = idleText;
         }
       };
-
+  
       answerForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         await submitAnswer(ta ? ta.value : "", sendBtn, "Sending…", "Send Answer");
