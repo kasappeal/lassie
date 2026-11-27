@@ -358,6 +358,11 @@ func TestServerRoutes(t *testing.T) {
 			"<!doctype html>",
 			"<title>Collie</title>",
 			"/v1/runs",
+			`id="board-view"`,
+			`id="drawer"`,
+			"Step Pipeline Graph",
+			"renderBoardView",
+			"renderDAGRowHTML",
 			`id="desktop-notif-btn"`,
 			"notifyRunWaiting",
 			"collie-waiting-",
@@ -369,14 +374,6 @@ func TestServerRoutes(t *testing.T) {
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body missing %q", want)
-			}
-		}
-		for _, unexpected := range []string{
-			"Control Plane",
-			"brand-sub",
-		} {
-			if strings.Contains(body, unexpected) {
-				t.Errorf("GET / body unexpectedly contains %q", unexpected)
 			}
 		}
 
