@@ -374,6 +374,9 @@ func TestServerRoutes(t *testing.T) {
 			"restart_interrupted",
 			"Resume Run",
 			`id="waiting-resume-btn"`,
+			"max-width: 780px;",
+			"min-height: 260px;",
+			`<textarea id="new-run-input" rows="14"`,
 			"Delete Run",
 			`id="drawer-delete-btn"`,
 		} {
