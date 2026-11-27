@@ -48,7 +48,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Handoff** — what happens when a coordinator dies or stops early: a fresh coordinator is spawned and briefed from the event history ("your predecessor ended; continue where it says"). After `max_deaths` consecutive failures the run waits for the user.
 
-**Takeover** — `collie run` moving the coordinator's session into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running.
+**Takeover** — `collie attach --takeover` moving a run's session out of Herdr's window into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running.
 
 ## Where agents live
 

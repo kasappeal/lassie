@@ -2,7 +2,7 @@
 
 **A self-hosted software factory for developers who already have a favorite coding agent.**
 
-Collie turns your terminal into an engineering department: describe a task, and a **coordinator** — a coding-agent session acting as the engineering manager — picks the right plan from your workflow library, briefs worker agents to do the work in isolated git worktrees, verifies what they produced, and reports back. You watch it happen live in your terminal, step in when you want to, and integrate the results when you're satisfied.
+Collie turns your terminal into an engineering department: describe a task, and a **coordinator** — a coding-agent session acting as the engineering manager — picks the right plan from your workflow library, briefs worker agents to do the work in isolated git worktrees, verifies what they produced, and reports back. You can watch it happen in Herdr, step into any session from your terminal when you want to, and integrate the results when you're satisfied.
 
 You keep the agents you already use. Collie is the manager, the ledger, and the floor plan.
 
@@ -11,7 +11,7 @@ collie run "Fix the count of changes: it only shows the number of programs
 that changed, not the total number of changes detected"
 ```
 
-That single command spawns an engineering manager that reads the task, chooses a workflow, and delegates — while you watch it think, delegate, and verify, in your own terminal.
+That single command submits the run and returns immediately while an engineering manager spawns in Herdr to read the task, choose a workflow, and delegate — and `collie attach <run-id> [--takeover]` lets you step into the session any time.
 
 ## Why
 
@@ -88,12 +88,12 @@ EOF
 # start the factory
 collie up -d
 
-# describe a task and watch the manager work
+# submit a task to the manager
 cd /home/you/Projects/my-project
 collie run "Fix the off-by-one in the pagination"
 ```
 
-`collie run` takes the coordinator session over into your terminal. Detach any time — the run continues under the service's supervision, and `collie attach <run-id>` puts you back in.
+`collie run` submits the task and returns immediately while the coordinator works under the service's supervision in its Herdr tab. Step into the session any time with `collie attach <run-id> [--takeover]`.
 
 ## The command surface
 

@@ -1,18 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
-
-	"github.com/kasappeal/Collie/internal/app"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/kasappeal/Collie/internal/adapters/httpapi"
+	"github.com/kasappeal/Collie/internal/app"
 	"github.com/kasappeal/Collie/internal/domain"
 )
 
@@ -140,20 +142,28 @@ func TestClientOverUnixSocket(t *testing.T) {
 }
 
 type fakeSubmitter struct {
-	run domain.TaskRun
-	err error
+	run          domain.TaskRun
+	err          error
+	lastProject  string
+	lastWorkflow string
+	lastInput    string
 }
 
 func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string) (app.Submission, error) {
+	f.lastProject = project
+	f.lastWorkflow = workflowName
+	f.lastInput = taskInput
 	return app.Submission{Run: f.run}, f.err
 }
 
 type fakeRuns struct {
-	runs map[string]domain.TaskRun
-	err  error
+	runs     map[string]domain.TaskRun
+	err      error
+	getCalls int
 }
 
 func (f *fakeRuns) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, error) {
+	f.getCalls++
 	if f.err != nil {
 		return domain.TaskRun{}, f.err
 	}
@@ -176,4 +186,109 @@ func (f fakeWorkflows) Resolve(name string) (domain.WorkflowSnapshot, error) {
 
 func (f fakeWorkflows) List() ([]string, error) {
 	return nil, nil
+}
+
+func TestRunRunCommand(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "collie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+
+	submitted := domain.TaskRun{
+		ID:      "run-coord-1",
+		Project: "collie",
+		Status:  domain.RunQueued,
+	}
+	submitter := &fakeSubmitter{run: submitted}
+	runs := &fakeRuns{runs: map[string]domain.TaskRun{submitted.ID: submitted}}
+	projects := domain.Config{
+		Version: 1,
+		Projects: map[string]domain.Project{
+			"collie": {Name: "collie", Path: "/project"},
+		},
+	}
+	api := httpapi.New(submitter, runs, &fakeWorkflows{}, projects, nil, nil)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+	paths := runtimePaths{socket: socket}
+
+	t.Run("coordinated run submits and returns immediately without polling or attaching", func(t *testing.T) {
+		runs.getCalls = 0
+		output := captureStdout(t, func() {
+			err := runRunCommand(paths, []string{"--project", "collie", "Fix", "the", "bug"})
+			if err != nil {
+				t.Fatalf("runRunCommand() unexpected error: %v", err)
+			}
+		})
+
+		want := "submitted run run-coord-1 (status queued, project collie)\n"
+		if output != want {
+			t.Errorf("stdout = %q, want %q", output, want)
+		}
+		if submitter.lastProject != "collie" || submitter.lastWorkflow != "" || submitter.lastInput != "Fix the bug" {
+			t.Errorf("submitted (%q, %q, %q), want (collie, \"\", \"Fix the bug\")", submitter.lastProject, submitter.lastWorkflow, submitter.lastInput)
+		}
+		if runs.getCalls != 0 {
+			t.Errorf("GetTaskRun calls = %d, want 0 (no polling for coordinator session)", runs.getCalls)
+		}
+	})
+
+	t.Run("--json outputs the JSON response and returns immediately", func(t *testing.T) {
+		runs.getCalls = 0
+		output := captureStdout(t, func() {
+			err := runRunCommand(paths, []string{"--project", "collie", "--json", "Fix", "the", "bug"})
+			if err != nil {
+				t.Fatalf("runRunCommand() unexpected error: %v", err)
+			}
+		})
+
+		var got runEntry
+		if err := json.Unmarshal([]byte(output), &got); err != nil {
+			t.Fatalf("decode JSON output %q: %v", output, err)
+		}
+		if got.ID != "run-coord-1" || got.Status != "queued" || got.Project != "collie" {
+			t.Errorf("JSON run = %+v, want ID=run-coord-1 Status=queued Project=collie", got)
+		}
+		if runs.getCalls != 0 {
+			t.Errorf("GetTaskRun calls = %d, want 0", runs.getCalls)
+		}
+	})
+
+	t.Run("--detach flag is rejected as undefined", func(t *testing.T) {
+		err := runRunCommand(paths, []string{"--project", "collie", "--detach", "Fix", "the", "bug"})
+		if err == nil {
+			t.Fatal("runRunCommand(--detach) error = nil, want undefined flag error")
+		}
+		if !strings.Contains(err.Error(), "flag provided but not defined: -detach") {
+			t.Errorf("error = %q, want mention of undefined -detach flag", err.Error())
+		}
+	})
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+
+	orig := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = orig }()
+
+	fn()
+	w.Close()
+
+	var buf bytes.Buffer
+	if _, err := buf.ReadFrom(r); err != nil {
+		t.Fatalf("read captured stdout: %v", err)
+	}
+	return buf.String()
 }
