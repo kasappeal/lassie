@@ -83,7 +83,7 @@ The coordinator's judgment of a finished step.
 {"status": "succeeded", "summary": "what happened", "rewind_to": ""}
 ```
 
-Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid only when `status` is `"failed"` (it must name the current step or an earlier step in the workflow). The result artifact is written **before** any state change. Without `rewind_to`, a failed step fails the run; with `rewind_to`, Collie increments the target step's `attempts`, resets the target step and intermediate steps back to `pending`, and either records `step_rewound` (when `attempts < max_attempts`) or trips the deterministic circuit breaker into `waiting_for_user` with `run_needs_user` (`door: "max_retries"`) when `attempts >= max_attempts`. The last succeeding report settles the run as `succeeded` and frees capacity. `400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
+Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid only when `status` is `"failed"` (it must name the current step or an earlier step in the workflow). The result artifact is written **before** any state change. Without `rewind_to`, a failed step fails the run; with `rewind_to`, Collie increments `attempts` and resets status back to `pending` for every step from `rewind_to` through the failed step, and either records `step_rewound` (when the target step's `attempts < max_attempts`) or trips the deterministic circuit breaker into `waiting_for_user` with `run_needs_user` (`door: "max_retries"`) when the target step's `attempts >= max_attempts`. The last succeeding report settles the run as `succeeded` and frees capacity. `400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
 
 ### `POST /v1/runs/{id}/user-request`
 
@@ -121,4 +121,4 @@ Registered workflow names.
 
 ### `GET /`
 
-Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live Kanban board and step pipeline view, click-to-copy run IDs and task slugs, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail drawer with inline answering for `waiting_for_user` runs and an event ledger timeline. Typically accessed in a browser via `collie ui`.
+Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live Kanban board and step pipeline view, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail drawer with inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, plus an event ledger timeline. Typically accessed in a browser via `collie ui`.

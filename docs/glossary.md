@@ -46,7 +46,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Triage** — the coordinator's choice of workflow (and optionally a concise 3–7 word task title and derived slug), recorded as a `workflow_selected` event with its reason, title, and slug. Allowed once, only within the project's allowlist, only for workflows that have a description.
 
-**Rewind** — moving a coordinated run back to an earlier step (or the current step) when a step report fails (`--status failed --rewind-to <step>`). Collie resets the target step and every step through the failed step back to `pending`, records a `step_rewound` event, and increments the target step's attempt counter.
+**Rewind** — moving a coordinated run back to an earlier step (or the current step) when a step report fails (`--status failed --rewind-to <step>`). Collie resets the target step and every step through the failed step back to `pending`, increments each rewound step's attempt counter, and records a `step_rewound` event.
 
 **`max_attempts` (circuit breaker)** — the deterministic retry ceiling on a workflow step (defaults to `1`). When a rewind increments the target step's `attempts` to at least `max_attempts`, Collie trips the circuit breaker: instead of rewinding blindly or failing the run, it moves the run to `waiting_for_user` (`door: "max_retries"`) with the steps reset to `pending` at the target step so the coordinator can resume after the user answers.
 

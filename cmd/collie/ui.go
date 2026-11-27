@@ -25,7 +25,7 @@ func runUICommand(paths runtimePaths, args []string) error {
 	return runUICommandWithContext(ctx, paths, args)
 }
 
-func runUICommandWithContext(ctx context.Context, paths runtimePaths, args []string) error {
+func runUICommandWithContext(ctx context.Context, paths runtimePaths, args []string, onReady ...func(string)) error {
 	flags := flag.NewFlagSet("ui", flag.ContinueOnError)
 	addr := flags.String("addr", defaultUIAddr, "local TCP address to listen on")
 	if err := flags.Parse(args); err != nil {
@@ -49,12 +49,13 @@ func runUICommandWithContext(ctx context.Context, paths runtimePaths, args []str
 	if err != nil {
 		return err
 	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.Transport = &http.Transport{
+	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", paths.socket)
 		},
 	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = transport
 
 	server := &http.Server{Handler: proxy}
 	serveErr := make(chan error, 1)
@@ -62,7 +63,13 @@ func runUICommandWithContext(ctx context.Context, paths runtimePaths, args []str
 		serveErr <- server.Serve(listener)
 	}()
 
-	fmt.Printf("collie ui listening on http://%s\n", listener.Addr().String())
+	boundAddr := listener.Addr().String()
+	fmt.Printf("collie ui listening on http://%s\n", boundAddr)
+	for _, fn := range onReady {
+		if fn != nil {
+			fn(boundAddr)
+		}
+	}
 
 	select {
 	case err := <-serveErr:
@@ -73,6 +80,8 @@ func runUICommandWithContext(ctx context.Context, paths runtimePaths, args []str
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return server.Shutdown(shutdownCtx)
+		err := server.Shutdown(shutdownCtx)
+		transport.CloseIdleConnections()
+		return err
 	}
 }
