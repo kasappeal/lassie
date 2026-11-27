@@ -558,15 +558,16 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 }
 
 // rewindStep resets the plan from the rewind target through the failed step
-// back to pending. The deterministic circuit breaker counts attempts on the
-// target step and halts in waiting_for_user when max_attempts is reached.
+// back to pending, incrementing attempts across the rewound range so re-run
+// steps spawn distinct sessions. The deterministic circuit breaker counts
+// attempts on the target step and halts in waiting_for_user when max_attempts
+// is reached.
 func (s *CoordinatorService) rewindStep(ctx context.Context, run domain.TaskRun, fromIndex, toIndex int, summary string) error {
 	fromStepID := run.Steps[fromIndex].StepID
 	target := &run.Steps[toIndex]
-	target.Attempts++
-	maxAttempts := s.stepMaxAttempts(run, target.StepID)
 
 	for position := toIndex; position <= fromIndex; position++ {
+		run.Steps[position].Attempts++
 		if run.Steps[position].Status != domain.StepPending {
 			if err := run.Steps[position].TransitionTo(domain.StepPending); err != nil {
 				return err
@@ -574,6 +575,7 @@ func (s *CoordinatorService) rewindStep(ctx context.Context, run domain.TaskRun,
 		}
 		delete(run.Metadata, metadataAgentKey(run.Steps[position].StepID))
 	}
+	maxAttempts := s.stepMaxAttempts(run, target.StepID)
 	run.CurrentStep = toIndex
 
 	if target.Attempts >= maxAttempts {

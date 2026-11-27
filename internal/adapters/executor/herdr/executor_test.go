@@ -11,6 +11,7 @@ import (
 
 	"github.com/kasappeal/Collie/internal/adapters/executor/herdr"
 	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
+	"github.com/kasappeal/Collie/internal/app"
 	"github.com/kasappeal/Collie/internal/domain"
 )
 
@@ -548,6 +549,90 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 		if session.AgentName != "collie-run1-implement-a2" {
 			t.Errorf("session.AgentName = %q, want collie-run1-implement-a2", session.AgentName)
+		}
+	})
+
+	t.Run("re-running two steps after a rewind through CoordinatorService spawns distinct Herdr agent names", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+
+		catalog := fakeCatalog{
+			"two-step-retry": {
+				Version:     1,
+				Name:        "two-step-retry",
+				Description: "Implement then adversarial review",
+				Steps: []domain.WorkflowStep{
+					{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Implement", MaxAttempts: 2},
+					{ID: "adversarial_review", Type: domain.StepTypeAgent, Prompt: "Review"},
+				},
+			},
+		}
+		stepSpawnResponses := []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"collie/demo"}]}}`},
+			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"working"}}}`},
+		}
+		var allResponses []response
+		for i := 0; i < 4; i++ {
+			allResponses = append(allResponses, stepSpawnResponses...)
+		}
+		runner := &fakeRunner{responses: allResponses}
+		artifacts := filepath.Join(dir, "artifacts")
+		projects := coordinatorProjects()
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projects, catalog, "", "sock", "collie")
+		svc := app.NewCoordinatorService(store, catalog, projects, artifacts, executor, executor, executor, executor)
+
+		if err := svc.SelectWorkflow(ctx, run.ID, "two-step-retry", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+
+		// Run 1: implement -> adversarial_review (rewind to implement).
+		startA1, err := svc.StartStep(ctx, run.ID, "implement", "First implement")
+		if err != nil {
+			t.Fatalf("StartStep(implement 1): %v", err)
+		}
+		if err := svc.ReportStep(ctx, run.ID, "implement", "succeeded", "v1", ""); err != nil {
+			t.Fatalf("ReportStep(implement 1): %v", err)
+		}
+		startB1, err := svc.StartStep(ctx, run.ID, "adversarial_review", "First review")
+		if err != nil {
+			t.Fatalf("StartStep(adversarial_review 1): %v", err)
+		}
+		if err := svc.ReportStep(ctx, run.ID, "adversarial_review", "failed", "bug found", "implement"); err != nil {
+			t.Fatalf("ReportStep(adversarial_review rewind): %v", err)
+		}
+
+		// Run 2: implement -> adversarial_review.
+		startA2, err := svc.StartStep(ctx, run.ID, "implement", "Second implement")
+		if err != nil {
+			t.Fatalf("StartStep(implement 2): %v", err)
+		}
+		if err := svc.ReportStep(ctx, run.ID, "implement", "succeeded", "v2", ""); err != nil {
+			t.Fatalf("ReportStep(implement 2): %v", err)
+		}
+		startB2, err := svc.StartStep(ctx, run.ID, "adversarial_review", "Second review")
+		if err != nil {
+			t.Fatalf("StartStep(adversarial_review 2): %v", err)
+		}
+
+		if startA1.Session.AgentName != "collie-run1-implement" {
+			t.Errorf("startA1 agent = %q, want collie-run1-implement", startA1.Session.AgentName)
+		}
+		if startB1.Session.AgentName != "collie-run1-adversarial-review" {
+			t.Errorf("startB1 agent = %q, want collie-run1-adversarial-review", startB1.Session.AgentName)
+		}
+		if startA2.Session.AgentName != "collie-run1-implement-a1" {
+			t.Errorf("startA2 agent = %q, want collie-run1-implement-a1", startA2.Session.AgentName)
+		}
+		if startB2.Session.AgentName != "collie-run1-adversarial-revie-a1" {
+			t.Errorf("startB2 agent = %q, want collie-run1-adversarial-revie-a1", startB2.Session.AgentName)
 		}
 	})
 
