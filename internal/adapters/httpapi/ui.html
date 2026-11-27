@@ -1198,6 +1198,26 @@ main {
     { key: "cancelled",        label: "Cancelled" }
   ];
 
+  const PROJECT_FILTER_STORAGE_KEY = "collie.projectFilter";
+
+  function loadStoredProjectFilter() {
+    try {
+      return localStorage.getItem(PROJECT_FILTER_STORAGE_KEY) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function saveStoredProjectFilter(value) {
+    try {
+      if (value) {
+        localStorage.setItem(PROJECT_FILTER_STORAGE_KEY, value);
+      } else {
+        localStorage.removeItem(PROJECT_FILTER_STORAGE_KEY);
+      }
+    } catch (_) {}
+  }
+  
   function loadDesktopNotifPref() {
     try {
       return localStorage.getItem("collie.desktopNotifications") !== "off";
@@ -1215,6 +1235,7 @@ main {
   const state = {
     runs: [],
     projects: [],
+    projectsLoaded: false,
     workflows: [],
     eventsByRun: {},
     runStatuses: new Map(),
@@ -1222,7 +1243,7 @@ main {
     desktopNotifEnabled: loadDesktopNotifPref(),
     selectedRunId: null,
     viewMode: "board", // "board" | "swimlanes"
-    projectFilter: "",
+    projectFilter: loadStoredProjectFilter(),
     waitingOnlyFilter: false,
     searchQuery: "",
     lastBoardSig: "",
@@ -1478,18 +1499,23 @@ main {
     const modalWfEl = document.getElementById("new-run-workflow");
 
     const projNames = state.projects.map(p => p.name);
+    if (state.projectsLoaded && state.projectFilter && !projNames.includes(state.projectFilter)) {
+      state.projectFilter = "";
+      saveStoredProjectFilter("");
+    }
     const currentFilterOptions = Array.from(filterEl.options).slice(1).map(o => o.value);
     if (JSON.stringify(projNames) !== JSON.stringify(currentFilterOptions)) {
-      const prevFilter = filterEl.value;
       filterEl.innerHTML = `<option value="">All projects</option>` +
         projNames.map(name => `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join("");
-      if (projNames.includes(prevFilter)) filterEl.value = prevFilter;
 
       const prevModalProj = modalProjEl.value;
       modalProjEl.innerHTML = projNames.length
         ? projNames.map(name => `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join("")
         : `<option value="">No registered projects</option>`;
       if (projNames.includes(prevModalProj)) modalProjEl.value = prevModalProj;
+    }
+    if ((state.projectsLoaded || state.projectFilter === "" || projNames.includes(state.projectFilter)) && filterEl.value !== state.projectFilter) {
+      filterEl.value = state.projectFilter;
     }
 
     const wfNames = Array.isArray(state.workflows) ? state.workflows : [];
@@ -2065,6 +2091,7 @@ main {
 
       state.runs = nextRuns;
       state.projects = Array.isArray(projects) ? projects : [];
+      state.projectsLoaded = true;
       state.workflows = Array.isArray(workflows) ? workflows : [];
       if (selId && Array.isArray(events)) {
         state.eventsByRun[selId] = events;
@@ -2155,6 +2182,7 @@ main {
 
   document.getElementById("project-filter").addEventListener("change", (e) => {
     state.projectFilter = e.target.value;
+    saveStoredProjectFilter(state.projectFilter);
     state.lastBoardSig = "";
     state.lastSwimlaneSig = "";
     renderAll();
