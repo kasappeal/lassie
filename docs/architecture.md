@@ -23,7 +23,7 @@ internal/
     │   ├── fake/           deterministic executor (tests, no external tools)
     │   └── herdr/          real execution: Herdr CLI + pi sessions
     ├── git/                git inspection and run worktrees
-    ├── httpapi/            HTTP API over a Unix socket
+    ├── httpapi/            HTTP API and embedded Web UI over a Unix socket
     └── persistence/sqlite/ repositories, migrations, the event log
 ```
 

@@ -316,6 +316,35 @@ func TestServerRoutes(t *testing.T) {
 		}
 	})
 
+	t.Run("GET / serves the embedded web UI and unknown paths return 404", func(t *testing.T) {
+		server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		if got := recorder.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+			t.Errorf("GET / Content-Type = %q, want %q", got, "text/html; charset=utf-8")
+		}
+		body := recorder.Body.String()
+		for _, want := range []string{"<!doctype html>", "<title>Collie</title>", "/v1/runs"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("GET / body missing %q", want)
+			}
+		}
+
+		unknownRecorder := httptest.NewRecorder()
+		unknownRequest := httptest.NewRequest(http.MethodGet, "/unknown", nil)
+		server.Handler().ServeHTTP(unknownRecorder, unknownRequest)
+
+		if unknownRecorder.Code != http.StatusNotFound {
+			t.Errorf("GET /unknown status = %d, want %d", unknownRecorder.Code, http.StatusNotFound)
+		}
+	})
+
 	t.Run("context flows to dependencies", func(t *testing.T) {
 		runs := &fakeRuns{runs: map[string]domain.TaskRun{"run-1": submittingRun}}
 		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)

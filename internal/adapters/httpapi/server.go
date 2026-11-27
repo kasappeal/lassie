@@ -60,6 +60,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", server.handleUI)
 	mux.HandleFunc("GET /v1/health", server.handleHealth)
 	mux.HandleFunc("GET /v1/projects", server.handleProjects)
 	mux.HandleFunc("GET /v1/workflows", server.handleWorkflows)

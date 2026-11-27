@@ -399,3 +399,126 @@ func TestRunCoordinatorReportStepRewindValidation(t *testing.T) {
 		t.Fatalf("runCoordinatorCommand(--rewind-to with succeeded) error = %v, want validation error", err)
 	}
 }
+
+func TestRunUICommand(t *testing.T) {
+	t.Run("fails cleanly when the socket is down", func(t *testing.T) {
+		paths := runtimePaths{socket: filepath.Join(t.TempDir(), "missing.sock")}
+		err := runUICommandWithContext(context.Background(), paths, nil)
+		if err == nil || !strings.Contains(err.Error(), "service did not answer on the socket") {
+			t.Fatalf("runUICommandWithContext() error = %v, want socket error", err)
+		}
+	})
+
+	t.Run("proxies GET / and /v1/* over TCP to the Unix socket and shuts down cleanly on context cancellation", func(t *testing.T) {
+		socket := filepath.Join(t.TempDir(), "collie.sock")
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatalf("listen on socket: %v", err)
+		}
+
+		run1 := domain.TaskRun{
+			ID:       "run-ui-1",
+			Project:  "collie",
+			Status:   domain.RunRunning,
+			Workflow: domain.WorkflowSnapshot{Name: "quick-fix"},
+			Task:     domain.Task{ID: "task-1", Input: "Build the UI"},
+		}
+		runs := &fakeRuns{
+			runs: map[string]domain.TaskRun{"run-ui-1": run1},
+			list: []domain.TaskRun{run1},
+		}
+		projects := domain.Config{
+			Version: 1,
+			Projects: map[string]domain.Project{
+				"collie": {Name: "collie", Path: "/project"},
+			},
+		}
+		api := httpapi.New(&fakeSubmitter{run: run1}, runs, &fakeWorkflows{}, projects, nil, nil)
+		go api.Serve(listener)
+		t.Cleanup(func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			api.Shutdown(shutdownCtx)
+		})
+
+		waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+
+		// Pick a free ephemeral TCP port for the test.
+		probe, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("probe tcp port: %v", err)
+		}
+		addr := probe.Addr().String()
+		probe.Close()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- runUICommandWithContext(ctx, runtimePaths{socket: socket}, []string{"--addr", addr})
+		}()
+
+		client := &http.Client{Timeout: 2 * time.Second}
+		baseURL := "http://" + addr
+
+		if err := waitUntil(func() bool {
+			resp, err := client.Get(baseURL + "/v1/health")
+			if err != nil {
+				return false
+			}
+			resp.Body.Close()
+			return resp.StatusCode == http.StatusOK
+		}, 2*time.Second); err != nil {
+			t.Fatalf("UI proxy did not become ready on %s: %v", baseURL, err)
+		}
+
+		// Verify GET / serves the embedded HTML UI.
+		uiResp, err := client.Get(baseURL + "/")
+		if err != nil {
+			t.Fatalf("GET /: %v", err)
+		}
+		uiBody, err := io_ReadAll(uiResp.Body)
+		uiResp.Body.Close()
+		if err != nil {
+			t.Fatalf("read GET / body: %v", err)
+		}
+		if uiResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET / status = %d, want 200", uiResp.StatusCode)
+		}
+		if got := uiResp.Header.Get("Content-Type"); got != "text/html; charset=utf-8" {
+			t.Errorf("GET / Content-Type = %q, want text/html; charset=utf-8", got)
+		}
+		if !strings.Contains(string(uiBody), "<title>Collie</title>") {
+			t.Errorf("GET / body missing <title>Collie</title>")
+		}
+
+		// Verify GET /v1/runs proxies JSON from the Unix socket API.
+		runsResp, err := client.Get(baseURL + "/v1/runs")
+		if err != nil {
+			t.Fatalf("GET /v1/runs: %v", err)
+		}
+		runsBody, err := io_ReadAll(runsResp.Body)
+		runsResp.Body.Close()
+		if err != nil {
+			t.Fatalf("read GET /v1/runs body: %v", err)
+		}
+		if runsResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /v1/runs status = %d, want 200", runsResp.StatusCode)
+		}
+		if !strings.Contains(string(runsBody), `"id": "run-ui-1"`) {
+			t.Errorf("GET /v1/runs body = %s, want run-ui-1", string(runsBody))
+		}
+
+		// Cancel context and verify clean shutdown.
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("runUICommandWithContext returned error on shutdown: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("runUICommandWithContext did not shut down in time")
+		}
+	})
+}

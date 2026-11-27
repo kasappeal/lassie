@@ -25,6 +25,16 @@ SIGTERM via the pid file, waits for the drain (bounded — a coordinator finishi
 
 Internal: the foreground service process `up` spawns. Not meant to be called directly.
 
+### `collie ui [--addr <host:port>]`
+
+Starts a local TCP HTTP server (default `127.0.0.1:8765`) that reverse-proxies requests to the running service's Unix socket so you can open the embedded web UI in a browser (`http://127.0.0.1:8765`).
+
+| Flag | Meaning |
+| --- | --- |
+| `--addr <host:port>` | local TCP address to listen on (default `127.0.0.1:8765`) |
+
+Checks that the Unix socket is responsive before binding, prints `collie ui listening on http://<addr>`, and shuts down cleanly on Ctrl+C (`SIGINT`/`SIGTERM`).
+
 ## Runs
 
 ### `collie run [-w <workflow>] [--project <name>] [--json] <task input...>`

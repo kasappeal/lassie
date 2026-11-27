@@ -117,3 +117,7 @@ Registered projects: name, path, resolved worktree mode.
 ### `GET /v1/workflows`
 
 Registered workflow names.
+
+### `GET /`
+
+Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live Kanban board and step pipeline view, new-run submission modal, and a run detail drawer with inline answering for `waiting_for_user` runs and an event ledger timeline. Typically accessed in a browser via `collie ui`.

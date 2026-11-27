@@ -25,6 +25,7 @@ Service lifecycle:
   serve                          run the service in this terminal (used by up)
   up [-d]                        start the service; -d spawns it detached
   down                           stop the service and wait for the drain
+  ui [--addr <host:port>]        serve the web UI over local HTTP (default 127.0.0.1:8765)
 
 Runs:
   run [-w <workflow>] [--project <name>] <task input...>
@@ -73,6 +74,8 @@ func dispatch(args []string) error {
 		return runUp(paths, *detached)
 	case "down":
 		return runDown(paths)
+	case "ui":
+		return runUICommand(paths, rest)
 	case "status":
 		return runStatusCommand(paths, rest)
 	case "attach":
