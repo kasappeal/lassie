@@ -27,22 +27,21 @@ Internal: the foreground service process `up` spawns. Not meant to be called dir
 
 ## Runs
 
-### `collie run [-w <workflow>] [--project <name>] [--detach] [--json] <task input...>`
+### `collie run [-w <workflow>] [--project <name>] [--json] <task input...>`
 
-Submits a task and (for coordinated runs) takes the coordinator session over into your terminal.
+Submits a task and returns immediately once the run is created.
 
 | Flag | Meaning |
 | --- | --- |
 | `-w`, `--workflow <name>` | run this workflow directly, step by step, without a coordinator |
 | `--project <name>` | run against a registered project other than the one containing the working directory (the longest registered path containing the cwd wins by default) |
-| `--detach` | submit and return; the coordinator keeps running in its Herdr tab |
 | `--json` | print the raw API response |
 
 The task input is all remaining words, joined with spaces. Submission creates the run `queued` with its worktree pinned to the committed HEAD; the scheduler claims it as capacity allows.
 
 Behavior by invocation:
 
-- **Coordinated** (no `-w`): no workflow at submission; the coordinator spawns, is briefed, and triages among the project's allowlist. The CLI waits for the coordinator session and **takes it over into this terminal** — watch the manager work live; detach any time and the run continues (re-attach with `collie attach`). A workflow outside the project allowlist cannot be triaged; direct runs may still use it with a warning.
+- **Coordinated** (no `-w`): no workflow at submission; the coordinator spawns in its Herdr tab, is briefed, and triages among the project's allowlist while `collie run` returns immediately. Step into the session any time with `collie attach <run-id> [--takeover]`. A workflow outside the project allowlist cannot be triaged; direct runs may still use it with a warning.
 - **Direct** (`-w`): the workflow is known immediately; no coordinator. The run executes step by step; each step's agent is prompted directly and its own words become the step summary.
 
 ### `collie status <run-id> [--json]`

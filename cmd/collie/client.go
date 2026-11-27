@@ -213,7 +213,6 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	project := flags.String("project", "", "run against this registered project instead of the one containing the working directory")
 	workflowName := flags.String("workflow", "", "run this workflow directly instead of letting the coordinator triage")
-	detach := flags.Bool("detach", false, "submit and return; the coordinator keeps running in its Herdr tab")
 	asJSON := flags.Bool("json", false, "print the raw API response")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -264,49 +263,6 @@ func runRunCommand(paths runtimePaths, args []string) error {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
 	}
 	fmt.Printf("submitted run %s (status %s, project %s)\n", run.ID, run.Status, run.Project)
-
-	// A coordinated run puts the manager in this terminal: the CLI waits for
-	// the coordinator session, then takes it over. Detaching leaves the run
-	// running under the service's supervision; attach returns any time.
-	if *workflowName == "" && !*detach {
-		return attachCoordinator(paths, run.ID)
-	}
-	return nil
-}
-
-// attachCoordinator polls the run until the coordinator session exists, then
-// takes it over in the calling terminal. When the user detaches, the run
-// keeps going and the CLI reports where to find it.
-func attachCoordinator(paths runtimePaths, runID string) error {
-	deadline := time.Now().Add(2 * time.Minute)
-	agentName := ""
-	for time.Now().Before(deadline) {
-		run, err := fetchRun(paths, runID)
-		if err != nil {
-			return err
-		}
-		if run.Metadata["role"] == "coordinator" && run.Metadata["agent_name"] != "" {
-			agentName = run.Metadata["agent_name"]
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if agentName == "" {
-		return fmt.Errorf("the coordinator session did not start in time; attach later with `collie attach %s`", runID)
-	}
-
-	fmt.Printf("taking over the coordinator session (%s) — detach to let it run in the background\n", agentName)
-	command := herdr.Attach(agentName)
-	command = append(command, "--takeover")
-	attach := exec.Command(command[0], command[1:]...)
-	attach.Stdin = os.Stdin
-	attach.Stdout = os.Stdout
-	attach.Stderr = os.Stderr
-	if err := attach.Run(); err != nil {
-		return fmt.Errorf("coordinator attach: %w", err)
-	}
-	fmt.Printf("detached from run %s — it keeps running under the service\n", runID)
-	fmt.Printf("re-attach with `collie attach %s`, watch with `collie status %s`\n", runID, runID)
 	return nil
 }
 
