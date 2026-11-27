@@ -185,6 +185,32 @@ kbd {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
+[data-copy] {
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color .12s, background-color .12s, border-color .12s;
+}
+.cid[data-copy],
+.meta-val[data-copy] {
+  padding: 1px 5px;
+  border: 1px solid transparent;
+}
+.meta-val[data-copy] {
+  align-self: flex-start;
+  max-width: 100%;
+}
+[data-copy]:hover,
+.drawer-head .cid[data-copy]:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+[data-copy].copied,
+.drawer-head .cid[data-copy].copied {
+  color: var(--succeeded);
+  background: color-mix(in srgb, var(--succeeded) 16%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--succeeded) 55%, var(--border));
+}
 
 /* Top bar */
 header.top {
@@ -1100,7 +1126,7 @@ main {
   <aside id="drawer" hidden aria-label="Run detail drawer">
     <div class="drawer-head">
       <span id="drawer-status-badge"></span>
-      <span id="drawer-run-id" class="cid"></span>
+      <span id="drawer-run-id" class="cid" data-copy="" data-copy-label="ID"></span>
       <div class="spacer"></div>
       <button type="button" id="drawer-cancel-btn" class="danger" hidden>Cancel Run</button>
       <button type="button" id="drawer-close-btn" class="ghost" title="Close (Esc)">✕</button>
@@ -1274,7 +1300,33 @@ main {
   function slugBadgeHTML(task) {
     const slug = (task && task.slug) || "";
     if (!slug) return "";
-    return `<span class="chip slug" title="Task slug: ${escapeHTML(slug)}">${escapeHTML(slug)}</span>`;
+    return `<span class="chip slug" data-copy="${escapeHTML(slug)}" data-copy-label="slug" title="Click to copy slug: ${escapeHTML(slug)}">${escapeHTML(slug)}</span>`;
+  }
+
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {}
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (_) {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
   }
 
   function displayTaskTitle(task) {
@@ -1460,7 +1512,7 @@ main {
       <article class="kcard s-${escapeHTML(run.status)}${isSel ? " sel" : ""}" data-run-id="${escapeHTML(run.id)}">
         <div class="card-head">
           ${statusBadgeHTML(run.status)}
-          <span class="cid" title="${escapeHTML(run.id)}">${escapeHTML(shortID(run.id))}</span>
+          <span class="cid" data-copy="${escapeHTML(run.id)}" data-copy-label="ID" title="Click to copy ID: ${escapeHTML(run.id)}">${escapeHTML(shortID(run.id))}</span>
         </div>
         <div class="card-badges">
           <span class="chip">${escapeHTML(run.project)}</span>
@@ -1605,7 +1657,7 @@ main {
           <article class="swimlane s-${escapeHTML(run.status)}${isSel ? " sel" : ""}" data-run-id="${escapeHTML(run.id)}">
             <div class="swimlane-head">
               ${statusBadgeHTML(run.status)}
-              <span class="cid" title="${escapeHTML(run.id)}">${escapeHTML(shortID(run.id))}</span>
+              <span class="cid" data-copy="${escapeHTML(run.id)}" data-copy-label="ID" title="Click to copy ID: ${escapeHTML(run.id)}">${escapeHTML(shortID(run.id))}</span>
               ${workflowBadgeHTML(run.workflow)}
               ${slugBadgeHTML(run.task)}
               <span class="swimlane-task" title="${escapeHTML(taskTitle)}">${escapeHTML(taskTitle)}</span>
@@ -1689,6 +1741,9 @@ main {
     document.getElementById("drawer-status-badge").innerHTML = statusBadgeHTML(run.status);
     const idEl = document.getElementById("drawer-run-id");
     idEl.textContent = run.id;
+    idEl.dataset.copy = run.id;
+    idEl.dataset.copyLabel = "ID";
+    idEl.title = `Click to copy ID: ${run.id}`;
 
     const cancelBtn = document.getElementById("drawer-cancel-btn");
     const cancellable = run.status === "queued" || run.status === "running" || run.status === "waiting_for_user";
@@ -1761,7 +1816,7 @@ main {
           ${taskSlug ? `
           <div class="meta-item">
             <span class="meta-label">Slug</span>
-            <span class="meta-val" title="${escapeHTML(taskSlug)}">${escapeHTML(taskSlug)}</span>
+            <span class="meta-val" data-copy="${escapeHTML(taskSlug)}" data-copy-label="slug" title="Click to copy slug: ${escapeHTML(taskSlug)}">${escapeHTML(taskSlug)}</span>
           </div>` : ""}
           <div class="meta-item">
             <span class="meta-label">Base Commit</span>
@@ -2005,6 +2060,23 @@ main {
 
   // Event Listeners
   document.addEventListener("click", (e) => {
+    const copyEl = e.target.closest("[data-copy]");
+    if (copyEl) {
+      const val = copyEl.dataset.copy;
+      if (val) {
+        const label = copyEl.dataset.copyLabel || "value";
+        copyTextToClipboard(val).then((ok) => {
+          if (ok) {
+            copyEl.classList.add("copied");
+            setTimeout(() => copyEl.classList.remove("copied"), 900);
+            showToast("Copied " + label + ": " + val);
+          } else {
+            showToast("Failed to copy " + label);
+          }
+        });
+      }
+      return;
+    }
     const card = e.target.closest("[data-run-id]");
     if (card) {
       selectRun(card.dataset.runId);
