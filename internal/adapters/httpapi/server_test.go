@@ -379,11 +379,99 @@ func TestServerRoutes(t *testing.T) {
 			`<textarea id="new-run-input" rows="14"`,
 			"Delete Run",
 			`id="drawer-delete-btn"`,
+			"Queued",
+			"Running",
+			"Waiting for user",
+			"Succeeded",
+			"Failed / Cancelled",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body missing %q", want)
 			}
 		}
+
+		t.Run("renderBoardView orders the 5 columns and groups failed and cancelled runs together", func(t *testing.T) {
+			columnsSource, err := extractJSConstArray(body, "COLUMNS")
+			if err != nil {
+				t.Fatalf("extract COLUMNS: %v", err)
+			}
+			var fnSources []string
+			for _, fnName := range []string{
+				"escapeHTML",
+				"shortID",
+				"relativeTime",
+				"stateIconSVG",
+				"statusBadgeHTML",
+				"workflowBadgeHTML",
+				"slugBadgeHTML",
+				"displayTaskTitle",
+				"renderStepProgressHTML",
+				"renderRunCardHTML",
+				"renderBoardView",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := columnsSource + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const state = { selectedRunId: null, lastBoardSig: "" };
+const boardEl = {
+  innerHTML: "",
+  querySelectorAll() { return []; }
+};
+const document = {
+  getElementById(id) {
+    if (id === "board-view") return boardEl;
+    return null;
+  }
+};
+
+assert(COLUMNS.length === 5, "expected 5 columns, got " + COLUMNS.length);
+const labels = COLUMNS.map(c => c.label);
+const wantLabels = ["Queued", "Running", "Waiting for user", "Succeeded", "Failed / Cancelled"];
+assert(JSON.stringify(labels) === JSON.stringify(wantLabels),
+  "unexpected column labels: " + JSON.stringify(labels));
+
+renderBoardView([
+  { id: "run-q1", project: "collie", status: "queued", task: { title: "Queued task" }, steps: [] },
+  { id: "run-r1", project: "collie", status: "running", task: { title: "Running task" }, steps: [] },
+  { id: "run-w1", project: "collie", status: "waiting_for_user", task: { title: "Waiting task" }, steps: [] },
+  { id: "run-s1", project: "collie", status: "succeeded", task: { title: "Succeeded task" }, steps: [] },
+  { id: "run-f1", project: "collie", status: "failed", task: { title: "Failed task" }, steps: [] },
+  { id: "run-c1", project: "collie", status: "cancelled", task: { title: "Cancelled task" }, steps: [] }
+]);
+
+const html = boardEl.innerHTML;
+const sectionParts = html.split("<section class=\"col ").slice(1);
+assert(sectionParts.length === 5, "expected 5 rendered column sections, got " + sectionParts.length);
+
+for (let i = 0; i < wantLabels.length; i++) {
+  assert(sectionParts[i].includes("<span>" + wantLabels[i] + "</span>"),
+    "column " + i + " missing label " + wantLabels[i] + ": " + sectionParts[i]);
+}
+
+const failedCancelledCol = sectionParts[4];
+assert(failedCancelledCol.includes("<span class=\"count\">2</span>"),
+  "expected Failed / Cancelled count = 2, got: " + failedCancelledCol);
+assert(failedCancelledCol.includes("kcard s-failed") && failedCancelledCol.includes("data-run-id=\"run-f1\""),
+  "expected failed run card with s-failed class in Failed / Cancelled column: " + failedCancelledCol);
+assert(failedCancelledCol.includes("kcard s-cancelled") && failedCancelledCol.includes("data-run-id=\"run-c1\""),
+  "expected cancelled run card with s-cancelled class in Failed / Cancelled column: " + failedCancelledCol);
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("renderBoardView failed: %v\n%s", err, string(out))
+			}
+		})
 
 		t.Run("findLatestNeedsUserEvent ignores answered wait events and resolves run_recovered", func(t *testing.T) {
 			fnSource, err := extractJSFunction(body, "findLatestNeedsUserEvent")
@@ -532,6 +620,35 @@ assert(badgesMatch[1].includes('class="chip slug"'), "card-badges should include
 			t.Error("the request context did not reach the storage dependency")
 		}
 	})
+}
+
+func extractJSConstArray(htmlSource, constName string) (string, error) {
+	sig := "const " + constName + " ="
+	start := strings.Index(htmlSource, sig)
+	if start < 0 {
+		return "", fmt.Errorf("const %s not found", constName)
+	}
+	bracketStart := strings.Index(htmlSource[start:], "[")
+	if bracketStart < 0 {
+		return "", fmt.Errorf("opening bracket for %s not found", constName)
+	}
+	depth := 0
+	for i := start + bracketStart; i < len(htmlSource); i++ {
+		switch htmlSource[i] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				end := i + 1
+				if end < len(htmlSource) && htmlSource[end] == ';' {
+					end++
+				}
+				return htmlSource[start:end], nil
+			}
+		}
+	}
+	return "", fmt.Errorf("closing bracket for %s not found", constName)
 }
 
 func extractJSFunction(htmlSource, funcName string) (string, error) {
