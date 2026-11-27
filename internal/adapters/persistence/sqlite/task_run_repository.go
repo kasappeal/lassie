@@ -109,6 +109,11 @@ func (s *Store) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, erro
 	return runs[0], nil
 }
 
+// ListTaskRuns returns all runs in reverse creation order, newest first.
+func (s *Store) ListTaskRuns(ctx context.Context) ([]domain.TaskRun, error) {
+	return s.listTaskRunsOrdered(ctx, "1 = 1", "r.created_at DESC, r.id DESC")
+}
+
 // ListTaskRunsByStatus returns runs in creation order, oldest first.
 func (s *Store) ListTaskRunsByStatus(ctx context.Context, status domain.RunStatus) ([]domain.TaskRun, error) {
 	return s.listTaskRuns(ctx, "r.status = ?", status)
@@ -144,9 +149,13 @@ const taskRunColumns = `r.id, r.project, r.base_commit, r.execution_metadata, r.
 	t.id, t.input, t.created_at`
 
 func (s *Store) listTaskRuns(ctx context.Context, condition string, args ...any) ([]domain.TaskRun, error) {
+	return s.listTaskRunsOrdered(ctx, condition, "r.created_at, r.id", args...)
+}
+
+func (s *Store) listTaskRunsOrdered(ctx context.Context, condition, orderBy string, args ...any) ([]domain.TaskRun, error) {
 	query := fmt.Sprintf(
-		"SELECT %s FROM task_runs r JOIN tasks t ON t.id = r.task_id WHERE %s ORDER BY r.created_at, r.id",
-		taskRunColumns, condition,
+		"SELECT %s FROM task_runs r JOIN tasks t ON t.id = r.task_id WHERE %s ORDER BY %s",
+		taskRunColumns, condition, orderBy,
 	)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

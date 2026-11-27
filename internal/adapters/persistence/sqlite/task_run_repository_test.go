@@ -171,6 +171,70 @@ func TestGetTaskRunNotFound(t *testing.T) {
 	}
 }
 
+func TestListTaskRunsReverseCreationOrder(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	if err != nil {
+		t.Fatalf("Open() unexpected error: %v", err)
+	}
+	defer store.Close()
+
+	empty, err := store.ListTaskRuns(ctx)
+	if err != nil {
+		t.Fatalf("ListTaskRuns() empty unexpected error: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("len(ListTaskRuns()) = %d, want 0", len(empty))
+	}
+
+	baseTime := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+
+	run1 := newTestTaskRun("run-1")
+	run1.Task.ID = "task-1"
+	run1.CreatedAt = baseTime
+	run1.Steps = []domain.StepRun{
+		{ID: "step-run-1", RunID: "run-1", StepID: "implement", Status: domain.StepPending},
+	}
+
+	run2 := newTestTaskRun("run-2")
+	run2.Task.ID = "task-2"
+	run2.CreatedAt = baseTime.Add(time.Minute)
+	run2.Steps = []domain.StepRun{
+		{ID: "step-run-2", RunID: "run-2", StepID: "implement", Status: domain.StepRunning},
+	}
+
+	run3 := newTestTaskRun("run-3")
+	run3.Task.ID = "task-3"
+	run3.CreatedAt = baseTime.Add(time.Minute)
+	run3.Steps = []domain.StepRun{
+		{ID: "step-run-3", RunID: "run-3", StepID: "implement", Status: domain.StepSucceeded},
+	}
+
+	for index, run := range []domain.TaskRun{run1, run2, run3} {
+		event := newTestEvent("event-"+run.ID, run.ID, "run_created", run.CreatedAt.Add(time.Duration(index)*time.Second))
+		if err := store.CreateTaskRun(ctx, run, event); err != nil {
+			t.Fatalf("CreateTaskRun(%s) unexpected error: %v", run.ID, err)
+		}
+	}
+
+	listed, err := store.ListTaskRuns(ctx)
+	if err != nil {
+		t.Fatalf("ListTaskRuns() unexpected error: %v", err)
+	}
+	if len(listed) != 3 {
+		t.Fatalf("len(ListTaskRuns()) = %d, want 3", len(listed))
+	}
+	wantIDs := []string{"run-3", "run-2", "run-1"}
+	for i, wantID := range wantIDs {
+		if listed[i].ID != wantID {
+			t.Errorf("listed[%d].ID = %q, want %q", i, listed[i].ID, wantID)
+		}
+		if len(listed[i].Steps) != 1 || listed[i].Steps[0].RunID != wantID {
+			t.Errorf("listed[%d].Steps = %+v, want 1 step for %q", i, listed[i].Steps, wantID)
+		}
+	}
+}
+
 func newTestTaskRun(id string) domain.TaskRun {
 	createdAt := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	return domain.TaskRun{

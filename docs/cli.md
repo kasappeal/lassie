@@ -44,6 +44,18 @@ Behavior by invocation:
 - **Coordinated** (no `-w`): no workflow at submission; the coordinator spawns in its Herdr tab, is briefed, and triages among the project's allowlist while `collie run` returns immediately. Step into the session any time with `collie attach <run-id> [--takeover]`. A workflow outside the project allowlist cannot be triaged; direct runs may still use it with a warning.
 - **Direct** (`-w`): the workflow is known immediately; no coordinator. The run executes step by step; each step's agent is prompted directly and its own words become the step summary.
 
+### `collie runs [--project <name>] [--status <status>] [--json]`
+
+Lists runs in reverse creation order (newest first).
+
+| Flag | Meaning |
+| --- | --- |
+| `--project <name>` | only show runs for this project |
+| `--status <status>` | only show runs in this status (`queued`, `running`, `waiting_for_user`, `succeeded`, `failed`, `cancelled`) |
+| `--json` | print the raw API response |
+
+Without `--json`, prints one tab-separated line per run: `<id>\t<status>\t<project>\t<workflow>\t<task.input>` (using `-` when a coordinated run has no workflow selected yet, and normalizing newlines in `task.input` to spaces).
+
 ### `collie status <run-id> [--json]`
 
 The run header (state, project, workflow) and the per-step table (state, error, result summary), plus the run's execution metadata (session identifiers, settings).

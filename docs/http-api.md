@@ -23,6 +23,15 @@ Submit a run.
 
 `201` with the run (id, state, steps, warnings) · `404` unknown project or workflow · `409` the project already has an active run (path-running projects allow one run at a time).
 
+### `GET /v1/runs`
+
+List runs in reverse creation order (newest first) as a JSON array of run objects (`[]` when none match).
+
+Optional query parameters:
+
+- `?project=<name>` — filter runs by project name.
+- `?status=<status>` — filter runs by status.
+
 ### `GET /v1/runs/{id}`
 
 Run header (id, state, project, base commit, timestamps), steps with states and summaries, execution metadata (session identifiers, harness settings).

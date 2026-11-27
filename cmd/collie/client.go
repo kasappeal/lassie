@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -187,11 +188,60 @@ type runEntry struct {
 	BaseCommit string            `json:"base_commit"`
 	Metadata   map[string]string `json:"metadata"`
 	Warnings   []string          `json:"warnings"`
-	Steps      []struct {
+	Task       struct {
+		Input string `json:"input"`
+	} `json:"task"`
+	Steps []struct {
 		StepID string `json:"step_id"`
 		Status string `json:"status"`
 		Error  string `json:"error"`
 	} `json:"steps"`
+}
+
+func runRunsCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("runs", flag.ContinueOnError)
+	project := flags.String("project", "", "filter runs by project")
+	statusFilter := flags.String("status", "", "filter runs by status")
+	asJSON := flags.Bool("json", false, "print the raw API response")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if len(flags.Args()) > 0 {
+		return fmt.Errorf("usage: collie runs [--project <name>] [--status <status>] [--json]")
+	}
+
+	query := url.Values{}
+	if *project != "" {
+		query.Set("project", *project)
+	}
+	if *statusFilter != "" {
+		query.Set("status", *statusFilter)
+	}
+	path := "/v1/runs"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+
+	var runs []runEntry
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodGet, path, nil, &runs)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("service returned status %d: %s", status, strings.TrimSpace(string(raw)))
+	}
+	if *asJSON {
+		return printRawJSON(raw)
+	}
+	for _, run := range runs {
+		workflow := run.Workflow
+		if workflow == "" {
+			workflow = "-"
+		}
+		input := strings.Join(strings.Fields(run.Task.Input), " ")
+		fmt.Printf("%s\t%s\t%s\t%s\t%s\n", run.ID, run.Status, run.Project, workflow, input)
+	}
+	return nil
 }
 
 func fetchRun(paths runtimePaths, runID string) (runEntry, error) {

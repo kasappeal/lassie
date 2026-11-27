@@ -158,8 +158,16 @@ func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskI
 
 type fakeRuns struct {
 	runs     map[string]domain.TaskRun
+	list     []domain.TaskRun
 	err      error
 	getCalls int
+}
+
+func (f *fakeRuns) ListTaskRuns(ctx context.Context) ([]domain.TaskRun, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.list, nil
 }
 
 func (f *fakeRuns) GetTaskRun(ctx context.Context, id string) (domain.TaskRun, error) {
@@ -291,6 +299,94 @@ func captureStdout(t *testing.T, fn func()) string {
 		t.Fatalf("read captured stdout: %v", err)
 	}
 	return buf.String()
+}
+
+func TestRunRunsCommand(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "collie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+
+	run1 := domain.TaskRun{
+		ID:       "run-2",
+		Project:  "collie",
+		Status:   domain.RunRunning,
+		Workflow: domain.WorkflowSnapshot{Name: "quick-fix"},
+		Task: domain.Task{
+			ID:    "task-2",
+			Input: "Fix line one\nand line two",
+		},
+	}
+	run2 := domain.TaskRun{
+		ID:      "run-1",
+		Project: "other",
+		Status:  domain.RunQueued,
+		Task: domain.Task{
+			ID:    "task-1",
+			Input: "Triage task",
+		},
+	}
+	runs := &fakeRuns{list: []domain.TaskRun{run1, run2}}
+	projects := domain.Config{
+		Version: 1,
+		Projects: map[string]domain.Project{
+			"collie": {Name: "collie", Path: "/project"},
+		},
+	}
+	api := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+	paths := runtimePaths{socket: socket}
+
+	t.Run("tabular formatting with empty workflow placeholder and newline replacement", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := runRunsCommand(paths, nil); err != nil {
+				t.Fatalf("runRunsCommand() unexpected error: %v", err)
+			}
+		})
+
+		want := "run-2\trunning\tcollie\tquick-fix\tFix line one and line two\n" +
+			"run-1\tqueued\tother\t-\tTriage task\n"
+		if output != want {
+			t.Errorf("stdout = %q, want %q", output, want)
+		}
+	})
+
+	t.Run("filters by project and status", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := runRunsCommand(paths, []string{"--project", "other", "--status", "queued"}); err != nil {
+				t.Fatalf("runRunsCommand() unexpected error: %v", err)
+			}
+		})
+
+		want := "run-1\tqueued\tother\t-\tTriage task\n"
+		if output != want {
+			t.Errorf("stdout = %q, want %q", output, want)
+		}
+	})
+
+	t.Run("--json prints raw JSON array", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := runRunsCommand(paths, []string{"--project", "collie", "--json"}); err != nil {
+				t.Fatalf("runRunsCommand() unexpected error: %v", err)
+			}
+		})
+
+		var got []runEntry
+		if err := json.Unmarshal([]byte(output), &got); err != nil {
+			t.Fatalf("decode JSON output %q: %v", output, err)
+		}
+		if len(got) != 1 || got[0].ID != "run-2" || got[0].Workflow != "quick-fix" {
+			t.Errorf("JSON runs = %+v, want [run-2]", got)
+		}
+	})
 }
 
 func TestRunCoordinatorReportStepRewindValidation(t *testing.T) {

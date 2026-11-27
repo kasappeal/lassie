@@ -24,6 +24,7 @@ type RunSubmitter interface {
 
 // RunReader is the slice of run storage the API needs.
 type RunReader interface {
+	ListTaskRuns(ctx context.Context) ([]domain.TaskRun, error)
 	GetTaskRun(ctx context.Context, id string) (domain.TaskRun, error)
 	TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.Event, error)
 }
@@ -62,6 +63,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("GET /v1/health", server.handleHealth)
 	mux.HandleFunc("GET /v1/projects", server.handleProjects)
 	mux.HandleFunc("GET /v1/workflows", server.handleWorkflows)
+	mux.HandleFunc("GET /v1/runs", server.handleListRuns)
 	mux.HandleFunc("POST /v1/runs", server.handleSubmitRun)
 	mux.HandleFunc("GET /v1/runs/{id}", server.handleGetRun)
 	mux.HandleFunc("GET /v1/runs/{id}/events", server.handleGetRunEvents)
@@ -172,6 +174,29 @@ func writeSubmitError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusInternalServerError, err)
 	}
+}
+
+func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
+	runs, err := s.runs.ListTaskRuns(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	projectFilter := r.URL.Query().Get("project")
+	statusFilter := r.URL.Query().Get("status")
+
+	responses := make([]runResponse, 0, len(runs))
+	for _, run := range runs {
+		if projectFilter != "" && run.Project != projectFilter {
+			continue
+		}
+		if statusFilter != "" && string(run.Status) != statusFilter {
+			continue
+		}
+		responses = append(responses, runResponseFrom(run))
+	}
+	writeJSON(w, http.StatusOK, responses)
 }
 
 func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
