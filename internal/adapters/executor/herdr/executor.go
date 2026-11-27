@@ -341,7 +341,7 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 		return 0, "", fmt.Errorf("await command for step %q: %w", definition.ID, err)
 	}
 
-	summary := TranscriptSummary(output)
+	summary := CommandSummary(output, exitCode)
 	if summary == "" {
 		summary = fmt.Sprintf("command exited %d with no output", exitCode)
 	}
@@ -353,20 +353,66 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 // not a concern — the transcript is read from the exact session the executor
 // spawned for this step.
 func TranscriptSummary(transcript string) string {
-	lines := strings.Split(strings.TrimSpace(transcript), "\n")
+	out := strings.Join(summaryLines(transcript), "\n")
+	if len(out) > summaryMaxBytes {
+		out = out[len(out)-summaryMaxBytes:]
+	}
+	return out
+}
+
+const (
+	// summaryMaxBytes bounds a step summary: the verdict fits, the event stays readable.
+	summaryMaxBytes = 800
+	// commandTailLines is how many trailing output lines a command summary keeps.
+	commandTailLines = 12
+)
+
+// CommandSummary builds a command step's summary from its visible output. A
+// failed command also keeps the earlier lines that name what broke (a test
+// log's FAIL lines): a plain tail would cut the failing package off the log.
+func CommandSummary(output string, exitCode int) string {
+	lines := summaryLines(output)
+	if len(lines) == 0 {
+		return ""
+	}
+	start := len(lines) - commandTailLines
+	if start < 0 {
+		start = 0
+	}
+	tail := strings.Join(lines[start:], "\n")
+	if len(tail) > summaryMaxBytes {
+		tail = tail[len(tail)-summaryMaxBytes:]
+	}
+	if exitCode == 0 {
+		return tail
+	}
+	var signals []string
+	for _, line := range lines[:start] {
+		if strings.Contains(line, "FAIL") || strings.HasPrefix(strings.TrimSpace(line), "panic:") {
+			signals = append(signals, line)
+		}
+	}
+	if len(signals) == 0 {
+		return tail
+	}
+	prefix := strings.Join(signals, "\n")
+	if len(prefix) > summaryMaxBytes {
+		prefix = prefix[len(prefix)-summaryMaxBytes:]
+	}
+	return prefix + "\n" + tail
+}
+
+// summaryLines drops blank lines and trailing whitespace from a transcript.
+func summaryLines(transcript string) []string {
 	var text []string
-	for _, line := range lines {
+	for _, line := range strings.Split(strings.TrimSpace(transcript), "\n") {
 		trimmed := strings.TrimRight(line, " \t")
 		if strings.TrimSpace(trimmed) == "" {
 			continue
 		}
 		text = append(text, trimmed)
 	}
-	out := strings.Join(text, "\n")
-	if len(out) > 800 {
-		out = out[len(out)-800:]
-	}
-	return out
+	return text
 }
 
 type sessionInfo struct {
