@@ -7,6 +7,28 @@ import (
 	"unicode/utf8"
 )
 
+func TestRunStatusIsFinal(t *testing.T) {
+	tests := []struct {
+		status RunStatus
+		want   bool
+	}{
+		{status: RunQueued, want: false},
+		{status: RunRunning, want: false},
+		{status: RunWaitingForUser, want: false},
+		{status: RunSucceeded, want: true},
+		{status: RunFailed, want: true},
+		{status: RunCancelled, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(string(tt.status), func(t *testing.T) {
+			if got := tt.status.IsFinal(); got != tt.want {
+				t.Errorf("RunStatus(%q).IsFinal() = %v, want %v", tt.status, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTaskRunTransitionTo(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -35,8 +35,8 @@ Plain Go, no external libraries. Entities (`TaskRun`, `Workflow`, `Event`, `Conf
 
 Use cases and **ports** — the interfaces adapters fulfill and the app consumes:
 
-- `TaskRunRepository` — persistence, including the atomic `queued → running` compare-and-swap claim.
-- `Git` — inspection and worktree creation. A deep module: three methods, a lot of behavior (orphan-branch recovery, reattachment, base-commit pinning).
+- `TaskRunRepository` — persistence, including the atomic `queued → running` compare-and-swap claim and transactional deletion of settled runs.
+- `Git` — inspection, worktree creation, and worktree/branch removal on run deletion. A deep module: four methods, a lot of behavior (orphan-branch recovery, reattachment, base-commit pinning, safe teardown).
 - `WorkflowSource` — resolve a named workflow into an immutable snapshot; list names.
 - `RunExecutor` — runs one run to settlement, returning facts (the scheduler owns transitions).
 - `StepAgentSpawner`, `AgentMessenger`, `StepWatcher` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker.

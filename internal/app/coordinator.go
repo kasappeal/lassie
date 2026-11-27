@@ -112,6 +112,15 @@ type CoordinatorService struct {
 	// Workspaces renames a run's execution workspace when triage refines the
 	// title. Optional and display-only: a failed rename never fails triage.
 	Workspaces RunWorkspaceNamer
+
+	// WorkspaceCloser closes a settled run's execution workspace when the run
+	// is deleted. Optional; missing or already closed workspaces are ignored.
+	WorkspaceCloser RunWorkspaceCloser
+
+	// Git and Worktrees clean up a deleted run's worktree directory and
+	// collie/<runID> branch when configured.
+	Git       Git
+	Worktrees string
 }
 
 // NewCoordinatorService wires coordinator control. Spawner and messenger are
@@ -697,6 +706,38 @@ func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
 	}
 	if s.OnSettled != nil {
 		return s.OnSettled(ctx)
+	}
+	return nil
+}
+
+// Delete removes a settled run and its worktree, branch, artifacts, and Herdr
+// workspace. Active runs (queued, running, waiting_for_user) must be settled
+// or cancelled first.
+func (s *CoordinatorService) Delete(ctx context.Context, runID string) error {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if !run.Status.IsFinal() {
+		return fmt.Errorf("%w: run %s is %q", ErrRunNotSettled, run.ID, run.Status)
+	}
+
+	if s.WorkspaceCloser != nil {
+		_ = s.WorkspaceCloser.CloseRunWorkspace(ctx, run)
+	}
+	if s.Git != nil {
+		project := s.projects.Projects[run.Project]
+		if err := s.Git.RemoveWorktree(ctx, project.Path, run.ID, s.Worktrees); err != nil {
+			return fmt.Errorf("remove worktree for run %s: %w", run.ID, err)
+		}
+	}
+	if s.artifacts != "" {
+		if err := os.RemoveAll(filepath.Join(s.artifacts, run.ID)); err != nil {
+			return fmt.Errorf("remove artifacts for run %s: %w", run.ID, err)
+		}
+	}
+	if err := s.repos.DeleteTaskRun(ctx, run.ID); err != nil {
+		return fmt.Errorf("delete run %s: %w", run.ID, err)
 	}
 	return nil
 }

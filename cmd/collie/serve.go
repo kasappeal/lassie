@@ -89,22 +89,22 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 		return nil, fmt.Errorf("resolve collie binary: %w", err)
 	}
 	executor := chooseExecutor(loaded, store, workflows, paths.artifacts, filepath.Dir(paths.configPath), paths.socket, binaryPath)
-	spawner, isSpawner := executor.(app.StepAgentSpawner)
-	commander, isCommander := executor.(app.StepCommandRunner)
-	messenger, isMessenger := executor.(app.AgentMessenger)
-	watcher, isWatcher := executor.(app.StepWatcher)
+	spawner, _ := executor.(app.StepAgentSpawner)
+	commander, _ := executor.(app.StepCommandRunner)
+	messenger, _ := executor.(app.AgentMessenger)
+	watcher, _ := executor.(app.StepWatcher)
 	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil)
 	scheduler := app.NewRunScheduler(store, executor, loaded, paths.worktrees, nil)
 
-	// The executor cannot coordinate when it lacks the spawner, messenger,
-	// and watcher ports; coordinator endpoints then stay unavailable (503).
-	var coordinatorService *app.CoordinatorService
-	if isSpawner && isCommander && isMessenger && isWatcher {
-		coordinatorService = app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, spawner, commander, messenger, watcher)
-		coordinatorService.OnSettled = scheduler.ProcessQueued
-		if namer, ok := executor.(app.RunWorkspaceNamer); ok {
-			coordinatorService.Workspaces = namer
-		}
+	coordinatorService := app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, spawner, commander, messenger, watcher)
+	coordinatorService.OnSettled = scheduler.ProcessQueued
+	coordinatorService.Git = gitClient
+	coordinatorService.Worktrees = paths.worktrees
+	if namer, ok := executor.(app.RunWorkspaceNamer); ok {
+		coordinatorService.Workspaces = namer
+	}
+	if closer, ok := executor.(app.RunWorkspaceCloser); ok {
+		coordinatorService.WorkspaceCloser = closer
 	}
 
 	ctx := context.Background()

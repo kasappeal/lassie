@@ -1050,6 +1050,7 @@ main {
       <span id="drawer-run-id" class="cid" data-copy="" data-copy-label="ID"></span>
       <div class="spacer"></div>
       <button type="button" id="drawer-cancel-btn" class="danger" hidden>Cancel Run</button>
+      <button type="button" id="drawer-delete-btn" class="danger" hidden>Delete Run</button>
       <button type="button" id="drawer-close-btn" class="ghost" title="Close (Esc)">✕</button>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
@@ -1639,6 +1640,10 @@ main {
     const cancellable = run.status === "queued" || run.status === "running" || run.status === "waiting_for_user";
     cancelBtn.hidden = !cancellable;
 
+    const deleteBtn = document.getElementById("drawer-delete-btn");
+    const deletable = run.status === "succeeded" || run.status === "failed" || run.status === "cancelled";
+    deleteBtn.hidden = !deletable;
+
     // 1. Waiting for user action card
     let waitingHTML = "";
     if (run.status === "waiting_for_user") {
@@ -2068,6 +2073,33 @@ main {
       }
     } catch (_) {
       showToast("Network error cancelling run");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("drawer-delete-btn").addEventListener("click", async () => {
+    const runId = state.selectedRunId;
+    if (!runId) return;
+    if (!window.confirm(`Delete run ${shortID(runId)} and its worktree, branch, artifacts, and workspace?`)) {
+      return;
+    }
+    const btn = document.getElementById("drawer-delete-btn");
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/v1/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || `Delete failed (${res.status})`);
+      } else {
+        delete state.eventsByRun[runId];
+        state.runStatuses.delete(runId);
+        selectRun(null);
+        showToast(`Run ${shortID(runId)} deleted`);
+        await pollAll();
+      }
+    } catch (_) {
+      showToast("Network error deleting run");
     } finally {
       btn.disabled = false;
     }

@@ -25,6 +25,8 @@ var _ app.StepAgentSpawner = Executor{}
 var _ app.AgentMessenger = Executor{}
 var _ app.StepWatcher = Executor{}
 var _ app.StepCommandRunner = Executor{}
+var _ app.RunWorkspaceNamer = Executor{}
+var _ app.RunWorkspaceCloser = Executor{}
 
 // Executor runs task runs through pi sessions inside Herdr tabs. Direct runs
 // drive their steps themselves; coordinated runs spawn a coordinator session
@@ -741,6 +743,17 @@ func (e Executor) RenameRunWorkspace(ctx context.Context, run domain.TaskRun) er
 		return nil
 	}
 	return e.client.RenameWorkspace(ctx, workspaceID, runWorkspaceLabel(run))
+}
+
+// CloseRunWorkspace closes the run's Herdr workspace when a settled run is
+// deleted, tolerating runs without a recorded workspace or workspaces that
+// have already been closed.
+func (e Executor) CloseRunWorkspace(ctx context.Context, run domain.TaskRun) error {
+	workspaceID := run.Metadata["workspace_id"]
+	if workspaceID == "" {
+		return nil
+	}
+	return e.client.CloseWorkspace(ctx, workspaceID)
 }
 
 // coordinatorEnv is the environment every coordinator session needs.

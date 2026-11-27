@@ -362,6 +362,9 @@ type fakeGit struct {
 	createInfo domain.WorktreeInfo
 	createErr  error
 	created    []createCall
+
+	removeErr error
+	removed   []string
 }
 
 func (f *fakeGit) Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error) {
@@ -382,6 +385,11 @@ func (f *fakeGit) CreateWorktree(ctx context.Context, projectPath, baseCommit, r
 		worktreesDir: worktreesDir,
 	})
 	return f.createInfo, f.createErr
+}
+
+func (f *fakeGit) RemoveWorktree(ctx context.Context, projectPath, runID, worktreesDir string) error {
+	f.removed = append(f.removed, runID)
+	return f.removeErr
 }
 
 type fakeWorkflows map[string]domain.WorkflowSnapshot

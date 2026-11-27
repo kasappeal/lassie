@@ -13,6 +13,7 @@ import (
 // Implemented by app.CoordinatorService; tests provide fakes.
 type RunCoordinatorAPI interface {
 	Cancel(ctx context.Context, runID string) error
+	Delete(ctx context.Context, runID string) error
 	SelectWorkflow(ctx context.Context, runID, workflow, reason string, title ...string) error
 	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error)
 	WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error)
@@ -38,6 +39,17 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
+}
+
+func (s *Server) handleDeleteRun(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	if err := s.coordinator.Delete(r.Context(), r.PathValue("id")); err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 func (s *Server) handleWaitStep(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +190,7 @@ func writeCoordinatorError(w http.ResponseWriter, err error) {
 	case errors.Is(err, app.ErrTaskRunNotFound), errors.Is(err, app.ErrWorkflowNotFound), errors.Is(err, app.ErrStepNotFound):
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, app.ErrRunNotRunning), errors.Is(err, app.ErrRunNotWaiting),
+		errors.Is(err, app.ErrRunNotSettled),
 		errors.Is(err, app.ErrWorkflowAlreadySelected), errors.Is(err, app.ErrWorkflowNotAllowed),
 		errors.Is(err, app.ErrStepNotPending), errors.Is(err, app.ErrStepNotRunning):
 		writeError(w, http.StatusConflict, err)
