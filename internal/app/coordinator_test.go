@@ -773,6 +773,74 @@ func TestCoordinatorReportStep(t *testing.T) {
 		}
 	})
 
+	t.Run("rewinds increment attempts for all rewound steps so re-running them spawns distinct agent sessions", func(t *testing.T) {
+		dir := t.TempDir()
+		workflows := fakeWorkflows{
+			"two-step-retry": domain.WorkflowSnapshot{
+				Version:     1,
+				Name:        "two-step-retry",
+				Description: "Implement then adversarial review",
+				Steps: []domain.WorkflowStep{
+					{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Implement", MaxAttempts: 2},
+					{ID: "adversarial_review", Type: domain.StepTypeAgent, Prompt: "Review"},
+				},
+			},
+		}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		svc, settled, store := newCoordinator(t, dir, workflows, coordinatorConfig([]string{"two-step-retry"}), spawner, &fakeMessenger{})
+		storeRunningRun(t, store, domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "two-step-retry", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+
+		// First attempt: implement -> adversarial_review (rewind to implement).
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "First implement"); err != nil {
+			t.Fatalf("StartStep(implement 1): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "implemented v1", ""); err != nil {
+			t.Fatalf("ReportStep(implement 1): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "adversarial_review", "First review"); err != nil {
+			t.Fatalf("StartStep(adversarial_review 1): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "adversarial_review", "failed", "found bug", "implement"); err != nil {
+			t.Fatalf("ReportStep(adversarial_review rewind): %v", err)
+		}
+
+		// Second attempt: re-run implement -> re-run adversarial_review.
+		if _, err := svc.StartStep(ctx, "run-1", "implement", "Second implement"); err != nil {
+			t.Fatalf("StartStep(implement 2): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "implement", "succeeded", "implemented v2", ""); err != nil {
+			t.Fatalf("ReportStep(implement 2): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "adversarial_review", "Second review"); err != nil {
+			t.Fatalf("StartStep(adversarial_review 2): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "adversarial_review", "succeeded", "lgtm", ""); err != nil {
+			t.Fatalf("ReportStep(adversarial_review 2): %v", err)
+		}
+
+		if *settled != 1 {
+			t.Fatalf("settled = %d, want 1", *settled)
+		}
+		if len(spawner.calls) != 4 {
+			t.Fatalf("spawner calls = %d, want 4", len(spawner.calls))
+		}
+		if got := spawner.calls[0].run.Steps[0].Attempts; got != 0 {
+			t.Errorf("first implement call Attempts = %d, want 0", got)
+		}
+		if got := spawner.calls[1].run.Steps[1].Attempts; got != 0 {
+			t.Errorf("first adversarial_review call Attempts = %d, want 0", got)
+		}
+		if got := spawner.calls[2].run.Steps[0].Attempts; got != 1 {
+			t.Errorf("second implement call Attempts = %d, want 1", got)
+		}
+		if got := spawner.calls[3].run.Steps[1].Attempts; got != 1 {
+			t.Errorf("second adversarial_review call Attempts = %d, want 1", got)
+		}
+	})
+
 	t.Run("validates rewind_to target and status", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
