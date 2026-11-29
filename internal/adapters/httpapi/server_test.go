@@ -362,10 +362,13 @@ func TestServerRoutes(t *testing.T) {
 			`id="drawer"`,
 			"run-modal-backdrop",
 			"run-modal",
-			`aria-labelledby="drawer-run-id"`,
+			`aria-labelledby="drawer-title"`,
+			`id="drawer-title"`,
 			"Step Pipeline Graph",
 			"renderBoardView",
 			"renderDAGRowHTML",
+			"renderSelectedStepDetailHTML",
+			"toggleSelectedStep",
 			`id="desktop-notif-btn"`,
 			"notifyRunWaiting",
 			"collie-waiting-",
@@ -382,7 +385,7 @@ func TestServerRoutes(t *testing.T) {
 			`<textarea id="new-run-input" rows="14" aria-label="Task prompt"`,
 			`title="Submit run (Ctrl+Enter / ⌘+Enter)"`,
 			"handleNewRunInputKeydown",
-			"Delete Run",
+			`aria-label="Delete Run"`,
 			`id="drawer-delete-btn"`,
 			"Queued",
 			"Running",
@@ -734,6 +737,246 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("handleNewRunInputKeydown failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("task detail modal renders title in header, delete icon button, top badges, 30-line clamped prompt, click-to-view step details, collapsed ledger, and inline event summary", func(t *testing.T) {
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			// Verify static HTML/CSS contracts in body
+			if !strings.Contains(body, `id="drawer-delete-btn" class="danger drawer-delete-btn" aria-label="Delete Run"`) {
+				t.Errorf("expected #drawer-delete-btn to carry aria-label=\"Delete Run\"")
+			}
+			if strings.Contains(body, `>Delete Run</button>`) {
+				t.Errorf("expected #drawer-delete-btn not to use 'Delete Run' button text")
+			}
+			for _, cssWant := range []string{
+				"-webkit-line-clamp: 30;",
+				"overflow-y: auto;",
+				"margin-left: auto;",
+				"text-transform: lowercase;",
+				"display: inline-block;",
+				"white-space: pre-wrap;",
+			} {
+				if !strings.Contains(body, cssWant) {
+					t.Errorf("expected CSS rule %q in ui.html", cssWant)
+				}
+			}
+			if strings.Contains(body, "dag-node-sub") {
+				t.Errorf("expected .dag-node-sub to be removed from ui.html")
+			}
+
+			var fnSources []string
+			for _, fnName := range []string{
+				"escapeHTML",
+				"formatTimestamp",
+				"stateIconSVG",
+				"statusBadgeHTML",
+				"slugBadgeHTML",
+				"displayTaskTitle",
+				"renderDrawerTopBadgesHTML",
+				"renderTaskPromptHTML",
+				"renderDAGRowHTML",
+				"renderSelectedStepDetailHTML",
+				"toggleSelectedStep",
+				"findLatestNeedsUserEvent",
+				"formatEventDataBadges",
+				"renderDrawer",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const longPromptLines = [];
+for (let i = 1; i <= 40; i++) {
+  longPromptLines.push("Line " + i + " of the task prompt");
+}
+const longPrompt = longPromptLines.join("\n");
+
+const run = {
+  id: "01a21e0c-bd67-7551-929c-f9fdf386a9ed",
+  project: "collie",
+  workflow: "quick-fix",
+  status: "succeeded",
+  base_commit: "abc1234",
+  created_at: "2026-10-30T12:00:00Z",
+  completed_at: "2026-10-30T12:05:00Z",
+  task: {
+    title: "Improve task detail modal",
+    slug: "Improve-Task-Detail-Modal",
+    input: longPrompt
+  },
+  steps: [
+    { step_id: "plan", status: "succeeded", attempts: 1, result_summary: "Planned all 5 UI tasks" },
+    { step_id: "implement", status: "failed", attempts: 2, error: "build failed" },
+    { step_id: "verify", status: "pending", attempts: 0 }
+  ]
+};
+
+const events = [
+  {
+    id: "ev-1",
+    type: "step_reported",
+    created_at: "2026-10-30T12:04:00Z",
+    data: { step: "plan", status: "succeeded", summary: "Line 1 summary\nLine 2 summary" }
+  }
+];
+
+const state = {
+  runs: [run],
+  eventsByRun: { [run.id]: events },
+  selectedRunId: run.id,
+  lastDrawerSig: "",
+  openDetailsKeys: new Set(),
+  selectedStepByRun: {}
+};
+
+const elements = {
+  "drawer": { hidden: true },
+  "drawer-title": { textContent: "", title: "" },
+  "drawer-cancel-btn": { hidden: false },
+  "drawer-delete-btn": { hidden: true },
+  "drawer-body": {
+    innerHTML: "",
+    scrollTop: 0,
+    querySelectorAll() { return []; }
+  },
+  "waiting-answer-input": null,
+  "waiting-answer-form": null,
+  "drawer-task-box": null,
+  "task-prompt-toggle": null
+};
+
+const document = {
+  activeElement: null,
+  getElementById(id) {
+    return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
+  }
+};
+
+// Initial render
+renderDrawer();
+
+// Task 1: Title in modal header, Delete button visible for settled run, top badges in body
+assert(elements["drawer"].hidden === false, "drawer should be visible");
+assert(elements["drawer-title"].textContent === "Improve task detail modal",
+  "drawer-title should show task title, got: " + elements["drawer-title"].textContent);
+assert(elements["drawer-delete-btn"].hidden === false, "delete button should be visible for succeeded run");
+assert(elements["drawer-cancel-btn"].hidden === true, "cancel button should be hidden for succeeded run");
+
+const bodyHTML = elements["drawer-body"].innerHTML;
+assert(bodyHTML.startsWith("\n      <div class=\"drawer-top-badges\">"),
+  "drawer-body should start with .drawer-top-badges: " + bodyHTML.slice(0, 160));
+const topBadgesEnd = bodyHTML.indexOf("</div>");
+const topBadgesSection = bodyHTML.slice(0, topBadgesEnd + 6);
+assert(topBadgesSection.includes("id=\"drawer-status-badge\""), "top badges should include status badge");
+assert(topBadgesSection.includes("class=\"chip slug\"") && topBadgesSection.includes(">improve-task-detail-modal<"),
+  "top badges should include lowercase task slug badge: " + topBadgesSection);
+assert(topBadgesSection.includes("id=\"drawer-run-id\"") && topBadgesSection.includes("01a21e0c-bd67-7551-929c-f9fdf386a9ed"),
+  "top badges should include task UUID badge: " + topBadgesSection);
+const statusPos = topBadgesSection.indexOf("id=\"drawer-status-badge\"");
+const slugPos = topBadgesSection.indexOf("class=\"chip slug\"");
+const uuidPos = topBadgesSection.indexOf("id=\"drawer-run-id\"");
+assert(statusPos < slugPos && slugPos < uuidPos,
+  "expected status badge, then slug badge, then right-aligned UUID badge");
+
+// Task 2: 30-line clamped prompt + Show all button toggle persisted via openDetailsKeys
+assert(bodyHTML.includes("id=\"drawer-task-box\" class=\"task-box clamped\""),
+  "long prompt should render with .task-box.clamped by default");
+assert(bodyHTML.includes("id=\"task-prompt-toggle\"") && bodyHTML.includes(">Show all</button>"),
+  "long prompt (>30 lines) should show 'Show all' button");
+assert(!bodyHTML.includes("id=\"task-prompt-toggle\" class=\"task-prompt-toggle\" data-prompt-key=\"" + run.id + ":prompt\" aria-expanded=\"false\" hidden"),
+  "Show all button should not be hidden when prompt has >30 lines");
+
+// Simulate clicking 'Show all' (persisted in state.openDetailsKeys)
+state.openDetailsKeys.add(run.id + ":prompt");
+state.lastDrawerSig = "";
+renderDrawer();
+const expandedBodyHTML = elements["drawer-body"].innerHTML;
+assert(expandedBodyHTML.includes("id=\"drawer-task-box\" class=\"task-box expanded\""),
+  "expanded prompt should render with .task-box.expanded");
+assert(expandedBodyHTML.includes(">Show less</button>"),
+  "expanded prompt toggle button should say 'Show less'");
+
+// Short prompt should hide 'Show all' button
+const shortPromptHTML = renderTaskPromptHTML({ id: "run-short", task: { input: "Short 1-line prompt" } });
+assert(shortPromptHTML.includes("class=\"task-box clamped\"") && shortPromptHTML.includes("hidden>Show all</button>"),
+  "short prompt should be clamped and hide Show all button: " + shortPromptHTML);
+
+// Task 3: DAG nodes without prompt/sub text; step details only shown on click, one at a time
+assert(!bodyHTML.includes("dag-node-sub"), "DAG nodes must not include .dag-node-sub");
+assert(!bodyHTML.includes("Planned all 5 UI tasks"), "Step result summary must not be shown when no step is selected");
+assert(!bodyHTML.includes("build failed"), "Step error must not be shown when no step is selected");
+assert(!bodyHTML.includes("step-detail-card"), "No .step-detail-card should be rendered when selectedStepByRun is null");
+assert(bodyHTML.includes("role=\"button\" tabindex=\"0\" aria-pressed=\"false\" data-step-id=\"plan\""),
+  "DAG step nodes should be keyboard-accessible buttons");
+
+// Select step 'plan'
+toggleSelectedStep(run.id, "plan");
+const planSelectedHTML = elements["drawer-body"].innerHTML;
+assert(state.selectedStepByRun[run.id] === "plan", "selectedStepByRun should be 'plan'");
+assert((planSelectedHTML.match(/class="step-detail-card/g) || []).length === 1,
+  "exactly one step detail card should render when a step is selected");
+assert(planSelectedHTML.includes("data-step-detail=\"plan\"") && planSelectedHTML.includes("<pre>Planned all 5 UI tasks</pre>"),
+  "selected step 'plan' should display its result summary");
+assert(!planSelectedHTML.includes("build failed"),
+  "unselected step 'implement' error must not be shown");
+
+// Select step 'implement' -> replaces 'plan' detail card
+toggleSelectedStep(run.id, "implement");
+const implSelectedHTML = elements["drawer-body"].innerHTML;
+assert(state.selectedStepByRun[run.id] === "implement", "selectedStepByRun should switch to 'implement'");
+assert((implSelectedHTML.match(/class="step-detail-card/g) || []).length === 1,
+  "still exactly one step detail card should render");
+assert(implSelectedHTML.includes("data-step-detail=\"implement\"") && implSelectedHTML.includes("class=\"step-error-box\">build failed</div>"),
+  "selected step 'implement' should display its error box");
+assert(!implSelectedHTML.includes("Planned all 5 UI tasks"),
+  "previous step 'plan' summary must not be shown");
+
+// Select step 'verify' (neither error nor result_summary) -> shows faint status note
+toggleSelectedStep(run.id, "verify");
+const verifySelectedHTML = elements["drawer-body"].innerHTML;
+assert(verifySelectedHTML.includes("class=\"step-status-note\""),
+  "step without error or summary should render .step-status-note: " + verifySelectedHTML);
+
+// Click 'verify' again -> deselects
+toggleSelectedStep(run.id, "verify");
+assert(state.selectedStepByRun[run.id] === null, "clicking selected step again should deselect to null");
+assert(!elements["drawer-body"].innerHTML.includes("step-detail-card"),
+  "no step detail card should render after deselection");
+
+// Task 4: Event ledger wrapped in <details> collapsed by default, preserved via openDetailsKeys, and inline summary key/value
+const defaultLedgerMatch = bodyHTML.match(/<details class="ledger-details" data-detail-key="[^"]+:ledger"([^>]*)>/);
+assert(defaultLedgerMatch, "Event Ledger should be wrapped in <details class=\"ledger-details\">");
+assert(!defaultLedgerMatch[1].includes("open"),
+  "Event Ledger <details> must default to collapsed (no open attribute), got: " + defaultLedgerMatch[0]);
+
+// Opening ledger persists across render via state.openDetailsKeys
+state.openDetailsKeys.add(run.id + ":ledger");
+state.lastDrawerSig = "";
+renderDrawer();
+const openLedgerMatch = elements["drawer-body"].innerHTML.match(/<details class="ledger-details" data-detail-key="[^"]+:ledger"([^>]*)>/);
+assert(openLedgerMatch && openLedgerMatch[1].includes("open"),
+  "Event Ledger <details> should preserve open state from state.openDetailsKeys");
+
+// Verify formatEventDataBadges renders inline summary: key + value
+const badgeHTML = formatEventDataBadges(events[0]);
+assert(badgeHTML.includes("<span class=\"json-badge\"><span class=\"json-key\">summary:</span><span class=\"json-val\">Line 1 summary\nLine 2 summary</span></span>"),
+  "summary badge should render inline .json-key and .json-val: " + badgeHTML);
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("task detail modal JS check failed: %v\n%s", err, string(out))
 			}
 		})
 
