@@ -200,13 +200,15 @@ kbd {
   max-width: 100%;
 }
 [data-copy]:hover,
-.drawer-head .cid[data-copy]:hover {
+.drawer-head .cid[data-copy]:hover,
+.drawer-top-badges .cid[data-copy]:hover {
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
   border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
 }
 [data-copy].copied,
-.drawer-head .cid[data-copy].copied {
+.drawer-head .cid[data-copy].copied,
+.drawer-top-badges .cid[data-copy].copied {
   color: var(--succeeded);
   background: color-mix(in srgb, var(--succeeded) 16%, var(--surface-2));
   border-color: color-mix(in srgb, var(--succeeded) 55%, var(--border));
@@ -528,6 +530,23 @@ main {
   gap: 5px;
   position: relative;
 }
+.dag-node[role="button"] {
+  cursor: pointer;
+  user-select: none;
+  transition: border-color .12s, box-shadow .12s, background-color .12s;
+}
+.dag-node[role="button"]:hover {
+  border-color: var(--c);
+  background: color-mix(in srgb, var(--c) 18%, var(--surface-2));
+}
+.dag-node[role="button"]:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 1px;
+}
+.dag-node.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
 .dag-node-head {
   display: flex;
   align-items: center;
@@ -549,15 +568,6 @@ main {
   color: var(--waiting-amber);
   border: 1px solid color-mix(in srgb, var(--waiting-amber) 45%, transparent);
   white-space: nowrap;
-}
-.dag-node-sub {
-  font-size: 11.5px;
-  color: var(--muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
 }
 .dag-arrow {
   flex: 0 0 34px;
@@ -599,17 +609,44 @@ main {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   padding: 11px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
-.drawer-head .cid {
+.drawer-title {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.drawer-delete-btn {
+  padding: 5px 8px;
+}
+.drawer-delete-btn svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.drawer-top-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.drawer-top-badges .cid {
+  margin-left: auto;
   padding: 2px 7px;
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--surface-2);
   font-size: 12px;
+}
+.chip.slug {
+  text-transform: lowercase;
 }
 .drawer-body {
   flex: 1;
@@ -641,6 +678,24 @@ main {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--text);
+}
+.task-box.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 30;
+  -webkit-box-orient: vertical;
+  max-height: calc(30 * 1.5em + 22px);
+  overflow: hidden;
+}
+.task-box.expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  max-height: min(60vh, 640px);
+  overflow-y: auto;
+}
+.task-prompt-toggle {
+  margin-top: 8px;
+  font-size: 12px;
+  padding: 4px 10px;
 }
 
 /* Waiting for user prominent action card */
@@ -794,8 +849,34 @@ main {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.step-status-note {
+  font-size: 12px;
+  color: var(--faint);
+}
 
 /* Event Ledger Timeline */
+.ledger-details > summary {
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+.ledger-details > summary::-webkit-details-marker {
+  display: none;
+}
+.ledger-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ledger-summary-title::before {
+  content: "▸";
+  display: inline-block;
+  transition: transform .12s;
+  color: var(--faint);
+}
+.ledger-details[open] > summary .ledger-summary-title::before {
+  transform: rotate(90deg);
+}
 .ledger {
   display: flex;
   flex-direction: column;
@@ -874,9 +955,7 @@ main {
   gap: 5px;
 }
 .json-badge {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
+  display: inline-block;
   font: 11.5px var(--mono);
   padding: 2px 7px;
   border-radius: 4px;
@@ -885,8 +964,8 @@ main {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.json-key { color: var(--muted); }
-.json-val { color: var(--text); font-weight: 500; }
+.json-key { color: var(--muted); margin-right: 5px; }
+.json-val { color: var(--text); font-weight: 500; white-space: pre-wrap; }
 
 /* Modal */
 .modal-backdrop {
@@ -1064,13 +1143,20 @@ main {
 </main>
 
 <div id="drawer" class="modal-backdrop run-modal-backdrop" hidden>
-  <div class="run-modal" role="dialog" aria-modal="true" aria-label="Run detail modal" aria-labelledby="drawer-run-id">
+  <div class="run-modal" role="dialog" aria-modal="true" aria-label="Run detail modal" aria-labelledby="drawer-title">
     <div class="drawer-head">
-      <span id="drawer-status-badge"></span>
-      <span id="drawer-run-id" class="cid" data-copy="" data-copy-label="ID"></span>
+      <span id="drawer-title" class="drawer-title"></span>
       <div class="spacer"></div>
       <button type="button" id="drawer-cancel-btn" class="danger" hidden>Cancel Run</button>
-      <button type="button" id="drawer-delete-btn" class="danger" hidden>Delete Run</button>
+      <button type="button" id="drawer-delete-btn" class="danger drawer-delete-btn" aria-label="Delete Run" title="Delete Run" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18"/>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+          <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+          <line x1="10" y1="11" x2="10" y2="17"/>
+          <line x1="14" y1="11" x2="14" y2="17"/>
+        </svg>
+      </button>
       <button type="button" id="drawer-close-btn" class="ghost" title="Close (Esc)">✕</button>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
@@ -1174,7 +1260,8 @@ main {
     searchQuery: "",
     lastBoardSig: "",
     lastDrawerSig: "",
-    openDetailsKeys: new Set()
+    openDetailsKeys: new Set(),
+    selectedStepByRun: {}
   };
 
   function escapeHTML(val) {
@@ -1255,9 +1342,32 @@ main {
   }
 
   function slugBadgeHTML(task) {
-    const slug = (task && task.slug) || "";
+    const slug = ((task && task.slug) || "").toLowerCase();
     if (!slug) return "";
     return `<span class="chip slug" data-copy="${escapeHTML(slug)}" data-copy-label="slug" title="Click to copy slug: ${escapeHTML(slug)}">${escapeHTML(slug)}</span>`;
+  }
+
+  function renderDrawerTopBadgesHTML(run) {
+    return `
+      <div class="drawer-top-badges">
+        <span id="drawer-status-badge">${statusBadgeHTML(run.status)}</span>
+        ${slugBadgeHTML(run.task)}
+        <span id="drawer-run-id" class="cid" data-copy="${escapeHTML(run.id)}" data-copy-label="ID" title="Click to copy ID: ${escapeHTML(run.id)}">${escapeHTML(run.id)}</span>
+      </div>
+    `;
+  }
+
+  function renderTaskPromptHTML(run) {
+    const input = (run.task && run.task.input) || "";
+    const promptKey = `${run.id}:prompt`;
+    const isExpanded = Boolean(state.openDetailsKeys && state.openDetailsKeys.has(promptKey));
+    const lineCount = input ? input.split(/\r\n|\r|\n/).length : 0;
+    const isLong = lineCount > 30 || input.length > 2400;
+    const boxClass = isExpanded ? "task-box expanded" : "task-box clamped";
+    const toggleBtn = (isLong || isExpanded)
+      ? `<button type="button" id="task-prompt-toggle" class="task-prompt-toggle" data-prompt-key="${escapeHTML(promptKey)}" aria-expanded="${isExpanded ? "true" : "false"}">${isExpanded ? "Show less" : "Show all"}</button>`
+      : `<button type="button" id="task-prompt-toggle" class="task-prompt-toggle" data-prompt-key="${escapeHTML(promptKey)}" aria-expanded="false" hidden>Show all</button>`;
+    return `<div id="drawer-task-box" class="${boxClass}">${escapeHTML(input)}</div>${toggleBtn}`;
   }
 
   async function copyTextToClipboard(text) {
@@ -1548,27 +1658,26 @@ main {
               <span class="dag-step-id">${run.workflow ? escapeHTML(run.workflow) : "coordinator triage"}</span>
               ${stateIconSVG(run.status)}
             </div>
-            <div class="dag-node-sub">${run.workflow ? "Waiting for step plan" : "Selecting workflow from project allowlist…"}</div>
           </div>
         </div>
       `;
     }
 
+    const selectedStepId = (state.selectedStepByRun && state.selectedStepByRun[run.id]) || null;
     const parts = [];
     steps.forEach((st, idx) => {
       const s = st.status || "pending";
-      const subText = st.error || st.result_summary || s;
+      const isSelected = selectedStepId === st.step_id;
       const attemptHTML = st.attempts && st.attempts > 0
         ? `<span class="attempt-badge">attempt ${escapeHTML(st.attempts)}</span>`
         : "";
       parts.push(`
-        <div class="dag-node s-${escapeHTML(s)}">
+        <div class="dag-node s-${escapeHTML(s)}${isSelected ? " selected" : ""}" role="button" tabindex="0" aria-pressed="${isSelected ? "true" : "false"}" data-step-id="${escapeHTML(st.step_id)}">
           <div class="dag-node-head">
             <span class="dag-step-id" title="${escapeHTML(st.step_id)}">${escapeHTML(st.step_id)}</span>
             ${attemptHTML}
             ${stateIconSVG(s)}
           </div>
-          <div class="dag-node-sub">${escapeHTML(subText)}</div>
         </div>
       `);
       if (idx < steps.length - 1) {
@@ -1584,6 +1693,50 @@ main {
       }
     });
     return `<div class="dag-row">${parts.join("")}</div>`;
+  }
+
+  function renderSelectedStepDetailHTML(run) {
+    const steps = run.steps || [];
+    const selectedStepId = (state.selectedStepByRun && state.selectedStepByRun[run.id]) || null;
+    if (!selectedStepId) return "";
+    const st = steps.find(item => item.step_id === selectedStepId);
+    if (!st) return "";
+    const s = st.status || "pending";
+    const attemptHTML = st.attempts && st.attempts > 0
+      ? `<span class="attempt-badge">attempt ${escapeHTML(st.attempts)}</span>`
+      : "";
+    const errHTML = st.error
+      ? `<div class="step-error-box">${escapeHTML(st.error)}</div>`
+      : "";
+    const summaryHTML = st.result_summary
+      ? `<pre>${escapeHTML(st.result_summary)}</pre>`
+      : "";
+    const faintNoteHTML = (!st.error && !st.result_summary)
+      ? `<div class="step-status-note">Step is ${escapeHTML(s === "waiting_for_user" ? "waiting for user" : s)} — no result summary yet.</div>`
+      : "";
+    return `
+      <div class="drawer-steps" style="margin-top:10px;">
+        <div class="step-detail-card s-${escapeHTML(s)}" data-step-detail="${escapeHTML(st.step_id)}">
+          <div class="step-detail-head">
+            ${statusBadgeHTML(s)}
+            <span class="dag-step-id">${escapeHTML(st.step_id)}</span>
+            ${attemptHTML}
+          </div>
+          ${errHTML}
+          ${summaryHTML}
+          ${faintNoteHTML}
+        </div>
+      </div>
+    `;
+  }
+
+  function toggleSelectedStep(runId, stepId) {
+    if (!runId || !stepId) return;
+    if (!state.selectedStepByRun) state.selectedStepByRun = {};
+    const current = state.selectedStepByRun[runId] || null;
+    state.selectedStepByRun[runId] = current === stepId ? null : stepId;
+    state.lastDrawerSig = "";
+    renderDrawer();
   }
 
   function findLatestNeedsUserEvent(events) {
@@ -1626,7 +1779,9 @@ main {
     drawerEl.hidden = false;
 
     const events = state.eventsByRun[run.id] || [];
-    const sig = JSON.stringify({ run, events });
+    const selectedStepId = (state.selectedStepByRun && state.selectedStepByRun[run.id]) || null;
+    const promptExpanded = state.openDetailsKeys.has(`${run.id}:prompt`);
+    const sig = JSON.stringify({ run, events, selectedStepId, promptExpanded });
     if (sig === state.lastDrawerSig) return;
 
     // Check if the user is actively typing in the answer textarea inside the drawer
@@ -1646,12 +1801,12 @@ main {
 
     state.lastDrawerSig = sig;
 
-    document.getElementById("drawer-status-badge").innerHTML = statusBadgeHTML(run.status);
-    const idEl = document.getElementById("drawer-run-id");
-    idEl.textContent = run.id;
-    idEl.dataset.copy = run.id;
-    idEl.dataset.copyLabel = "ID";
-    idEl.title = `Click to copy ID: ${run.id}`;
+    const taskTitle = displayTaskTitle(run.task);
+    const titleEl = document.getElementById("drawer-title");
+    if (titleEl) {
+      titleEl.textContent = taskTitle || run.id;
+      titleEl.title = taskTitle || run.id;
+    }
 
     const cancelBtn = document.getElementById("drawer-cancel-btn");
     const cancellable = run.status === "queued" || run.status === "running" || run.status === "waiting_for_user";
@@ -1660,6 +1815,8 @@ main {
     const deleteBtn = document.getElementById("drawer-delete-btn");
     const deletable = run.status === "succeeded" || run.status === "failed" || run.status === "cancelled";
     deleteBtn.hidden = !deletable;
+
+    const topBadgesHTML = renderDrawerTopBadgesHTML(run);
 
     // 1. Waiting for user action card
     let waitingHTML = "";
@@ -1708,16 +1865,13 @@ main {
       </div>
     `).join("");
 
-    const taskTitle = displayTaskTitle(run.task);
-    const taskSlug = (run.task && run.task.slug) || "";
+    const taskSlug = ((run.task && run.task.slug) || "").toLowerCase();
     const infoHTML = `
       <section>
         <div class="section-title">
           <span>Task</span>
-          ${slugBadgeHTML(run.task)}
         </div>
-        ${taskTitle ? `<div style="font-weight:700;font-size:15px;margin-bottom:8px;color:var(--text);">${escapeHTML(taskTitle)}</div>` : ""}
-        <div class="task-box">${escapeHTML((run.task && run.task.input) || "")}</div>
+        ${renderTaskPromptHTML(run)}
       </section>
       <section>
         <div class="section-title">Run Details &amp; Metadata</div>
@@ -1753,37 +1907,8 @@ main {
       </section>
     `;
 
-    // 3. Visual Step Pipeline Graph + expandable summaries/errors
+    // 3. Visual Step Pipeline Graph + on-demand step detail card
     const steps = run.steps || [];
-    const stepDetailsHTML = steps.map(st => {
-      const s = st.status || "pending";
-      const detailKey = `${run.id}:step:${st.step_id}`;
-      const isOpen = state.openDetailsKeys.has(detailKey);
-      const attemptHTML = st.attempts && st.attempts > 0
-        ? `<span class="attempt-badge">attempt ${escapeHTML(st.attempts)}</span>`
-        : "";
-      const errHTML = st.error
-        ? `<div class="step-error-box">${escapeHTML(st.error)}</div>`
-        : "";
-      const summaryHTML = st.result_summary
-        ? `<details data-detail-key="${escapeHTML(detailKey)}"${isOpen ? " open" : ""}>
-             <summary>Result summary</summary>
-             <pre>${escapeHTML(st.result_summary)}</pre>
-           </details>`
-        : "";
-      return `
-        <div class="step-detail-card s-${escapeHTML(s)}">
-          <div class="step-detail-head">
-            ${statusBadgeHTML(s)}
-            <span class="dag-step-id">${escapeHTML(st.step_id)}</span>
-            ${attemptHTML}
-          </div>
-          ${errHTML}
-          ${summaryHTML}
-        </div>
-      `;
-    }).join("");
-
     const pipelineHTML = `
       <section>
         <div class="section-title">
@@ -1791,11 +1916,11 @@ main {
           <span class="chip">${steps.length} step${steps.length === 1 ? "" : "s"}</span>
         </div>
         ${renderDAGRowHTML(run)}
-        ${steps.length ? `<div class="drawer-steps" style="margin-top:10px;">${stepDetailsHTML}</div>` : ""}
+        ${renderSelectedStepDetailHTML(run)}
       </section>
     `;
 
-    // 4. Append-only Event Ledger
+    // 4. Append-only Event Ledger (collapsed by default)
     const eventsHTML = events.length
       ? events.map(ev => `
           <div class="event-item ev-${escapeHTML(ev.type)}">
@@ -1808,18 +1933,55 @@ main {
         `).join("")
       : `<div class="col-empty">No events recorded yet.</div>`;
 
+    const ledgerKey = `${run.id}:ledger`;
+    const isLedgerOpen = state.openDetailsKeys.has(ledgerKey);
     const ledgerHTML = `
       <section>
-        <div class="section-title">
-          <span>Event Ledger</span>
-          <span class="chip">${events.length} event${events.length === 1 ? "" : "s"}</span>
-        </div>
-        <div class="ledger">${eventsHTML}</div>
+        <details class="ledger-details" data-detail-key="${escapeHTML(ledgerKey)}"${isLedgerOpen ? " open" : ""}>
+          <summary class="section-title">
+            <span class="ledger-summary-title">Event Ledger</span>
+            <span class="chip">${events.length} event${events.length === 1 ? "" : "s"}</span>
+          </summary>
+          <div class="ledger">${eventsHTML}</div>
+        </details>
       </section>
     `;
 
-    bodyEl.innerHTML = waitingHTML + infoHTML + pipelineHTML + ledgerHTML;
+    bodyEl.innerHTML = topBadgesHTML + waitingHTML + infoHTML + pipelineHTML + ledgerHTML;
     bodyEl.scrollTop = prevScroll;
+
+    // Detect visual overflow on clamped task prompt and bind Show all toggle
+    const taskBoxEl = document.getElementById("drawer-task-box");
+    const promptToggleBtn = document.getElementById("task-prompt-toggle");
+    if (taskBoxEl && promptToggleBtn) {
+      const promptKey = promptToggleBtn.dataset.promptKey;
+      const isExpandedNow = state.openDetailsKeys.has(promptKey);
+      if (!isExpandedNow && promptToggleBtn.hidden && taskBoxEl.scrollHeight > taskBoxEl.clientHeight + 1) {
+        promptToggleBtn.hidden = false;
+      }
+      promptToggleBtn.addEventListener("click", () => {
+        if (state.openDetailsKeys.has(promptKey)) {
+          state.openDetailsKeys.delete(promptKey);
+        } else {
+          state.openDetailsKeys.add(promptKey);
+        }
+        state.lastDrawerSig = "";
+        renderDrawer();
+      });
+    }
+
+    // Bind step node click and keyboard activation
+    bodyEl.querySelectorAll(".dag-node[data-step-id]").forEach(node => {
+      node.addEventListener("click", () => {
+        toggleSelectedStep(run.id, node.dataset.stepId);
+      });
+      node.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          toggleSelectedStep(run.id, node.dataset.stepId);
+        }
+      });
+    });
 
     // Bind details toggle tracking
     bodyEl.querySelectorAll("details[data-detail-key]").forEach(d => {
@@ -2110,6 +2272,9 @@ main {
         showToast(data.error || `Delete failed (${res.status})`);
       } else {
         delete state.eventsByRun[runId];
+        delete state.selectedStepByRun[runId];
+        state.openDetailsKeys.delete(`${runId}:prompt`);
+        state.openDetailsKeys.delete(`${runId}:ledger`);
         state.runStatuses.delete(runId);
         selectRun(null);
         showToast(`Run ${shortID(runId)} deleted`);
