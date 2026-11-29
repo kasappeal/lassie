@@ -980,7 +980,7 @@ main {
 }
 .modal {
   width: 100%;
-  max-width: 780px;
+  max-width: 960px;
   max-height: calc(100vh - 32px);
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -1015,8 +1015,8 @@ main {
   min-height: 0;
 }
 #new-run-input {
-  min-height: 260px;
-  max-height: 60vh;
+  min-height: 360px;
+  max-height: 70vh;
 }
 .field {
   display: flex;
@@ -1182,11 +1182,10 @@ main {
             <select id="new-run-workflow">
               <option value="">Coordinated (auto-triage)</option>
             </select>
-            <span class="hint">Leave as Coordinated to let the manager session triage and select a workflow.</span>
           </div>
         </div>
         <div class="field">
-          <textarea id="new-run-input" rows="14" aria-label="Task prompt" placeholder="Describe the problem or feature to implement…" required></textarea>
+          <textarea id="new-run-input" rows="18" aria-label="Task prompt" placeholder="Describe the problem or feature to implement…" required></textarea>
         </div>
       </div>
       <div class="modal-foot">
