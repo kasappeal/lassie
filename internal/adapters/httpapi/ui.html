@@ -442,12 +442,6 @@ main {
 .kcard.sel {
   box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent), var(--shadow-lg);
 }
-.card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
 .cid {
   font: 600 11.5px/1.2 var(--mono);
   color: var(--muted);
@@ -1479,15 +1473,11 @@ main {
     const taskTitle = displayTaskTitle(run.task);
     return `
       <article class="kcard s-${escapeHTML(run.status)}${isSel ? " sel" : ""}" data-run-id="${escapeHTML(run.id)}">
-        <div class="card-head">
-          <span class="chip">${escapeHTML(run.project)}</span>
-          <span class="cid" data-copy="${escapeHTML(run.id)}" data-copy-label="ID" title="Click to copy ID: ${escapeHTML(run.id)}">${escapeHTML(shortID(run.id))}</span>
-        </div>
-        <div class="card-badges">
-          ${workflowBadgeHTML(run.workflow)}
-          ${slugBadgeHTML(run.task)}
-        </div>
         <div class="card-title" title="${escapeHTML(taskTitle)}">${escapeHTML(taskTitle)}</div>
+        <div class="card-badges">
+          <span class="chip">${escapeHTML(run.project)}</span>
+          ${workflowBadgeHTML(run.workflow)}
+        </div>
         <div class="card-foot">
           ${renderStepProgressHTML(run.steps)}
           <span class="rel-time" title="${escapeHTML(run.created_at)}">${escapeHTML(relativeTime(run.created_at))}</span>

@@ -420,12 +420,9 @@ func TestServerRoutes(t *testing.T) {
 			var fnSources []string
 			for _, fnName := range []string{
 				"escapeHTML",
-				"shortID",
 				"relativeTime",
 				"stateIconSVG",
-				"statusBadgeHTML",
 				"workflowBadgeHTML",
-				"slugBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
 				"renderRunCardHTML",
@@ -543,7 +540,7 @@ assert(gotNewQuestion && gotNewQuestion.id === "e3" && gotNewQuestion.data.reaso
 			}
 		})
 
-		t.Run("renderStepProgressHTML and renderRunCardHTML render project in header and linked colored step dots", func(t *testing.T) {
+		t.Run("renderStepProgressHTML and renderRunCardHTML render title first, project and workflow badges, and linked colored step dots", func(t *testing.T) {
 			nodePath, err := exec.LookPath("node")
 			if err != nil {
 				t.Skip("node not found in PATH; skipping JS execution check")
@@ -551,10 +548,8 @@ assert(gotNewQuestion && gotNewQuestion.id === "e3" && gotNewQuestion.data.reaso
 			var fnSources []string
 			for _, fnName := range []string{
 				"escapeHTML",
-				"shortID",
 				"relativeTime",
 				"workflowBadgeHTML",
-				"slugBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
 				"renderRunCardHTML",
@@ -590,7 +585,7 @@ assert(progressHTML === expectedProgress, "unexpected progressHTML: " + progress
 assert(!progressHTML.includes("step-pill"), "progressHTML should not include .step-pill");
 assert(!progressHTML.includes(">plan<") && !progressHTML.includes(">implement<"), "progressHTML should not render visible step_id text labels");
 
-// 3. renderRunCardHTML header and badges
+// 3. renderRunCardHTML layout: title -> badges (project + workflow) -> foot (steps + rel-time)
 const run = {
   id: "01a21e0c-bd67-7551-929c-f9fdf386a9ed",
   project: "collie",
@@ -603,16 +598,43 @@ const run = {
 const cardHTML = renderRunCardHTML(run);
 assert(!cardHTML.includes('class="badge'), "cardHTML should not include statusBadgeHTML/.badge");
 
-const headMatch = cardHTML.match(/<div class="card-head">([\s\S]*?)<\/div>/);
-assert(headMatch, "card-head not found");
-assert(headMatch[1].includes('<span class="chip">collie</span>'), "card-head should include project chip: " + headMatch[1]);
-assert(headMatch[1].includes('class="cid"'), "card-head should include .cid: " + headMatch[1]);
+// Order: .card-title before .card-badges before .card-foot
+const titleIdx = cardHTML.indexOf('<div class="card-title"');
+const badgesIdx = cardHTML.indexOf('<div class="card-badges">');
+const footIdx = cardHTML.indexOf('<div class="card-foot">');
+assert(titleIdx !== -1 && badgesIdx !== -1 && footIdx !== -1,
+  "expected .card-title, .card-badges, and .card-foot in cardHTML: " + cardHTML);
+assert(titleIdx < badgesIdx && badgesIdx < footIdx,
+  "expected .card-title before .card-badges before .card-foot, got indices " + [titleIdx, badgesIdx, footIdx].join(", "));
 
+// .card-title renders the task title
+const titleMatch = cardHTML.match(/<div class="card-title"[^>]*>([\s\S]*?)<\/div>/);
+assert(titleMatch && titleMatch[1] === "Redesign card",
+  "card-title should render task title: " + cardHTML);
+
+// .card-badges renders project chip and workflow chip
 const badgesMatch = cardHTML.match(/<div class="card-badges">([\s\S]*?)<\/div>/);
 assert(badgesMatch, "card-badges not found");
-assert(!badgesMatch[1].includes('<span class="chip">collie</span>'), "card-badges should not duplicate project chip: " + badgesMatch[1]);
-assert(badgesMatch[1].includes('<span class="chip mono">quick-fix</span>'), "card-badges should include workflow chip: " + badgesMatch[1]);
-assert(badgesMatch[1].includes('class="chip slug"'), "card-badges should include slug chip: " + badgesMatch[1]);
+assert(badgesMatch[1].includes('<span class="chip">collie</span>'),
+  "card-badges should include project chip: " + badgesMatch[1]);
+assert(badgesMatch[1].includes('<span class="chip mono">quick-fix</span>'),
+  "card-badges should include workflow chip: " + badgesMatch[1]);
+
+// .card-foot renders steps graph and .rel-time
+const footMatch = cardHTML.match(/<div class="card-foot">([\s\S]*?)<\/div>\s*<\/article>/);
+assert(footMatch, "card-foot not found: " + cardHTML);
+assert(footMatch[1].includes(expectedProgress),
+  "card-foot should include steps graph: " + footMatch[1]);
+assert(footMatch[1].includes('class="rel-time"'),
+  "card-foot should include .rel-time: " + footMatch[1]);
+
+// cardHTML does not contain .card-head, .cid, run ID text, or .chip.slug / task slug badge
+assert(!cardHTML.includes("card-head"), "cardHTML should not include .card-head: " + cardHTML);
+assert(!cardHTML.includes('class="cid"'), "cardHTML should not include .cid: " + cardHTML);
+assert(!cardHTML.includes("01a21e0c…a9ed") && !cardHTML.includes(">01a21e0c"),
+  "cardHTML should not render run ID text: " + cardHTML);
+assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
+  "cardHTML should not include .chip.slug or task slug badge: " + cardHTML);
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
