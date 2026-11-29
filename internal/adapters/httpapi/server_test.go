@@ -376,7 +376,12 @@ func TestServerRoutes(t *testing.T) {
 			`id="waiting-resume-btn"`,
 			"max-width: 780px;",
 			"min-height: 260px;",
-			`<textarea id="new-run-input" rows="14"`,
+			`<span id="modal-title">New Run</span>`,
+			`<div class="field-row">`,
+			"grid-template-columns: 1fr 1fr;",
+			`<textarea id="new-run-input" rows="14" aria-label="Task prompt"`,
+			`title="Submit run (Ctrl+Enter / ⌘+Enter)"`,
+			"handleNewRunInputKeydown",
 			"Delete Run",
 			`id="drawer-delete-btn"`,
 			"Queued",
@@ -388,6 +393,23 @@ func TestServerRoutes(t *testing.T) {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body missing %q", want)
 			}
+		}
+		for _, unwanted := range []string{
+			"Submit New Run",
+			"new-run-title",
+			"Task Title",
+			"Task Input",
+		} {
+			if strings.Contains(body, unwanted) {
+				t.Errorf("GET / body unexpectedly contains %q", unwanted)
+			}
+		}
+		fieldRowStart := strings.Index(body, `<div class="field-row">`)
+		textareaStart := strings.Index(body, `<textarea id="new-run-input"`)
+		projectSelectIdx := strings.Index(body, `id="new-run-project"`)
+		workflowSelectIdx := strings.Index(body, `id="new-run-workflow"`)
+		if fieldRowStart < 0 || textareaStart < 0 || projectSelectIdx < fieldRowStart || workflowSelectIdx < fieldRowStart || projectSelectIdx > textareaStart || workflowSelectIdx > textareaStart {
+			t.Errorf("expected new-run-project and new-run-workflow to be grouped inside .field-row before #new-run-input")
 		}
 
 		t.Run("renderBoardView orders the 5 columns and groups failed and cancelled runs together", func(t *testing.T) {
@@ -596,6 +618,76 @@ assert(badgesMatch[1].includes('class="chip slug"'), "card-badges should include
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("card redesign JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("handleNewRunInputKeydown submits form on Ctrl+Enter and Cmd+Enter", func(t *testing.T) {
+			fnSource, err := extractJSFunction(body, "handleNewRunInputKeydown")
+			if err != nil {
+				t.Fatalf("extract handleNewRunInputKeydown: %v", err)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := fnSource + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+let submitCount = 0;
+const submitBtn = { disabled: false };
+const form = {
+  requestSubmit() { submitCount++; }
+};
+const document = {
+  getElementById(id) {
+    if (id === "modal-submit-btn") return submitBtn;
+    if (id === "new-run-form") return form;
+    return null;
+  }
+};
+
+function makeEvent(overrides) {
+  let prevented = false;
+  return Object.assign({
+    key: "Enter",
+    ctrlKey: false,
+    metaKey: false,
+    isComposing: false,
+    preventDefault() { prevented = true; },
+    get defaultPrevented() { return prevented; }
+  }, overrides);
+}
+
+// 1. Plain Enter does not submit
+const plainEnter = makeEvent({});
+handleNewRunInputKeydown(plainEnter);
+assert(submitCount === 0 && !plainEnter.defaultPrevented, "plain Enter should not submit");
+
+// 2. Ctrl+Enter submits
+const ctrlEnter = makeEvent({ ctrlKey: true });
+handleNewRunInputKeydown(ctrlEnter);
+assert(submitCount === 1 && ctrlEnter.defaultPrevented, "Ctrl+Enter should submit");
+
+// 3. Cmd+Enter (metaKey) submits
+const cmdEnter = makeEvent({ metaKey: true });
+handleNewRunInputKeydown(cmdEnter);
+assert(submitCount === 2 && cmdEnter.defaultPrevented, "Cmd+Enter should submit");
+
+// 4. IME composition does not submit
+const composingEnter = makeEvent({ ctrlKey: true, isComposing: true });
+handleNewRunInputKeydown(composingEnter);
+assert(submitCount === 2 && !composingEnter.defaultPrevented, "composing Ctrl+Enter should not submit");
+
+// 5. Disabled submit button ignores shortcut
+submitBtn.disabled = true;
+const disabledEnter = makeEvent({ ctrlKey: true });
+handleNewRunInputKeydown(disabledEnter);
+assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit button should not trigger form submit");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("handleNewRunInputKeydown failed: %v\n%s", err, string(out))
 			}
 		})
 

@@ -950,6 +950,17 @@ main {
   flex-direction: column;
   gap: 5px;
 }
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 640px) {
+  .field-row {
+    grid-template-columns: 1fr;
+  }
+}
 .field label {
   font-size: 12.5px;
   font-weight: 600;
@@ -1075,35 +1086,32 @@ main {
 <div id="new-run-modal" class="modal-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-head">
-      <span id="modal-title">Submit New Run</span>
+      <span id="modal-title">New Run</span>
       <button type="button" id="modal-close-btn" class="ghost">✕</button>
     </div>
     <form id="new-run-form">
       <div class="modal-body">
         <div id="new-run-error" class="form-error" hidden></div>
-        <div class="field">
-          <label for="new-run-project">Project</label>
-          <select id="new-run-project" required></select>
+        <div class="field-row">
+          <div class="field">
+            <label for="new-run-project">Project</label>
+            <select id="new-run-project" required></select>
+          </div>
+          <div class="field">
+            <label for="new-run-workflow">Workflow</label>
+            <select id="new-run-workflow">
+              <option value="">Coordinated (auto-triage)</option>
+            </select>
+            <span class="hint">Leave as Coordinated to let the manager session triage and select a workflow.</span>
+          </div>
         </div>
         <div class="field">
-          <label for="new-run-workflow">Workflow</label>
-          <select id="new-run-workflow">
-            <option value="">Coordinated (auto-triage)</option>
-          </select>
-          <span class="hint">Leave as Coordinated to let the manager session triage and select a workflow.</span>
-        </div>
-        <div class="field">
-          <label for="new-run-title">Task Title (optional)</label>
-          <input type="text" id="new-run-title" placeholder="Concise 3–7 word summary (auto-derived if left blank)">
-        </div>
-        <div class="field">
-          <label for="new-run-input">Task Input</label>
-          <textarea id="new-run-input" rows="14" placeholder="Describe the problem or feature to implement…" required></textarea>
+          <textarea id="new-run-input" rows="14" aria-label="Task prompt" placeholder="Describe the problem or feature to implement…" required></textarea>
         </div>
       </div>
       <div class="modal-foot">
         <button type="button" id="modal-cancel-btn">Cancel</button>
-        <button type="submit" id="modal-submit-btn" class="primary">Submit Run</button>
+        <button type="submit" id="modal-submit-btn" class="primary" title="Submit run (Ctrl+Enter / ⌘+Enter)">Submit Run</button>
       </div>
     </form>
   </div>
@@ -2147,13 +2155,27 @@ main {
     if (e.target === modalEl) closeNewRunModal();
   });
 
+  function handleNewRunInputKeydown(e) {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+      e.preventDefault();
+      const submitBtn = document.getElementById("modal-submit-btn");
+      if (submitBtn && submitBtn.disabled) return;
+      const form = document.getElementById("new-run-form");
+      if (!form) return;
+      if (typeof form.requestSubmit === "function") {
+        form.requestSubmit();
+      } else {
+        form.dispatchEvent(new Event("submit", { cancelable: true }));
+      }
+    }
+  }
+  document.getElementById("new-run-input").addEventListener("keydown", handleNewRunInputKeydown);
+
   document.getElementById("new-run-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     errEl.hidden = true;
     const project = document.getElementById("new-run-project").value;
     const workflow = document.getElementById("new-run-workflow").value;
-    const titleEl = document.getElementById("new-run-title");
-    const title = titleEl ? titleEl.value.trim() : "";
     const input = document.getElementById("new-run-input").value.trim();
     if (!project || !input) return;
 
@@ -2162,7 +2184,6 @@ main {
     submitBtn.textContent = "Submitting…";
     try {
       const payload = { project, workflow, input };
-      if (title) payload.title = title;
       const res = await fetch("/v1/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2174,7 +2195,6 @@ main {
         errEl.hidden = false;
         return;
       }
-      if (titleEl) titleEl.value = "";
       document.getElementById("new-run-input").value = "";
       closeNewRunModal();
       showToast(`Submitted run ${shortID(data.id)}`);
