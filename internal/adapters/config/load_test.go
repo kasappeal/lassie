@@ -181,6 +181,66 @@ projects:
 	}
 }
 
+func TestLoadScriptsAndInheritance(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+defaults:
+  setup_script: scripts/default-setup.sh
+  harness_script: /opt/collie/harness.sh
+  teardown_script: scripts/default-teardown.sh
+projects:
+  inherited:
+    path: /home/kas/Projects/inherited
+  overridden:
+    path: /home/kas/Projects/overridden
+    setup_script: .collie/setup.sh
+    harness_script: .collie/harness.sh
+    teardown_script: /usr/local/bin/cleanup.sh
+`)
+
+	configDir := filepath.Dir(path)
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+
+	wantDefaultSetup := filepath.Join(configDir, "scripts/default-setup.sh")
+	wantDefaultHarness := "/opt/collie/harness.sh"
+	wantDefaultTeardown := filepath.Join(configDir, "scripts/default-teardown.sh")
+
+	if config.Defaults.SetupScript != wantDefaultSetup {
+		t.Errorf("Defaults.SetupScript = %q, want %q", config.Defaults.SetupScript, wantDefaultSetup)
+	}
+	if config.Defaults.HarnessScript != wantDefaultHarness {
+		t.Errorf("Defaults.HarnessScript = %q, want %q", config.Defaults.HarnessScript, wantDefaultHarness)
+	}
+	if config.Defaults.TeardownScript != wantDefaultTeardown {
+		t.Errorf("Defaults.TeardownScript = %q, want %q", config.Defaults.TeardownScript, wantDefaultTeardown)
+	}
+
+	inherited := config.Projects["inherited"]
+	if inherited.SetupScript != wantDefaultSetup {
+		t.Errorf("inherited.SetupScript = %q, want %q", inherited.SetupScript, wantDefaultSetup)
+	}
+	if inherited.HarnessScript != wantDefaultHarness {
+		t.Errorf("inherited.HarnessScript = %q, want %q", inherited.HarnessScript, wantDefaultHarness)
+	}
+	if inherited.TeardownScript != wantDefaultTeardown {
+		t.Errorf("inherited.TeardownScript = %q, want %q", inherited.TeardownScript, wantDefaultTeardown)
+	}
+
+	overridden := config.Projects["overridden"]
+	if want := "/home/kas/Projects/overridden/.collie/setup.sh"; overridden.SetupScript != want {
+		t.Errorf("overridden.SetupScript = %q, want %q", overridden.SetupScript, want)
+	}
+	if want := "/home/kas/Projects/overridden/.collie/harness.sh"; overridden.HarnessScript != want {
+		t.Errorf("overridden.HarnessScript = %q, want %q", overridden.HarnessScript, want)
+	}
+	if want := "/usr/local/bin/cleanup.sh"; overridden.TeardownScript != want {
+		t.Errorf("overridden.TeardownScript = %q, want %q", overridden.TeardownScript, want)
+	}
+}
+
 func TestLoadAppliesDefaults(t *testing.T) {
 	path := writeConfig(t, `
 version: 1

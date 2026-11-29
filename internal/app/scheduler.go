@@ -68,6 +68,10 @@ type RunScheduler struct {
 	worktreesDir string
 	newID        func() string
 
+	// Hooks executes a project's setup_script before a run starts and
+	// teardown_script when the run reaches a terminal state. Optional.
+	Hooks LifecycleHookRunner
+
 	maxParallel int
 
 	mu sync.Mutex
@@ -187,21 +191,26 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 		return
 	}
 
-	outcome, execErr := s.executor.Execute(ctx, run, runDir)
-	if execErr != nil {
-		s.settleRunAsFailed(ctx, run, execErr)
+	if err := runSetupHook(ctx, s.Hooks, s.projects, run, runDir); err != nil {
+		s.settleRunAsFailed(ctx, run, fmt.Errorf("run setup_script: %w", err))
 		return
 	}
+
+	outcome, execErr := s.executor.Execute(ctx, run, runDir)
 
 	// Coordinated runs settle through the socket handlers; when the executor
 	// reports a run that already left running, the ledger is the truth and
 	// the scheduler must not settle again.
 	current, err := s.repos.GetTaskRun(ctx, run.ID)
-	if err != nil {
-		s.settleRunAsFailed(ctx, run, fmt.Errorf("reload run after execution: %w", err))
+	if err == nil && current.Status != domain.RunRunning {
 		return
 	}
-	if current.Status != domain.RunRunning {
+	if execErr != nil {
+		s.settleRunAsFailed(ctx, run, execErr)
+		return
+	}
+	if err != nil {
+		s.settleRunAsFailed(ctx, run, fmt.Errorf("reload run after execution: %w", err))
 		return
 	}
 
@@ -257,6 +266,7 @@ func (s *RunScheduler) settleRunAsSucceeded(ctx context.Context, run domain.Task
 	if err := s.saveRun(ctx, run, "run_succeeded", nil); err != nil {
 		return
 	}
+	_ = runTeardownHook(ctx, s.Hooks, s.projects, s.worktreesDir, run)
 	s.ProcessQueued(ctx)
 }
 
@@ -284,6 +294,7 @@ func (s *RunScheduler) settleRunAsFailed(ctx context.Context, run domain.TaskRun
 	if err := s.saveRun(ctx, run, "run_failed", payload); err != nil {
 		return
 	}
+	_ = runTeardownHook(ctx, s.Hooks, s.projects, s.worktreesDir, run)
 	s.ProcessQueued(ctx)
 }
 

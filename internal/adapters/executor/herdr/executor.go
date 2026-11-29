@@ -123,9 +123,11 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 		agentName = "collie-" + digits + fmt.Sprintf("-s%d", sessionCount)
 	}
 
-	workspace, paneID, err := e.runPane(ctx, run, runDir, definition.ID, map[string]string{
-		"COLLIE_RUN_ID": run.ID,
-	})
+	env, err := e.workerEnv(run, runDir, "")
+	if err != nil {
+		return sessionInfo{}, err
+	}
+	workspace, paneID, err := e.runPane(ctx, run, runDir, definition.ID, env)
 	if err != nil {
 		return sessionInfo{}, err
 	}
@@ -654,22 +656,31 @@ func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir 
 // tab when that tab is free, and only opens a tab otherwise. The first tab is
 // the coordinator's desk: always visible, never lost among tabs.
 func (e Executor) ensureCoordinatorPane(ctx context.Context, run domain.TaskRun, runDir string) (Workspace, string, error) {
+	env, err := e.coordinatorEnv(run, runDir)
+	if err != nil {
+		return Workspace{}, "", err
+	}
 	workspace, created, err := e.runWorkspace(ctx, run)
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
 	}
-	if created && workspace.RootTab != "" {
-		if err := e.client.RenameTab(ctx, workspace.RootTab, "coordinator"); err != nil {
-			return Workspace{}, "", fmt.Errorf("rename the coordinator tab: %w", err)
+	if env["COLLIE_HARNESS_SCRIPT"] == "" {
+		if created && workspace.RootTab != "" {
+			if err := e.client.RenameTab(ctx, workspace.RootTab, "coordinator"); err != nil {
+				return Workspace{}, "", fmt.Errorf("rename the coordinator tab: %w", err)
+			}
+			return workspace, workspace.RootPane, nil
 		}
-		return workspace, workspace.RootPane, nil
+		if workspace.RootPane != "" && e.client.PaneAvailable(ctx, workspace.RootPane) {
+			return workspace, workspace.RootPane, nil
+		}
 	}
-	if workspace.RootPane != "" && e.client.PaneAvailable(ctx, workspace.RootPane) {
-		return workspace, workspace.RootPane, nil
-	}
-	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, "coordinator", e.coordinatorEnv(run))
+	paneID, err := e.client.CreateTab(ctx, workspace.ID, runDir, "coordinator", env)
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
+	}
+	if env["COLLIE_HARNESS_SCRIPT"] != "" && created && workspace.RootTab != "" {
+		_ = e.client.CloseTab(ctx, workspace.RootTab)
 	}
 	return workspace, paneID, nil
 }
@@ -721,7 +732,7 @@ func (e Executor) runPane(ctx context.Context, run domain.TaskRun, cwd, label st
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
 	}
-	if created && workspace.RootTab != "" {
+	if env["COLLIE_HARNESS_SCRIPT"] == "" && created && workspace.RootTab != "" {
 		if err := e.client.RenameTab(ctx, workspace.RootTab, label); err != nil {
 			return Workspace{}, "", fmt.Errorf("rename the first tab of run %q: %w", run.ID, err)
 		}
@@ -730,6 +741,9 @@ func (e Executor) runPane(ctx context.Context, run domain.TaskRun, cwd, label st
 	paneID, err := e.client.CreateTab(ctx, workspace.ID, cwd, label, env)
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("create the tab of run %q: %w", run.ID, err)
+	}
+	if env["COLLIE_HARNESS_SCRIPT"] != "" && created && workspace.RootTab != "" {
+		_ = e.client.CloseTab(ctx, workspace.RootTab)
 	}
 	return workspace, paneID, nil
 }
@@ -757,12 +771,56 @@ func (e Executor) CloseRunWorkspace(ctx context.Context, run domain.TaskRun) err
 }
 
 // coordinatorEnv is the environment every coordinator session needs.
-func (e Executor) coordinatorEnv(run domain.TaskRun) map[string]string {
-	return map[string]string{
+func (e Executor) coordinatorEnv(run domain.TaskRun, runDir string) (map[string]string, error) {
+	env := map[string]string{
 		"COLLIE_RUN_ID": run.ID,
 		"COLLIE_SOCKET": e.socket,
 		"COLLIE_BIN":    e.binaryPath,
 	}
+	return e.withHarnessScriptEnv(run, runDir, "coordinator", "", env)
+}
+
+func (e Executor) workerEnv(run domain.TaskRun, runDir, stepID string) (map[string]string, error) {
+	env := map[string]string{
+		"COLLIE_RUN_ID": run.ID,
+	}
+	if stepID != "" {
+		env["COLLIE_STEP_ID"] = stepID
+	}
+	return e.withHarnessScriptEnv(run, runDir, "worker", stepID, env)
+}
+
+func (e Executor) withHarnessScriptEnv(run domain.TaskRun, runDir, role, stepID string, env map[string]string) (map[string]string, error) {
+	project, ok := e.projects.Projects[run.Project]
+	if !ok || project.HarnessScript == "" {
+		return env, nil
+	}
+	shimsDir := e.shimsDir()
+	realHarness, err := ensureHarnessShim(shimsDir, "pi")
+	if err != nil {
+		return nil, err
+	}
+	origPath := os.Getenv("PATH")
+	env["COLLIE_ROLE"] = role
+	env["COLLIE_PROJECT"] = run.Project
+	env["COLLIE_PROJECT_PATH"] = project.Path
+	env["COLLIE_RUN_DIR"] = runDir
+	env["COLLIE_HARNESS_SCRIPT"] = project.HarnessScript
+	env["COLLIE_REAL_HARNESS"] = realHarness
+	env["COLLIE_ORIG_PATH"] = origPath
+	if origPath != "" {
+		env["PATH"] = shimsDir + string(os.PathListSeparator) + origPath
+	} else {
+		env["PATH"] = shimsDir
+	}
+	if stepID != "" {
+		env["COLLIE_STEP_ID"] = stepID
+	}
+	return env, nil
+}
+
+func (e Executor) shimsDir() string {
+	return filepath.Join(filepath.Dir(e.artifactsDir), "shims")
 }
 
 // coordinatorSession reuses the persisted coordinator session after a
@@ -887,10 +945,12 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 		return app.StepSession{}, fmt.Errorf("resolve launch settings for step %q: %w", stepID, err)
 	}
 
-	workspace, paneID, err := e.runPane(ctx, run, e.stepRunDir(run), stepID, map[string]string{
-		"COLLIE_RUN_ID":  run.ID,
-		"COLLIE_STEP_ID": stepID,
-	})
+	runDir := e.stepRunDir(run)
+	env, err := e.workerEnv(run, runDir, stepID)
+	if err != nil {
+		return app.StepSession{}, err
+	}
+	workspace, paneID, err := e.runPane(ctx, run, runDir, stepID, env)
 	if err != nil {
 		return app.StepSession{}, err
 	}

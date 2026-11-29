@@ -285,6 +285,188 @@ func TestRunSchedulerReconcile(t *testing.T) {
 	}
 }
 
+type recordedHook struct {
+	scriptPath string
+	workDir    string
+	env        app.LifecycleHookEnv
+}
+
+type fakeHookRunner struct {
+	mu      sync.Mutex
+	calls   []recordedHook
+	failFor map[string]error
+}
+
+func (f *fakeHookRunner) RunHook(_ context.Context, scriptPath, workDir string, env app.LifecycleHookEnv) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, recordedHook{
+		scriptPath: scriptPath,
+		workDir:    workDir,
+		env:        env,
+	})
+	if err, ok := f.failFor[scriptPath]; ok {
+		return err
+	}
+	return nil
+}
+
+func (f *fakeHookRunner) recorded() []recordedHook {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]recordedHook(nil), f.calls...)
+}
+
+func TestRunSchedulerLifecycleHooks(t *testing.T) {
+	ctx := context.Background()
+
+	queueRun := func(t *testing.T, store *sqlite.Store, runID, baseCommit, input string) {
+		t.Helper()
+		createdAt := time.Date(2026, time.April, 3, 12, 0, 0, 0, time.UTC)
+		run := domain.TaskRun{
+			ID:         runID,
+			BaseCommit: baseCommit,
+			Task: domain.Task{
+				ID:        runID + "-task",
+				Input:     input,
+				CreatedAt: createdAt,
+			},
+			Project: "demo",
+			Workflow: domain.WorkflowSnapshot{
+				Version: 1,
+				Name:    "quick-fix",
+				Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Fix"}},
+			},
+			Status:    domain.RunQueued,
+			CreatedAt: createdAt,
+			Steps: []domain.StepRun{
+				{ID: runID + "-step", RunID: runID, StepID: "implement", Status: domain.StepPending},
+			},
+		}
+		if err := store.CreateTaskRun(ctx, run, domain.Event{
+			ID: "created-" + runID, TaskRunID: runID, Type: "run_created", Data: []byte(`{}`), CreatedAt: run.CreatedAt,
+		}); err != nil {
+			t.Fatalf("CreateTaskRun() error: %v", err)
+		}
+	}
+
+	cfg := domain.Config{
+		Version: 1,
+		Limits:  domain.Limits{MaxParallelRuns: 1},
+		Projects: map[string]domain.Project{
+			"demo": {
+				Name:           "demo",
+				Path:           "/demo-path",
+				SetupScript:    "/demo-path/.collie/setup.sh",
+				TeardownScript: "/demo-path/.collie/teardown.sh",
+			},
+		},
+	}
+
+	t.Run("runs setup before execution and teardown on succeeded", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("Open() error: %v", err)
+		}
+		defer store.Close()
+
+		worktreesDir := filepath.Join(dir, "worktrees")
+		queueRun(t, store, "run-ok", "abc1234", "fix the bug")
+
+		hooks := &fakeHookRunner{}
+		scheduler := app.NewRunScheduler(store, &gateExecutor{}, cfg, worktreesDir, endlessIDs("evt"))
+		scheduler.Hooks = hooks
+
+		if err := scheduler.ProcessQueued(ctx); err != nil {
+			t.Fatalf("ProcessQueued() error: %v", err)
+		}
+		scheduler.Wait()
+
+		wantDir := filepath.Join(worktreesDir, "run-ok")
+		calls := hooks.recorded()
+		if len(calls) != 2 {
+			t.Fatalf("len(hook calls) = %d, want 2: %+v", len(calls), calls)
+		}
+		if calls[0].scriptPath != "/demo-path/.collie/setup.sh" || calls[0].workDir != wantDir {
+			t.Errorf("setup call = %+v, want setup.sh in %q", calls[0], wantDir)
+		}
+		if calls[0].env.RunID != "run-ok" || calls[0].env.Project != "demo" || calls[0].env.ProjectPath != "/demo-path" || calls[0].env.RunDir != wantDir {
+			t.Errorf("setup env = %+v", calls[0].env)
+		}
+		if calls[1].scriptPath != "/demo-path/.collie/teardown.sh" || calls[1].workDir != wantDir {
+			t.Errorf("teardown call = %+v, want teardown.sh in %q", calls[1], wantDir)
+		}
+	})
+
+	t.Run("does not run teardown when run enters waiting_for_user", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("Open() error: %v", err)
+		}
+		defer store.Close()
+
+		worktreesDir := filepath.Join(dir, "worktrees")
+		queueRun(t, store, "run-wait", "", "wait for user")
+
+		hooks := &fakeHookRunner{}
+		scheduler := app.NewRunScheduler(store, &gateExecutor{}, cfg, worktreesDir, endlessIDs("evt"))
+		scheduler.Hooks = hooks
+
+		if err := scheduler.ProcessQueued(ctx); err != nil {
+			t.Fatalf("ProcessQueued() error: %v", err)
+		}
+		scheduler.Wait()
+
+		calls := hooks.recorded()
+		if len(calls) != 1 || calls[0].scriptPath != "/demo-path/.collie/setup.sh" {
+			t.Fatalf("hook calls on waiting_for_user = %+v, want only setup_script", calls)
+		}
+	})
+
+	t.Run("setup failure fails the run and skips execution", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("Open() error: %v", err)
+		}
+		defer store.Close()
+
+		worktreesDir := filepath.Join(dir, "worktrees")
+		queueRun(t, store, "run-bad-setup", "", "fix the bug")
+
+		hooks := &fakeHookRunner{
+			failFor: map[string]error{
+				"/demo-path/.collie/setup.sh": errors.New("container daemon offline"),
+			},
+		}
+		executor := &gateExecutor{}
+		scheduler := app.NewRunScheduler(store, executor, cfg, worktreesDir, endlessIDs("evt"))
+		scheduler.Hooks = hooks
+
+		if err := scheduler.ProcessQueued(ctx); err != nil {
+			t.Fatalf("ProcessQueued() error: %v", err)
+		}
+		scheduler.Wait()
+
+		if len(executor.recordedCalls()) != 0 {
+			t.Errorf("executor should not be called when setup_script fails, got %+v", executor.recordedCalls())
+		}
+		stored, err := store.GetTaskRun(ctx, "run-bad-setup")
+		if err != nil {
+			t.Fatalf("GetTaskRun() error: %v", err)
+		}
+		if stored.Status != domain.RunFailed {
+			t.Errorf("run status = %q, want failed", stored.Status)
+		}
+		calls := hooks.recorded()
+		if len(calls) != 2 || calls[1].scriptPath != "/demo-path/.collie/teardown.sh" {
+			t.Errorf("hook calls = %+v, want setup followed by teardown cleanup", calls)
+		}
+	})
+}
+
 // gateExecutor blocks settled runs behind a gate so tests can observe
 // capacity usage deterministically, then unlocks them together. A task input
 // containing "fail" fails the execution.

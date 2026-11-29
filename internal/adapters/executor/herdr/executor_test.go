@@ -1230,3 +1230,100 @@ func TestCloseRunWorkspace(t *testing.T) {
 		t.Errorf("calls = %d, want 1", len(runner.calls))
 	}
 }
+
+func TestExecutorHarnessScript(t *testing.T) {
+	ctx := context.Background()
+
+	projectsWithHarnessScript := func() domain.Config {
+		cfg := executorProjects()
+		project := cfg.Projects["demo"]
+		project.HarnessScript = "/project/.collie/harness.sh"
+		cfg.Projects["demo"] = project
+		return cfg
+	}
+
+	t.Run("direct run passes harness_script environment to tab create and closes initial root tab", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+
+		run := newExecutorRun(t, store, nil)
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[]}}`},
+			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"x","result":{"type":"tab_created","root_pane":{"pane_id":"w5B:p2"}}}`},
+			{output: `{"id":"x","result":{"type":"ok"}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+			promptResponse("done"),
+			transcriptResponse("Done in sandbox."),
+		}}
+		artifacts := filepath.Join(dir, "artifacts")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projectsWithHarnessScript(), nil, "", "sock", "collie")
+
+		if _, err := executor.Execute(ctx, run, "/worktree"); err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+
+		tabCall := runner.calls[2].args
+		shimsDir := filepath.Join(dir, "shims")
+		if !containsAll(tabCall, []string{
+			"tab", "create", "--workspace", "w5B", "--cwd", "/worktree", "--label", "implement",
+			"COLLIE_HARNESS_SCRIPT=/project/.collie/harness.sh",
+			"COLLIE_PROJECT=demo",
+			"COLLIE_PROJECT_PATH=/project",
+			"COLLIE_ROLE=worker",
+			"COLLIE_RUN_DIR=/worktree",
+			"COLLIE_RUN_ID=run-1",
+		}) {
+			t.Errorf("tab create args = %v, want harness_script env vars", tabCall)
+		}
+		if got := strings.Join(runner.calls[3].args, " "); got != "tab close w5B:t1" {
+			t.Errorf("call[3] = %q, want tab close w5B:t1", got)
+		}
+		if got := flagValue(runner.calls[4].args, "--pane"); got != "w5B:p2" {
+			t.Errorf("agent start pane = %q, want w5B:p2", got)
+		}
+		if _, err := filepath.EvalSymlinks(filepath.Join(shimsDir, "pi")); err != nil {
+			t.Errorf("expected pi shim in %s: %v", shimsDir, err)
+		}
+	})
+
+	t.Run("StartStepAgent and coordinator pass role-specific harness_script environment", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+
+		run := newExecutorRun(t, store, nil)
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"🐶 the validation error"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_list","tabs":[]}}`},
+			{output: `{"id":"x","result":{"type":"tab_created","root_pane":{"pane_id":"w5B:p3"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+		}}
+		artifacts := filepath.Join(dir, "artifacts")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projectsWithHarnessScript(), nil, "", "sock", "collie")
+
+		session, err := executor.StartStepAgent(ctx, run, "implement")
+		if err != nil {
+			t.Fatalf("StartStepAgent() unexpected error: %v", err)
+		}
+		if session.WorkspaceID != "w5B" {
+			t.Errorf("session.WorkspaceID = %q, want w5B", session.WorkspaceID)
+		}
+		tabCall := runner.calls[2].args
+		if !containsAll(tabCall, []string{
+			"COLLIE_HARNESS_SCRIPT=/project/.collie/harness.sh",
+			"COLLIE_ROLE=worker",
+			"COLLIE_STEP_ID=implement",
+			"COLLIE_RUN_DIR=/project",
+		}) {
+			t.Errorf("worker tab create args = %v", tabCall)
+		}
+	})
+}

@@ -1274,3 +1274,101 @@ func TestCoordinatorDelete(t *testing.T) {
 		}
 	})
 }
+
+func TestCoordinatorTeardownHook(t *testing.T) {
+	ctx := context.Background()
+
+	configWithTeardown := func() domain.Config {
+		cfg := coordinatorConfig(nil)
+		project := cfg.Projects["collie"]
+		project.TeardownScript = "/project/.collie/teardown.sh"
+		cfg.Projects["collie"] = project
+		return cfg
+	}
+
+	t.Run("runs teardown when coordinated run settles to succeeded or failed", func(t *testing.T) {
+		for _, status := range []string{"succeeded", "failed"} {
+			t.Run(status, func(t *testing.T) {
+				dir := t.TempDir()
+				spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+				svc, _, store := newCoordinator(t, dir, describedWorkflows, configWithTeardown(), spawner, &fakeMessenger{})
+				hooks := &fakeHookRunner{}
+				svc.Hooks = hooks
+				svc.Worktrees = filepath.Join(dir, "worktrees")
+
+				storeRunningRun(t, store, domain.RunRunning)
+				if err := svc.SelectWorkflow(ctx, "run-1", "quick-fix", ""); err != nil {
+					t.Fatalf("SelectWorkflow(): %v", err)
+				}
+				if _, err := svc.StartStep(ctx, "run-1", "implement", "Fix"); err != nil {
+					t.Fatalf("StartStep(): %v", err)
+				}
+				if err := svc.ReportStep(ctx, "run-1", "implement", status, "done", ""); err != nil {
+					t.Fatalf("ReportStep(%s): %v", status, err)
+				}
+
+				calls := hooks.recorded()
+				if len(calls) != 1 || calls[0].scriptPath != "/project/.collie/teardown.sh" {
+					t.Fatalf("teardown calls = %+v, want 1 call to teardown.sh", calls)
+				}
+			})
+		}
+	})
+
+	t.Run("runs teardown on cancel only when run had started", func(t *testing.T) {
+		for _, tc := range []struct {
+			status       domain.RunStatus
+			wantTeardown int
+		}{
+			{status: domain.RunQueued, wantTeardown: 0},
+			{status: domain.RunRunning, wantTeardown: 1},
+			{status: domain.RunWaitingForUser, wantTeardown: 1},
+		} {
+			t.Run(string(tc.status), func(t *testing.T) {
+				dir := t.TempDir()
+				svc, _, store := newCoordinator(t, dir, describedWorkflows, configWithTeardown(), nil, nil)
+				hooks := &fakeHookRunner{}
+				svc.Hooks = hooks
+
+				storeRunningRun(t, store, tc.status)
+				if err := svc.Cancel(ctx, "run-1"); err != nil {
+					t.Fatalf("Cancel(): %v", err)
+				}
+				if got := len(hooks.recorded()); got != tc.wantTeardown {
+					t.Errorf("len(teardown calls) = %d, want %d", got, tc.wantTeardown)
+				}
+			})
+		}
+	})
+}
+
+func TestExecLifecycleHookRunner(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	outFile := filepath.Join(dir, "env.txt")
+	script := filepath.Join(dir, "hook.sh")
+	body := "#!/bin/sh\nprintf '%s|%s|%s|%s|%s' \"$COLLIE_RUN_ID\" \"$COLLIE_PROJECT\" \"$COLLIE_PROJECT_PATH\" \"$COLLIE_RUN_DIR\" \"$PWD\" > " + outFile + "\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write hook script: %v", err)
+	}
+
+	runner := app.ExecLifecycleHookRunner{}
+	err := runner.RunHook(ctx, script, dir, app.LifecycleHookEnv{
+		RunID:       "run-42",
+		Project:     "collie",
+		ProjectPath: "/repo/collie",
+		RunDir:      dir,
+	})
+	if err != nil {
+		t.Fatalf("RunHook() unexpected error: %v", err)
+	}
+
+	got, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("read output: %v", err)
+	}
+	want := "run-42|collie|/repo/collie|" + dir + "|" + dir
+	if string(got) != want {
+		t.Errorf("hook output = %q, want %q", string(got), want)
+	}
+}
