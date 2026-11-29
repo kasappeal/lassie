@@ -45,7 +45,7 @@ Coding agents are brilliant workers and terrible employees: they forget the plan
 ```
 
 - A background **service** owns all state (SQLite: runs, steps, events) and talks to agents through an **executor port**. Today's executor drives [Herdr](https://herdr.dev) and [pi](https://github.com/badlogic/pi-mono); the port is the seam for other environments.
-- A thin **CLI** over a Unix socket is the only interface you touch: `collie run`, `ps`, `status`, `events`, `attach`, `answer`, `cancel`, `ui`.
+- A thin **CLI** over a Unix socket is the only interface you touch: `collie run`, `ps`, `status`, `events`, `attach`, `answer`, `cancel`, `delete` — plus the embedded web UI served on `http://0.0.0.0:8765` while the service is up.
 - **Per-step model and thinking level** are part of the workflow schema; sessions are launched with the right harness flags and split cleanly when a step needs a different model.
 
 ## Quick start
@@ -107,7 +107,7 @@ collie events <run-id|slug>                  # the full decision trail
 collie attach <run-id|slug> [--takeover]     # step into any session
 collie answer <run-id|slug> <reply...>       # resume a run that waits for you
 collie cancel <run-id|slug>                  # stop a run
-collie ui [--addr 127.0.0.1:8765]            # serve the embedded web UI over local HTTP
+collie up [-d]                               # start the factory (and web UI on http://0.0.0.0:8765)
 collie down                                  # shut the factory (bounded drain, nothing hangs)
 collie help                                  # everything, with flags
 ```

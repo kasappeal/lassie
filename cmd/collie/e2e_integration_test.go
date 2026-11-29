@@ -207,7 +207,9 @@ steps:
 		t.Fatalf("write workflow fixture: %v", err)
 	}
 
-	return deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
+	paths := deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
+	paths.uiAddr = "127.0.0.1:0"
+	return paths
 }
 
 // forceRunningStatus marks a run as running directly in storage, simulating a

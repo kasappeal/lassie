@@ -10,10 +10,10 @@ collie help        # this list, any time (--help and -h work too)
 
 ### `collie up [-d]`
 
-Starts the service. The configuration is validated **before** anything spawns — a broken setup fails here with the exact reason, not in a detached child's log.
+Starts the service and the embedded web UI HTTP server on `http://0.0.0.0:8765`. The configuration is validated **before** anything spawns — a broken setup fails here with the exact reason, not in a detached child's log.
 
-- without `-d`: runs in the foreground of this terminal; Ctrl+C stops it.
-- `-d`: spawns the service detached and returns once the socket answers.
+- without `-d`: runs in the foreground of this terminal, prints `collie ui listening on http://0.0.0.0:8765`; Ctrl+C stops it.
+- `-d`: spawns the service detached and returns once the socket and web UI listener answer, printing `collie is up (pid <pid>, socket <socket>)` followed by `collie ui listening on http://0.0.0.0:8765`.
 
 Refuses to start a second instance. On start, interrupted runs are reconciled (see `run_recovered` in the event history).
 
@@ -24,16 +24,6 @@ SIGTERM via the pid file, waits for the drain (bounded — a coordinator finishi
 ### `collie serve`
 
 Internal: the foreground service process `up` spawns. Not meant to be called directly.
-
-### `collie ui [--addr <host:port>]`
-
-Starts a local TCP HTTP server (default `127.0.0.1:8765`) that reverse-proxies requests to the running service's Unix socket so you can open the embedded web UI in a browser (`http://127.0.0.1:8765`).
-
-| Flag | Meaning |
-| --- | --- |
-| `--addr <host:port>` | local TCP address to listen on (default `127.0.0.1:8765`) |
-
-Checks that the Unix socket is responsive before binding, prints `collie ui listening on http://<addr>`, and shuts down cleanly on Ctrl+C (`SIGINT`/`SIGTERM`).
 
 ## Runs
 
