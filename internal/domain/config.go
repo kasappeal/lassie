@@ -32,10 +32,13 @@ type Limits struct {
 }
 
 type Defaults struct {
-	Harness     string
-	Executor    string
-	Model       string
-	Coordinator CoordinatorDefaults
+	Harness        string
+	Executor       string
+	Model          string
+	SetupScript    string
+	HarnessScript  string
+	TeardownScript string
+	Coordinator    CoordinatorDefaults
 }
 
 // CoordinatorDefaults are the inherited values for every declared
@@ -63,11 +66,14 @@ type Coordinator struct {
 }
 
 type Project struct {
-	Name        string
-	Path        string
-	Worktree    *bool
-	Coordinator string
-	Workflows   []string
+	Name           string
+	Path           string
+	Worktree       *bool
+	Coordinator    string
+	Workflows      []string
+	SetupScript    string
+	HarnessScript  string
+	TeardownScript string
 }
 
 // WorktreeMode is the resolved worktree setting of a project. WorktreeAuto
@@ -149,6 +155,15 @@ func (c Config) Validate() error {
 		if project.Coordinator != "" {
 			if _, ok := c.Coordinators[project.Coordinator]; !ok {
 				return fmt.Errorf("project %q: references unknown coordinator %q", name, project.Coordinator)
+			}
+		}
+		for field, script := range map[string]string{
+			"setup_script":    project.SetupScript,
+			"harness_script":  project.HarnessScript,
+			"teardown_script": project.TeardownScript,
+		} {
+			if script != "" && !filepath.IsAbs(script) {
+				return fmt.Errorf("project %q: %s must resolve to an absolute path, got %q", name, field, script)
 			}
 		}
 		seen := make(map[string]bool, len(project.Workflows))

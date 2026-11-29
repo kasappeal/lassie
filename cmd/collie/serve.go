@@ -95,11 +95,13 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	watcher, _ := executor.(app.StepWatcher)
 	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil)
 	scheduler := app.NewRunScheduler(store, executor, loaded, paths.worktrees, nil)
+	scheduler.Hooks = app.ExecLifecycleHookRunner{}
 
 	coordinatorService := app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, spawner, commander, messenger, watcher)
 	coordinatorService.OnSettled = scheduler.ProcessQueued
 	coordinatorService.Git = gitClient
 	coordinatorService.Worktrees = paths.worktrees
+	coordinatorService.Hooks = app.ExecLifecycleHookRunner{}
 	if namer, ok := executor.(app.RunWorkspaceNamer); ok {
 		coordinatorService.Workspaces = namer
 	}

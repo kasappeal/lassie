@@ -122,3 +122,18 @@ type RunWorkspaceNamer interface {
 type RunWorkspaceCloser interface {
 	CloseRunWorkspace(ctx context.Context, run domain.TaskRun) error
 }
+
+// LifecycleHookEnv carries the run facts passed to setup_script and
+// teardown_script as environment variables.
+type LifecycleHookEnv struct {
+	RunID       string
+	Project     string
+	ProjectPath string
+	RunDir      string
+}
+
+// LifecycleHookRunner executes a project's configured setup_script and
+// teardown_script in the run directory.
+type LifecycleHookRunner interface {
+	RunHook(ctx context.Context, scriptPath, workDir string, env LifecycleHookEnv) error
+}
