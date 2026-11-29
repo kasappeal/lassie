@@ -1034,6 +1034,11 @@ main {
   <div class="spacer"></div>
 
   <div class="tools">
+    <span id="sync-indicator" class="sync-status" title="Live polling every 2s">
+      <span class="sync-dot"></span>
+      <span id="sync-text">Live</span>
+    </span>
+
     <select id="project-filter" aria-label="Filter by project">
       <option value="">All projects</option>
     </select>
@@ -1049,11 +1054,6 @@ main {
     </div>
 
     <button type="button" id="new-run-btn" class="primary">+ New Run</button>
-
-    <span id="sync-indicator" class="sync-status" title="Live polling every 2s">
-      <span class="sync-dot"></span>
-      <span id="sync-text">Live</span>
-    </span>
   </div>
 </header>
 

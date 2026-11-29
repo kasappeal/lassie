@@ -412,6 +412,30 @@ func TestServerRoutes(t *testing.T) {
 			t.Errorf("expected new-run-project and new-run-workflow to be grouped inside .field-row before #new-run-input")
 		}
 
+		toolsStart := strings.Index(body, `<div class="tools">`)
+		headerEnd := strings.Index(body, `</header>`)
+		if toolsStart < 0 || headerEnd < 0 || headerEnd <= toolsStart {
+			t.Fatalf("GET / body missing <div class=\"tools\"> inside <header>")
+		}
+		toolsHTML := body[toolsStart:headerEnd]
+		toolIDs := []string{
+			`id="sync-indicator"`,
+			`id="project-filter"`,
+			`id="search-input"`,
+			`id="new-run-btn"`,
+		}
+		prevIdx := -1
+		for _, toolID := range toolIDs {
+			idx := strings.Index(toolsHTML, toolID)
+			if idx < 0 {
+				t.Fatalf("tools section missing %s", toolID)
+			}
+			if idx <= prevIdx {
+				t.Errorf("tools section order invalid: expected %s after previous tool item in %s", toolID, toolsHTML)
+			}
+			prevIdx = idx
+		}
+
 		t.Run("renderBoardView orders the 5 columns and groups failed and cancelled runs together", func(t *testing.T) {
 			columnsSource, err := extractJSConstArray(body, "COLUMNS")
 			if err != nil {
