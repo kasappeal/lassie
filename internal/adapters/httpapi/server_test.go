@@ -374,12 +374,12 @@ func TestServerRoutes(t *testing.T) {
 			"restart_interrupted",
 			"Resume Run",
 			`id="waiting-resume-btn"`,
-			"max-width: 780px;",
-			"min-height: 260px;",
+			"max-width: 960px;",
+			"min-height: 360px;",
 			`<span id="modal-title">New Run</span>`,
 			`<div class="field-row">`,
 			"grid-template-columns: 1fr 1fr;",
-			`<textarea id="new-run-input" rows="14" aria-label="Task prompt"`,
+			`<textarea id="new-run-input" rows="18" aria-label="Task prompt"`,
 			`title="Submit run (Ctrl+Enter / ⌘+Enter)"`,
 			"handleNewRunInputKeydown",
 			"Delete Run",
@@ -399,6 +399,7 @@ func TestServerRoutes(t *testing.T) {
 			"new-run-title",
 			"Task Title",
 			"Task Input",
+			"Leave as Coordinated to let the manager session triage and select a workflow.",
 		} {
 			if strings.Contains(body, unwanted) {
 				t.Errorf("GET / body unexpectedly contains %q", unwanted)
