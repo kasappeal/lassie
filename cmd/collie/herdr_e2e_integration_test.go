@@ -267,7 +267,9 @@ steps:
 		t.Fatalf("write workflow fixture: %v", err)
 	}
 
-	return deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
+	paths := deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
+	paths.uiAddr = "127.0.0.1:0"
+	return paths
 }
 
 // herdrWorkspaceIDs lists the workspaces Herdr currently has open.

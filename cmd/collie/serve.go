@@ -37,13 +37,16 @@ func chooseExecutor(projects domain.Config, store *sqlite.Store, workflows app.W
 // serviceHandle is one wired, listening Collie service. It owns everything
 // that needs an orderly shutdown.
 type serviceHandle struct {
-	api       *httpapi.Server
-	scheduler *app.RunScheduler
-	store     *sqlite.Store
-	listener  net.Listener
-	socket    string
-	pidFile   string
-	serveErr  chan error
+	api        *httpapi.Server
+	uiServer   *http.Server
+	scheduler  *app.RunScheduler
+	store      *sqlite.Store
+	listener   net.Listener
+	uiListener net.Listener
+	uiAddr     string
+	socket     string
+	pidFile    string
+	serveErr   chan error
 }
 
 // startService wires every adapter, recovers interrupted runs, and starts
@@ -68,13 +71,31 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 		return nil, fmt.Errorf("listen on %q: %w", paths.socket, err)
 	}
 
+	uiAddr := paths.uiAddr
+	if uiAddr == "" {
+		uiAddr = defaultUIAddr
+	}
+	uiListener, err := net.Listen("tcp", uiAddr)
+	if err != nil {
+		listener.Close()
+		os.Remove(paths.socket)
+		return nil, fmt.Errorf("listen on UI address %q: %w", uiAddr, err)
+	}
+
+	cleanupListeners := func() {
+		uiListener.Close()
+		listener.Close()
+		os.Remove(paths.socket)
+	}
+
 	if err := writePIDFile(paths.pidFile); err != nil {
+		cleanupListeners()
 		return nil, fmt.Errorf("write pid file: %w", err)
 	}
 
 	store, err := sqlite.Open(context.Background(), paths.database)
 	if err != nil {
-		listener.Close()
+		cleanupListeners()
 		os.Remove(paths.pidFile)
 		return nil, fmt.Errorf("open state database: %w", err)
 	}
@@ -84,7 +105,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	binaryPath, err := os.Executable()
 	if err != nil {
 		store.Close()
-		listener.Close()
+		cleanupListeners()
 		os.Remove(paths.pidFile)
 		return nil, fmt.Errorf("resolve collie binary: %w", err)
 	}
@@ -112,40 +133,54 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	ctx := context.Background()
 	if err := scheduler.Reconcile(ctx); err != nil {
 		store.Close()
-		listener.Close()
+		cleanupListeners()
 		os.Remove(paths.pidFile)
 		return nil, fmt.Errorf("reconcile interrupted runs: %w", err)
 	}
 	if err := scheduler.ProcessQueued(ctx); err != nil {
 		store.Close()
-		listener.Close()
+		cleanupListeners()
 		os.Remove(paths.pidFile)
 		return nil, fmt.Errorf("process queued runs: %w", err)
 	}
 
 	api := httpapi.New(submitter, store, workflows, loaded, scheduler, coordinatorService)
-	serveErr := make(chan error, 1)
+	uiServer := &http.Server{Handler: api.Handler()}
+	serveErr := make(chan error, 2)
 	go func() {
 		serveErr <- api.Serve(listener)
 	}()
+	go func() {
+		serveErr <- uiServer.Serve(uiListener)
+	}()
 
-	select {
-	case err := <-serveErr:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			store.Close()
-			os.Remove(paths.pidFile)
-			return nil, err
+	for {
+		select {
+		case err := <-serveErr:
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				_ = uiServer.Close()
+				_ = api.Shutdown(context.Background())
+				store.Close()
+				cleanupListeners()
+				os.Remove(paths.pidFile)
+				return nil, err
+			}
+		default:
+			goto started
 		}
-	default:
 	}
+started:
 	return &serviceHandle{
-		api:       api,
-		scheduler: scheduler,
-		store:     store,
-		listener:  listener,
-		socket:    paths.socket,
-		pidFile:   paths.pidFile,
-		serveErr:  serveErr,
+		api:        api,
+		uiServer:   uiServer,
+		scheduler:  scheduler,
+		store:      store,
+		listener:   listener,
+		uiListener: uiListener,
+		uiAddr:     uiListener.Addr().String(),
+		socket:     paths.socket,
+		pidFile:    paths.pidFile,
+		serveErr:   serveErr,
 	}, nil
 }
 
@@ -156,6 +191,11 @@ func (h *serviceHandle) Stop() error {
 	defer cancel()
 	if err := h.api.Shutdown(shutdownCtx); err != nil {
 		log.Printf("drain API connections: %v", err)
+	}
+	if h.uiServer != nil {
+		if err := h.uiServer.Shutdown(shutdownCtx); err != nil {
+			log.Printf("drain UI connections: %v", err)
+		}
 	}
 	// A run's executor can outlive its settlement: a coordinator finishes
 	// its summary turn after the ledger already recorded the outcome. The
@@ -175,6 +215,11 @@ func (h *serviceHandle) Stop() error {
 	}
 	if err := h.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		log.Printf("close listener: %v", err)
+	}
+	if h.uiListener != nil {
+		if err := h.uiListener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Printf("close UI listener: %v", err)
+		}
 	}
 	for _, path := range []string{h.socket, h.pidFile} {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -198,19 +243,24 @@ func runServe(paths runtimePaths) error {
 	defer stop()
 
 	log.Printf("serving on %s (data %s)", paths.socket, paths.dataDir)
+	fmt.Printf("collie ui listening on http://%s\n", handle.uiAddr)
 
 	var serveErr error
+	remaining := 2
 	select {
 	case serveErr = <-handle.serveErr:
+		remaining--
 	case <-ctx.Done():
 		log.Printf("shutting down")
 	}
 
-	// Stop() drains the API so Serve returns. When Serve already failed, the
-	// result was captured above and nothing else can be received.
+	// Stop() drains both servers so each Serve goroutine returns its final error.
 	handle.Stop()
-	if serveErr == nil {
-		serveErr = <-handle.serveErr
+	for i := 0; i < remaining; i++ {
+		err := <-handle.serveErr
+		if (serveErr == nil || errors.Is(serveErr, http.ErrServerClosed)) && err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr = err
+		}
 	}
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 		return serveErr

@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+const defaultUIAddr = "0.0.0.0:8765"
+
 // runtimePaths holds every filesystem location the service and the client
 // agree on. Derivation is pure so tests can pin the layout.
 type runtimePaths struct {
@@ -21,6 +23,7 @@ type runtimePaths struct {
 	logFile      string
 	socket       string
 	pidFile      string
+	uiAddr       string
 }
 
 func deriveRuntimePaths(configHome, dataHome, runtimeDir string) runtimePaths {
@@ -38,6 +41,7 @@ func deriveRuntimePaths(configHome, dataHome, runtimeDir string) runtimePaths {
 		logFile:      filepath.Join(dataDir, "collie.log"),
 		socket:       filepath.Join(runtimeDir, "collie.sock"),
 		pidFile:      filepath.Join(runtimeDir, "collie.pid"),
+		uiAddr:       defaultUIAddr,
 	}
 }
 

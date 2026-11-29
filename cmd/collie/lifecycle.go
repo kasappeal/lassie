@@ -53,10 +53,15 @@ func runUp(paths runtimePaths, detached bool) error {
 		return fmt.Errorf("release detached service: %w", err)
 	}
 
-	if err := waitUntil(func() bool { return socketResponsive(paths.socket) }, 5*time.Second); err != nil {
+	uiAddr := paths.uiAddr
+	if uiAddr == "" {
+		uiAddr = defaultUIAddr
+	}
+	if err := waitUntil(func() bool { return socketResponsive(paths.socket) && tcpResponsive(uiAddr) }, 5*time.Second); err != nil {
 		return fmt.Errorf("service did not answer on %s in time; check %s", paths.socket, paths.logFile)
 	}
 	fmt.Printf("collie is up (pid %s, socket %s)\n", readPID(paths.pidFile), paths.socket)
+	fmt.Printf("collie ui listening on http://%s\n", uiAddr)
 	return nil
 }
 
@@ -83,8 +88,12 @@ func runDown(paths runtimePaths) error {
 	if err := waitUntil(func() bool { return !processAlive(pid) }, 5*time.Second); err != nil {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
-	if err := waitUntil(func() bool { return !socketResponsive(paths.socket) }, 5*time.Second); err != nil {
-		return fmt.Errorf("socket %s is still responsive after stopping pid %d", paths.socket, pid)
+	uiAddr := paths.uiAddr
+	if uiAddr == "" {
+		uiAddr = defaultUIAddr
+	}
+	if err := waitUntil(func() bool { return !socketResponsive(paths.socket) && !tcpResponsive(uiAddr) }, 5*time.Second); err != nil {
+		return fmt.Errorf("socket %s or UI %s is still responsive after stopping pid %d", paths.socket, uiAddr, pid)
 	}
 	fmt.Println("collie is down")
 	return nil
@@ -129,6 +138,23 @@ func processAlive(pid int) bool {
 // socketResponsive dials the Unix socket without touching the HTTP API.
 func socketResponsive(socket string) bool {
 	conn, err := net.DialTimeout("unix", socket, 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+// tcpResponsive dials the TCP UI address to verify the embedded HTTP server is listening.
+func tcpResponsive(addr string) bool {
+	if addr == "" {
+		return true
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err == nil && (host == "" || host == "0.0.0.0" || host == "::") {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
+	conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
 	if err != nil {
 		return false
 	}
