@@ -846,7 +846,7 @@ main {
   gap: 8px;
 }
 
-/* Auto-growing live-markdown composer */
+/* Live-markdown composer */
 .composer-wrap {
   position: relative;
   width: 100%;
@@ -876,8 +876,9 @@ main {
   overflow-wrap: anywhere;
   word-break: break-word;
   box-sizing: border-box;
-  min-height: 54px;
-  max-height: 40vh;
+  height: max(120px, 40vh);
+  min-height: max(120px, 40vh);
+  max-height: max(120px, 40vh);
   scrollbar-gutter: stable;
 }
 .composer-highlight {
@@ -1369,7 +1370,7 @@ main {
       </div>
       <div class="modal-foot">
         <button type="button" id="modal-cancel-btn">Cancel</button>
-        <button type="submit" id="modal-submit-btn" class="primary" disabled aria-disabled="true" title="Submit run (Enter or Ctrl+Enter / ⌘+Enter; Shift+Enter for newline)">Submit Run</button>
+        <button type="submit" id="modal-submit-btn" class="primary" disabled aria-disabled="true" title="Submit run (Ctrl+Enter / ⌘+Enter; Enter for newline)">Submit Run</button>
       </div>
     </form>
   </div>
@@ -1819,9 +1820,8 @@ main {
     if (typeof window !== "undefined" && window && typeof window.innerHeight === "number" && window.innerHeight > 0) {
       maxPx = Math.max(120, Math.round(window.innerHeight * 0.4));
     }
-    const minPx = 54;
-    const scrollH = typeof ta.scrollHeight === "number" && ta.scrollHeight > 0 ? ta.scrollHeight : minPx;
-    const targetH = Math.max(minPx, Math.min(scrollH, maxPx));
+    const scrollH = typeof ta.scrollHeight === "number" && ta.scrollHeight > 0 ? ta.scrollHeight : 0;
+    const targetH = maxPx;
     ta.style.height = targetH + "px";
     ta.style.overflowY = scrollH > maxPx ? "auto" : "hidden";
     ta.scrollTop = savedScrollTop;
@@ -2477,7 +2477,7 @@ main {
             </div>
             <div class="waiting-actions">
               ${isRecovered ? `<button type="button" id="waiting-resume-btn" aria-disabled="false">Resume Run</button>` : ""}
-              <button type="submit" id="waiting-send-btn" class="amber" disabled aria-disabled="true" title="Send answer (Enter or Ctrl+Enter / ⌘+Enter; Shift+Enter for newline)">Send Answer</button>
+              <button type="submit" id="waiting-send-btn" class="amber" disabled aria-disabled="true" title="Send answer (Ctrl+Enter / ⌘+Enter; Enter for newline)">Send Answer</button>
             </div>
           </form>
         </section>
@@ -3013,7 +3013,7 @@ main {
 
   function handleComposerKeydown(e, submitBtnId, formId) {
     if (!e || e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
-    if (e.shiftKey || e.altKey) {
+    if ((!e.ctrlKey && !e.metaKey) || e.shiftKey || e.altKey) {
       return;
     }
     e.preventDefault();
