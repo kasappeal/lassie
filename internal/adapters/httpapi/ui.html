@@ -1045,6 +1045,7 @@ main {
   flex-direction: column;
   overflow: hidden;
 }
+.modal.confirm-modal { max-width: 440px; }
 #new-run-form {
   display: flex;
   flex-direction: column;
@@ -1271,6 +1272,20 @@ main {
         <button type="submit" id="modal-submit-btn" class="primary" title="Submit run (Ctrl+Enter / ⌘+Enter)">Submit Run</button>
       </div>
     </form>
+  </div>
+</div>
+
+<div id="delete-run-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" aria-describedby="delete-modal-message">
+    <div class="modal-head">
+      <span id="delete-modal-title">Delete Run</span>
+      <button type="button" id="delete-modal-close-btn" class="ghost">✕</button>
+    </div>
+    <div id="delete-modal-message" class="modal-body"></div>
+    <div class="modal-foot">
+      <button type="button" id="delete-modal-cancel-btn">Cancel</button>
+      <button type="button" id="delete-modal-confirm-btn" class="danger">Delete Run</button>
+    </div>
   </div>
 </div>
 
@@ -2466,20 +2481,78 @@ main {
     }
   });
 
-  document.getElementById("drawer-delete-btn").addEventListener("click", async () => {
+  // Delete Run Confirmation Modal
+  const deleteModalEl = document.getElementById("delete-run-modal");
+  function openDeleteRunModal() {
     const runId = state.selectedRunId;
     if (!runId) return;
-    if (!window.confirm(`Delete run ${shortID(runId)} and its worktree, branch, artifacts, and workspace?`)) {
-      return;
+    const modal = document.getElementById("delete-run-modal");
+    const msgEl = document.getElementById("delete-modal-message");
+    const confirmBtn = document.getElementById("delete-modal-confirm-btn");
+    const cancelBtn = document.getElementById("delete-modal-cancel-btn");
+    const closeBtn = document.getElementById("delete-modal-close-btn");
+    if (msgEl) {
+      msgEl.textContent = `Delete run ${shortID(runId)} and its worktree, branch, artifacts, and workspace?`;
     }
-    const btn = document.getElementById("drawer-delete-btn");
-    btn.disabled = true;
+    if (confirmBtn) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "Delete Run";
+    }
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (closeBtn) closeBtn.disabled = false;
+    if (modal) modal.hidden = false;
+    if (cancelBtn && typeof cancelBtn.focus === "function") cancelBtn.focus();
+  }
+  function closeDeleteRunModal() {
+    const confirmBtn = document.getElementById("delete-modal-confirm-btn");
+    if (confirmBtn && confirmBtn.disabled) return;
+    const modal = document.getElementById("delete-run-modal");
+    if (modal) modal.hidden = true;
+    if (state.selectedRunId) {
+      const deleteBtn = document.getElementById("drawer-delete-btn");
+      if (deleteBtn && !deleteBtn.hidden && typeof deleteBtn.focus === "function") {
+        deleteBtn.focus();
+      }
+    }
+  }
+  async function confirmDeleteRun() {
+    const runId = state.selectedRunId;
+    if (!runId) return;
+    const modal = document.getElementById("delete-run-modal");
+    const confirmBtn = document.getElementById("delete-modal-confirm-btn");
+    if (confirmBtn && confirmBtn.disabled) return;
+    const cancelBtn = document.getElementById("delete-modal-cancel-btn");
+    const closeBtn = document.getElementById("delete-modal-close-btn");
+    const drawerDeleteBtn = document.getElementById("drawer-delete-btn");
+    if (confirmBtn) {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "Deleting…";
+    }
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (closeBtn) closeBtn.disabled = true;
+    if (drawerDeleteBtn) drawerDeleteBtn.disabled = true;
     try {
       const res = await fetch(`/v1/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = "Delete Run";
+        }
+        if (cancelBtn) cancelBtn.disabled = false;
+        if (closeBtn) closeBtn.disabled = false;
+        if (drawerDeleteBtn) drawerDeleteBtn.disabled = false;
+        closeDeleteRunModal();
         showToast(data.error || `Delete failed (${res.status})`);
       } else {
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = "Delete Run";
+        }
+        if (cancelBtn) cancelBtn.disabled = false;
+        if (closeBtn) closeBtn.disabled = false;
+        if (drawerDeleteBtn) drawerDeleteBtn.disabled = false;
+        if (modal) modal.hidden = true;
         delete state.eventsByRun[runId];
         delete state.selectedStepByRun[runId];
         state.openDetailsKeys.delete(`${runId}:prompt`);
@@ -2493,10 +2566,24 @@ main {
         await pollAll();
       }
     } catch (_) {
+      if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = "Delete Run";
+      }
+      if (cancelBtn) cancelBtn.disabled = false;
+      if (closeBtn) closeBtn.disabled = false;
+      if (drawerDeleteBtn) drawerDeleteBtn.disabled = false;
+      closeDeleteRunModal();
       showToast("Network error deleting run");
-    } finally {
-      btn.disabled = false;
     }
+  }
+
+  document.getElementById("drawer-delete-btn").addEventListener("click", openDeleteRunModal);
+  document.getElementById("delete-modal-close-btn").addEventListener("click", closeDeleteRunModal);
+  document.getElementById("delete-modal-cancel-btn").addEventListener("click", closeDeleteRunModal);
+  document.getElementById("delete-modal-confirm-btn").addEventListener("click", confirmDeleteRun);
+  deleteModalEl.addEventListener("click", (e) => {
+    if (e.target === deleteModalEl) closeDeleteRunModal();
   });
 
   // New Run Modal
@@ -2650,6 +2737,11 @@ main {
       if (isSettingsMenuOpen()) {
         e.preventDefault();
         closeSettingsMenu({ returnFocus: true });
+        return;
+      }
+      const delModal = document.getElementById("delete-run-modal");
+      if (delModal && !delModal.hidden) {
+        closeDeleteRunModal();
         return;
       }
       if (isNewRunModalOpen()) {
