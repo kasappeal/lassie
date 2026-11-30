@@ -168,3 +168,12 @@ Braces must be balanced; referencing a step that has not run yet is a load-time 
 ### Snapshots and immutability
 
 When a run is created, Collie takes an immutable snapshot of the workflow — rendered prompt files included. Editing the file afterwards affects only new runs; a run's history stays reproducible.
+
+## Reloading configuration
+
+`collie reload` (or `POST /v1/reload`) re-reads `config.yaml` and validates every workflow file in `$XDG_CONFIG_HOME/collie/workflows/` inside the running service.
+
+- **All-or-nothing validation**: Collie validates `config.yaml`, checks that every coordinator `prompt_file` can be read, resolves every workflow file (including step `prompt_file` templates), and verifies that every project allowlist entry names an existing workflow with a non-empty `description`. If any check fails, the reload is rejected and the previous configuration stays active.
+- **Executor changes require a restart**: `defaults.executor` is bound when the service starts. A reload that changes `defaults.executor` is rejected; run `collie down && collie up` to switch executors.
+- **New work and capacity**: updated projects, defaults, coordinators, workflow definitions, and `limits.max_parallel_runs` apply immediately to future submissions and future scheduling claims. Raising `max_parallel_runs` immediately claims queued runs up to the new limit; lowering it does not interrupt runs that are already executing.
+- **Per-run configuration snapshots**: when the scheduler claims a run (`queued → running`), Collie pins a snapshot of the active `config.yaml` for that run ID until the run settles (`succeeded`, `failed`, or `cancelled`). While running (or `waiting_for_user`), the run continues to use the project path, coordinator settings, default model/thinking, and lifecycle/harness scripts from the snapshot it started with. Because per-run config snapshots live in service memory (unlike workflow snapshots, which are persisted in the database), a run that was left in `waiting_for_user` across a full service restart will fall back to the newly loaded `config.yaml` when resumed or cancelled after the restart.

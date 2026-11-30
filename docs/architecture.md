@@ -43,7 +43,9 @@ Use cases and **ports** — the interfaces adapters fulfill and the app consumes
 - `StepAgentSpawner`, `AgentMessenger`, `StepWatcher` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker.
 - `BuildBriefing` — the single builder of run facts, shared by the socket API (when it existed) and the executors that inject facts into prompts.
 
-The **coordinator service** (`internal/app/coordinator.go`) implements the contract verbs: every call is validated against the state machine and recorded as exactly one event. Settlements (succeeded, failed, cancelled) happen here, and an `OnSettled` hook (wired to the scheduler in `cmd`) offers freed capacity back to the queue — one of the three reactive triggers; nothing polls.
+The **coordinator service** (`internal/app/coordinator.go`) implements the contract verbs: every call is validated against the state machine and recorded as exactly one event. Settlements (succeeded, failed, cancelled) happen here, and an `OnSettled` hook (wired to the scheduler in `cmd`) offers freed capacity back to the queue — one of the reactive triggers (alongside submission and `collie reload` raising `max_parallel_runs`); nothing polls.
+
+**Live configuration** (`internal/app/config_source.go`, `internal/app/reload.go`): `ConfigSource` holds the active `domain.Config` for new submissions and catalog reads while pinning an in-memory per-run snapshot when the scheduler claims a run and releasing it on terminal settlement or cancellation. `ConfigReloader` validates `config.yaml`, coordinator prompt files, and all workflow definitions on disk before atomically swapping the active configuration and updating scheduler capacity.
 
 ### Adapters
 

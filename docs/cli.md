@@ -21,6 +21,14 @@ Refuses to start a second instance. On start, interrupted runs are reconciled (s
 
 SIGTERM via the pid file, waits for the drain (bounded — a coordinator finishing its summary turn can never hold the shutdown hostage), removes the socket.
 
+### `collie reload [--json]`
+
+Reloads `config.yaml`, coordinator `prompt_file` references, and every workflow file under `$XDG_CONFIG_HOME/collie/workflows/` in the running service without restarting it.
+
+- Without `--json`, prints `reloaded config (<N> projects, <M> workflows, max_parallel_runs: <K>)`.
+- With `--json`, prints the raw `POST /v1/reload` response.
+- Reloading is all-or-nothing: if any file is invalid, the error is reported (`reload failed: <message>`) and the active configuration remains unchanged.
+
 ### `collie serve`
 
 Internal: the foreground service process `up` spawns. Not meant to be called directly.

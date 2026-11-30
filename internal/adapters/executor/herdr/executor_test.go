@@ -499,12 +499,12 @@ func TestExecutorCoordinateRun(t *testing.T) {
 
 	t.Run("coordinator thinking follows coordinator > defaults.coordinator.thinking > defaults.thinking", func(t *testing.T) {
 		tests := []struct {
-			name                     string
-			defaultsThinking         string
-			coordDefaultsThinking    string
-			coordinatorThinking      string
-			useNamedCoordinator      bool
-			wantThinkingFlagValue    string
+			name                  string
+			defaultsThinking      string
+			coordDefaultsThinking string
+			coordinatorThinking   string
+			useNamedCoordinator   bool
+			wantThinkingFlagValue string
 		}{
 			{
 				name:                  "built-in coordinator falls back to defaults.thinking",
@@ -1480,6 +1480,45 @@ func TestExecutorHarnessScript(t *testing.T) {
 			"COLLIE_RUN_DIR=/project",
 		}) {
 			t.Errorf("worker tab create args = %v", tabCall)
+		}
+	})
+
+	t.Run("uses the run's pinned config snapshot after a live reload", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+
+		initial := executorProjects()
+		initial.Defaults.Model = "provider/model-v1"
+		initial.Defaults.Thinking = "low"
+		source := app.NewConfigSource(initial)
+
+		// Pin run-1 to the initial config before replacing the active config.
+		source.Snapshot("run-1")
+
+		updated := executorProjects()
+		updated.Defaults.Model = "provider/model-v2"
+		updated.Defaults.Thinking = "high"
+		source.Replace(updated)
+
+		run := newExecutorRun(t, store, nil)
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"🐶 the validation error"}]}}`},
+			{output: `{"id":"x","result":{"type":"tab_list","tabs":[]}}`},
+			{output: `{"id":"x","result":{"type":"tab_created","root_pane":{"pane_id":"w5B:p3"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), initial, nil, "", "sock", "collie").WithConfigSource(source)
+
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
+			t.Fatalf("StartStepAgent() unexpected error: %v", err)
+		}
+		startArgs := runner.calls[3].args
+		if !containsAll(startArgs, []string{"--model", "provider/model-v1", "--thinking", "low"}) {
+			t.Errorf("agent start args = %v, want pinned model-v1 and low thinking", startArgs)
 		}
 	})
 }

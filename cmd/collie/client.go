@@ -121,6 +121,48 @@ func runProjectsCommand(paths runtimePaths, args []string) error {
 	return nil
 }
 
+type reloadEntry struct {
+	Status          string   `json:"status"`
+	MaxParallelRuns int      `json:"max_parallel_runs"`
+	Projects        []string `json:"projects"`
+	Workflows       []string `json:"workflows"`
+}
+
+func runReloadCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("reload", flag.ContinueOnError)
+	asJSON := flags.Bool("json", false, "print the raw API response")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if len(flags.Args()) > 0 {
+		return fmt.Errorf("usage: collie reload [--json]")
+	}
+
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/reload", nil, nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		var errResp struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &errResp) == nil && errResp.Error != "" {
+			return fmt.Errorf("reload failed: %s", errResp.Error)
+		}
+		return fmt.Errorf("reload failed: %s", strings.TrimSpace(string(raw)))
+	}
+	if *asJSON {
+		return printRawJSON(raw)
+	}
+	var response reloadEntry
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	fmt.Printf("reloaded config (%d projects, %d workflows, max_parallel_runs: %d)\n",
+		len(response.Projects), len(response.Workflows), response.MaxParallelRuns)
+	return nil
+}
+
 func runWorkflowsCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("workflows", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "print the raw API response")
