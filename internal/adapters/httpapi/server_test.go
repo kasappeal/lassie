@@ -412,6 +412,13 @@ func TestServerRoutes(t *testing.T) {
 			"Task Title",
 			"Task Input",
 			"Leave as Coordinated to let the manager session triage and select a workflow.",
+			"<span>Waiting for you</span>",
+			"waiting-card",
+			"waiting-action-card",
+			"waiting-head",
+			"waiting-title",
+			"door-badge",
+			"--door-text",
 			`id="theme-icon-sun"`,
 			`id="theme-icon-moon"`,
 		} {
@@ -1017,6 +1024,61 @@ assert(openLedgerMatch && openLedgerMatch[1].includes("open"),
 const badgeHTML = formatEventDataBadges(events[0]);
 assert(badgeHTML.includes("<span class=\"json-badge\"><span class=\"json-key\">summary:</span><span class=\"json-val\">Line 1 summary\nLine 2 summary</span></span>"),
   "summary badge should render inline .json-key and .json-val: " + badgeHTML);
+
+// Waiting for user inline rendering (no 'Waiting for you' card/head/door/step chrome)
+const waitingRun = Object.assign({}, run, {
+  id: "01a21e0c-bd67-7551-929c-waiting00001",
+  status: "waiting_for_user",
+  metadata: { role: "coordinator" }
+});
+const waitingEvents = [
+  {
+    id: "ev-wait-1",
+    type: "run_needs_user",
+    created_at: "2026-10-30T12:06:00Z",
+    data: { reason: "Which approach should we take?", step: "implement", door: "manager" }
+  }
+];
+state.runs = [waitingRun];
+state.eventsByRun[waitingRun.id] = waitingEvents;
+state.selectedRunId = waitingRun.id;
+state.lastDrawerSig = "";
+renderDrawer();
+const waitingBodyHTML = elements["drawer-body"].innerHTML;
+assert(waitingBodyHTML.includes("Which approach should we take?"),
+  "waiting drawer should include the question text: " + waitingBodyHTML);
+assert(waitingBodyHTML.includes("id=\"waiting-answer-form\""),
+  "waiting drawer should include waiting-answer-form");
+assert(waitingBodyHTML.includes("id=\"waiting-answer-input\""),
+  "waiting drawer should include waiting-answer-input");
+assert(waitingBodyHTML.includes("id=\"waiting-send-btn\"") && waitingBodyHTML.includes(">Send Answer</button>"),
+  "waiting drawer should include waiting-send-btn");
+assert(!waitingBodyHTML.includes("id=\"waiting-resume-btn\""),
+  "run_needs_user drawer should not include waiting-resume-btn");
+for (const forbidden of ["Waiting for you", "waiting-card", "waiting-head", "waiting-title", "door-badge", "door: manager", "step: implement"]) {
+  assert(!waitingBodyHTML.includes(forbidden),
+    "waiting drawer should not contain " + JSON.stringify(forbidden) + ": " + waitingBodyHTML.split("<details class=\"ledger-details\"")[0]);
+}
+
+// run_recovered variant renders waiting-resume-btn alongside question, input, and Send Answer button
+const recoveredEvents = [
+  {
+    id: "ev-rec-1",
+    type: "run_recovered",
+    created_at: "2026-10-30T12:07:00Z",
+    data: { reason: "restart_interrupted" }
+  }
+];
+state.eventsByRun[waitingRun.id] = recoveredEvents;
+state.lastDrawerSig = "";
+renderDrawer();
+const recoveredBodyHTML = elements["drawer-body"].innerHTML;
+assert(recoveredBodyHTML.includes("Run interrupted by service restart (restart_interrupted). Send an answer to resume the coordinator."),
+  "recovered drawer should render recovery reason message: " + recoveredBodyHTML);
+assert(recoveredBodyHTML.includes("id=\"waiting-resume-btn\"") && recoveredBodyHTML.includes(">Resume Run</button>"),
+  "recovered drawer should render waiting-resume-btn");
+assert(recoveredBodyHTML.includes("id=\"waiting-send-btn\""),
+  "recovered drawer should render waiting-send-btn");
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
