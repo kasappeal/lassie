@@ -459,6 +459,7 @@ func TestServerRoutes(t *testing.T) {
 				"displayTaskTitle",
 				"renderStepProgressHTML",
 				"renderRunCardHTML",
+				"findCardElementByRunId",
 				"renderBoardView",
 			} {
 				src, err := extractJSFunction(body, fnName)
@@ -630,6 +631,10 @@ const run = {
 };
 const cardHTML = renderRunCardHTML(run);
 assert(!cardHTML.includes('class="badge'), "cardHTML should not include statusBadgeHTML/.badge");
+assert(cardHTML.includes('tabindex="-1"'), "cardHTML should include tabindex=\"-1\": " + cardHTML);
+assert(cardHTML.includes('role="button"'), "cardHTML should include role=\"button\": " + cardHTML);
+assert(cardHTML.includes('aria-label="Redesign card (running, collie)"'),
+  "cardHTML should include aria-label \"<task title> (<status>, <project>)\": " + cardHTML);
 
 // Order: .card-title before .card-badges before .card-foot
 const titleIdx = cardHTML.indexOf('<div class="card-title"');
@@ -1111,6 +1116,404 @@ assert(metaAttrs.get("content") === "dark", "color-scheme meta should return to 
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("theme toggle JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("keyboard navigation handles shortcuts, 2D card navigation, guards, and focus restoration across re-renders", func(t *testing.T) {
+			if !strings.Contains(body, ".kcard:focus, .kcard:focus-visible") {
+				t.Errorf("expected .kcard:focus, .kcard:focus-visible CSS rule in ui.html")
+			}
+
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			columnsSource, err := extractJSConstArray(body, "COLUMNS")
+			if err != nil {
+				t.Fatalf("extract COLUMNS: %v", err)
+			}
+			var fnSources []string
+			for _, fnName := range []string{
+				"escapeHTML",
+				"relativeTime",
+				"stateIconSVG",
+				"workflowBadgeHTML",
+				"displayTaskTitle",
+				"renderStepProgressHTML",
+				"renderRunCardHTML",
+				"isTypingElement",
+				"isNewRunModalOpen",
+				"findCardElementByRunId",
+				"renderBoardView",
+				"openNewRunModal",
+				"closeNewRunModal",
+				"getNonEmptyCardColumns",
+				"navigateBoardCards",
+				"handleBoardKeydown",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := columnsSource + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const state = {
+  selectedRunId: null,
+  focusedRunId: null,
+  projectFilter: "",
+  lastBoardSig: ""
+};
+
+const document = {
+  activeElement: null,
+  getElementById(id) {
+    return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
+  }
+};
+
+function makeFocusable(tagName, extra) {
+  const el = Object.assign({
+    tagName,
+    hidden: false,
+    value: "",
+    focusCalls: [],
+    blurCount: 0,
+    scrollIntoViewCalls: [],
+    focus(opts) {
+      this.focusCalls.push(opts || null);
+      document.activeElement = this;
+    },
+    blur() {
+      this.blurCount++;
+      if (document.activeElement === this) {
+        document.activeElement = null;
+      }
+    },
+    scrollIntoView(opts) {
+      this.scrollIntoViewCalls.push(opts || null);
+    }
+  }, extra || {});
+  return el;
+}
+
+const searchInput = makeFocusable("INPUT", { id: "search-input" });
+const newRunModal = { id: "new-run-modal", hidden: true };
+const newRunError = { id: "new-run-error", hidden: true, textContent: "" };
+const modalEl = newRunModal;
+const errEl = newRunError;
+const newRunProject = makeFocusable("SELECT", { id: "new-run-project" });
+const newRunInput = makeFocusable("TEXTAREA", { id: "new-run-input" });
+const headerBtn = makeFocusable("BUTTON", { id: "theme-toggle-btn" });
+
+let cardNodesByCol = {};
+let allCardNodes = [];
+
+const boardEl = {
+  _html: "",
+  get innerHTML() { return this._html; },
+  set innerHTML(html) {
+    this._html = html;
+    cardNodesByCol = {};
+    allCardNodes = [];
+    // Parse rendered columns and cards so querySelectorAll works against renderBoardView output
+    const colRegex = /<div class="col-body" data-col="([^"]+)">([\s\S]*?)<\/div>\s*<\/section>/g;
+    let colMatch;
+    while ((colMatch = colRegex.exec(html)) !== null) {
+      const colKey = colMatch[1];
+      const colInner = colMatch[2];
+      const cards = [];
+      const cardRegex = /<article class="kcard[^"]*" data-run-id="([^"]+)"[^>]*>/g;
+      let cardMatch;
+      while ((cardMatch = cardRegex.exec(colInner)) !== null) {
+        const runId = cardMatch[1];
+        const cardEl = makeFocusable("ARTICLE", { dataset: { runId } });
+        cards.push(cardEl);
+        allCardNodes.push(cardEl);
+      }
+      cardNodesByCol[colKey] = {
+        dataset: { col: colKey },
+        scrollTop: 0,
+        querySelectorAll(sel) {
+          if (sel === ".kcard[data-run-id]") return cards;
+          return [];
+        }
+      };
+    }
+    // Simulate DOM replacement clearing activeElement if the old card was destroyed
+    if (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.runId) {
+      document.activeElement = null;
+    }
+  },
+  querySelectorAll(sel) {
+    if (sel === ".col-body[data-col]") {
+      return Object.values(cardNodesByCol);
+    }
+    if (sel === ".kcard[data-run-id]") {
+      return allCardNodes;
+    }
+    return [];
+  }
+};
+
+const elements = {
+  "board-view": boardEl,
+  "search-input": searchInput,
+  "new-run-modal": newRunModal,
+  "new-run-error": newRunError,
+  "new-run-project": newRunProject,
+  "new-run-input": newRunInput
+};
+
+const selectedRunCalls = [];
+function selectRun(runId) {
+  selectedRunCalls.push(runId);
+  state.selectedRunId = runId;
+}
+
+function makeKeyEvent(key, overrides) {
+  let prevented = false;
+  return Object.assign({
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    isComposing: false,
+    target: document.activeElement || { tagName: "BODY" },
+    preventDefault() { prevented = true; },
+    get defaultPrevented() { return prevented; }
+  }, overrides || {});
+}
+
+// 1. '/' focuses search input and calls preventDefault
+const slashEv = makeKeyEvent("/");
+handleBoardKeydown(slashEv);
+assert(slashEv.defaultPrevented, "'/' should call preventDefault");
+assert(document.activeElement === searchInput, "'/' should focus #search-input");
+
+// 2. While typing in #search-input, board shortcuts ('n', 'j', '/', Space) are ignored
+const jInSearch = makeKeyEvent("j", { target: searchInput });
+handleBoardKeydown(jInSearch);
+assert(!jInSearch.defaultPrevented && state.focusedRunId === null, "'j' inside #search-input must be ignored");
+
+const nInSearch = makeKeyEvent("n", { target: searchInput });
+handleBoardKeydown(nInSearch);
+assert(!nInSearch.defaultPrevented && newRunModal.hidden === true, "'n' inside #search-input must be ignored");
+
+// 3. Escape blurs #search-input
+const escSearch = makeKeyEvent("Escape", { target: searchInput });
+handleBoardKeydown(escSearch);
+assert(document.activeElement === null && searchInput.blurCount === 1, "Escape should blur #search-input");
+
+// 4. 'n' opens #new-run-modal and calls preventDefault
+const nEv = makeKeyEvent("n");
+handleBoardKeydown(nEv);
+assert(nEv.defaultPrevented, "'n' should call preventDefault");
+assert(newRunModal.hidden === false, "'n' should open #new-run-modal");
+assert(document.activeElement === newRunInput, "openNewRunModal should focus #new-run-input");
+
+// 5. While #new-run-modal is open, board shortcuts are suppressed; Escape closes modal
+document.activeElement = null;
+const jWhileModal = makeKeyEvent("j");
+handleBoardKeydown(jWhileModal);
+assert(!jWhileModal.defaultPrevented && state.focusedRunId === null, "navigation must be suppressed while modal is open");
+
+const slashWhileModal = makeKeyEvent("/");
+handleBoardKeydown(slashWhileModal);
+assert(!slashWhileModal.defaultPrevented && document.activeElement !== searchInput, "'/' must be suppressed while modal is open");
+
+const escModal = makeKeyEvent("Escape");
+handleBoardKeydown(escModal);
+assert(newRunModal.hidden === true, "Escape should close #new-run-modal");
+
+// 6. Composing or modifier keys (Ctrl/Meta/Alt) suppress shortcuts
+const ctrlN = makeKeyEvent("n", { ctrlKey: true });
+handleBoardKeydown(ctrlN);
+assert(!ctrlN.defaultPrevented && newRunModal.hidden === true, "Ctrl+n must be ignored");
+
+const metaSlash = makeKeyEvent("/", { metaKey: true });
+handleBoardKeydown(metaSlash);
+assert(!metaSlash.defaultPrevented && document.activeElement !== searchInput, "Meta+/ must be ignored");
+
+const altJ = makeKeyEvent("j", { altKey: true });
+handleBoardKeydown(altJ);
+assert(!altJ.defaultPrevented, "Alt+j must be ignored");
+
+const composingN = makeKeyEvent("n", { isComposing: true });
+handleBoardKeydown(composingN);
+assert(!composingN.defaultPrevented && newRunModal.hidden === true, "composing event must be ignored");
+
+// 7. Navigation with no visible cards is a no-op
+renderBoardView([]);
+const jEmpty = makeKeyEvent("j");
+handleBoardKeydown(jEmpty);
+assert(jEmpty.defaultPrevented && state.focusedRunId === null && document.activeElement === null,
+  "navigation on empty board should be a no-op");
+
+// 8. 2D navigation across non-empty columns (skips empty columns, clamps at all 4 edges)
+// Board layout:
+// - queued: empty
+// - running: [r1, r2, r3]
+// - waiting_for_user: empty
+// - succeeded: [s1]
+// - failed: [f1, f2]
+const boardRuns = [
+  { id: "r1", project: "collie", status: "running", task: { title: "Run 1" }, steps: [] },
+  { id: "r2", project: "collie", status: "running", task: { title: "Run 2" }, steps: [] },
+  { id: "r3", project: "collie", status: "running", task: { title: "Run 3" }, steps: [] },
+  { id: "s1", project: "collie", status: "succeeded", task: { title: "Succ 1" }, steps: [] },
+  { id: "f1", project: "collie", status: "failed", task: { title: "Fail 1" }, steps: [] },
+  { id: "f2", project: "collie", status: "cancelled", task: { title: "Cancel 2" }, steps: [] }
+];
+renderBoardView(boardRuns);
+
+// Initial entry when nothing is focused: first card (row 0) of first non-empty column (r1 in running, skipping empty queued)
+handleBoardKeydown(makeKeyEvent("j"));
+assert(state.focusedRunId === "r1" && document.activeElement && document.activeElement.dataset.runId === "r1",
+  "initial navigation should focus first card of first non-empty column (r1), got " + state.focusedRunId);
+assert(document.activeElement.scrollIntoViewCalls.length === 1 &&
+  document.activeElement.scrollIntoViewCalls[0].block === "nearest" &&
+  document.activeElement.scrollIntoViewCalls[0].inline === "nearest",
+  "key navigation should call scrollIntoView({block:'nearest', inline:'nearest'})");
+
+// Clamp at top edge (k / ArrowUp on row 0 stays on r1)
+handleBoardKeydown(makeKeyEvent("k"));
+assert(state.focusedRunId === "r1", "k at top edge should clamp to r1");
+handleBoardKeydown(makeKeyEvent("ArrowUp"));
+assert(state.focusedRunId === "r1", "ArrowUp at top edge should clamp to r1");
+
+// Clamp at left edge (h / ArrowLeft on first non-empty col stays on r1)
+handleBoardKeydown(makeKeyEvent("h"));
+assert(state.focusedRunId === "r1", "h at left edge should clamp to r1");
+handleBoardKeydown(makeKeyEvent("ArrowLeft"));
+assert(state.focusedRunId === "r1", "ArrowLeft at left edge should clamp to r1");
+
+// Move down within running column: r1 -> r2 -> r3 -> clamped at r3
+handleBoardKeydown(makeKeyEvent("j"));
+assert(state.focusedRunId === "r2", "j should move from r1 to r2");
+handleBoardKeydown(makeKeyEvent("ArrowDown"));
+assert(state.focusedRunId === "r3", "ArrowDown should move from r2 to r3");
+handleBoardKeydown(makeKeyEvent("j"));
+assert(state.focusedRunId === "r3", "j at bottom edge should clamp to r3");
+
+// Move right from r3 (row 2): skips empty waiting_for_user column, lands in succeeded (len 1) at min(2, 0) = s1
+handleBoardKeydown(makeKeyEvent("l"));
+assert(state.focusedRunId === "s1", "l from r3 should skip empty waiting_for_user and clamp row to s1, got " + state.focusedRunId);
+
+// Move right from s1 (row 0) -> failed column row 0 (f1)
+handleBoardKeydown(makeKeyEvent("ArrowRight"));
+assert(state.focusedRunId === "f1", "ArrowRight from s1 should move to f1, got " + state.focusedRunId);
+
+// Move down to f2 (row 1), then clamp at right edge (l / ArrowRight on last non-empty col stays on f2)
+handleBoardKeydown(makeKeyEvent("j"));
+assert(state.focusedRunId === "f2", "j should move from f1 to f2");
+handleBoardKeydown(makeKeyEvent("l"));
+assert(state.focusedRunId === "f2", "l at right edge should clamp to f2");
+
+// Move left from f2 (row 1) -> succeeded column has length 1 -> clamps to row 0 (s1)
+handleBoardKeydown(makeKeyEvent("h"));
+assert(state.focusedRunId === "s1", "h from f2 (row 1) should clamp to s1 (row 0), got " + state.focusedRunId);
+
+// Move left from s1 (row 0) -> skips empty waiting_for_user -> running column row 0 (r1)
+handleBoardKeydown(makeKeyEvent("ArrowLeft"));
+assert(state.focusedRunId === "r1", "ArrowLeft from s1 should skip empty waiting_for_user and focus r1, got " + state.focusedRunId);
+
+// 9. Focus restored after renderBoardView re-render with focus({preventScroll: true})
+state.lastBoardSig = "";
+renderBoardView(boardRuns);
+assert(document.activeElement && document.activeElement.dataset.runId === "r1",
+  "renderBoardView should restore focus to state.focusedRunId (r1)");
+const lastFocusOpts = document.activeElement.focusCalls[document.activeElement.focusCalls.length - 1];
+assert(lastFocusOpts && lastFocusOpts.preventScroll === true,
+  "renderBoardView focus restoration should pass { preventScroll: true }");
+
+// 10. Space opens the focused run and calls preventDefault (Enter also works)
+const spaceEv = makeKeyEvent(" ");
+handleBoardKeydown(spaceEv);
+assert(spaceEv.defaultPrevented, "Space on focused card must call preventDefault to prevent page scroll");
+assert(state.selectedRunId === "r1" && selectedRunCalls[selectedRunCalls.length - 1] === "r1",
+  "Space should call selectRun('r1')");
+
+// 11. While drawer is open (state.selectedRunId set), board shortcuts are suppressed; Escape closes drawer and restores card focus
+const jWhileDrawer = makeKeyEvent("j");
+handleBoardKeydown(jWhileDrawer);
+assert(!jWhileDrawer.defaultPrevented && state.focusedRunId === "r1", "navigation must be suppressed while drawer is open");
+
+const nWhileDrawer = makeKeyEvent("n");
+handleBoardKeydown(nWhileDrawer);
+assert(!nWhileDrawer.defaultPrevented && newRunModal.hidden === true, "'n' must be suppressed while drawer is open");
+
+document.activeElement = null;
+const escDrawer = makeKeyEvent("Escape");
+handleBoardKeydown(escDrawer);
+assert(state.selectedRunId === null, "Escape should close drawer via selectRun(null)");
+assert(document.activeElement && document.activeElement.dataset.runId === "r1",
+  "closing drawer with Escape should restore focus to the visible focused card (r1)");
+
+// Enter also opens the focused card
+const enterEv = makeKeyEvent("Enter");
+handleBoardKeydown(enterEv);
+assert(enterEv.defaultPrevented && state.selectedRunId === "r1", "Enter on focused card should call selectRun('r1')");
+handleBoardKeydown(makeKeyEvent("Escape"));
+assert(state.selectedRunId === null, "Escape closes drawer again");
+
+// 12. Space/Enter while focus is on a non-card element (header <button> or null/body) with state.focusedRunId set must NOT preventDefault or call selectRun
+const selectCountBefore = selectedRunCalls.length;
+headerBtn.focus();
+assert(state.focusedRunId === "r1" && document.activeElement === headerBtn, "precondition: focusedRunId set while header button is activeElement");
+const spaceOnBtn = makeKeyEvent(" ", { target: headerBtn });
+handleBoardKeydown(spaceOnBtn);
+assert(!spaceOnBtn.defaultPrevented && selectedRunCalls.length === selectCountBefore && state.selectedRunId === null,
+  "Space on header button must not call preventDefault or selectRun");
+const enterOnBtn = makeKeyEvent("Enter", { target: headerBtn });
+handleBoardKeydown(enterOnBtn);
+assert(!enterOnBtn.defaultPrevented && selectedRunCalls.length === selectCountBefore && state.selectedRunId === null,
+  "Enter on header button must not call preventDefault or selectRun");
+
+// renderBoardView while focus is on header button (and state.focusedRunId set) must not steal focus back to any card
+state.lastBoardSig = "";
+renderBoardView(boardRuns);
+assert(document.activeElement === headerBtn, "renderBoardView must not move focus away from header button to a card");
+
+// Same checks when document.activeElement is null/body while state.focusedRunId is set
+document.activeElement = null;
+const spaceOnBody = makeKeyEvent(" ");
+handleBoardKeydown(spaceOnBody);
+assert(!spaceOnBody.defaultPrevented && selectedRunCalls.length === selectCountBefore && state.selectedRunId === null,
+  "Space on body/null activeElement must not call preventDefault or selectRun");
+const enterOnBody = makeKeyEvent("Enter");
+handleBoardKeydown(enterOnBody);
+assert(!enterOnBody.defaultPrevented && selectedRunCalls.length === selectCountBefore && state.selectedRunId === null,
+  "Enter on body/null activeElement must not call preventDefault or selectRun");
+state.lastBoardSig = "";
+renderBoardView(boardRuns);
+assert(document.activeElement === null, "renderBoardView with null activeElement must not yank focus to a card");
+
+// Refocus r1 card to test Escape on focused card
+findCardElementByRunId("r1").focus();
+
+// 13. Escape when a .kcard is focused blurs the card and clears state.focusedRunId
+assert(document.activeElement && document.activeElement.dataset.runId === "r1", "r1 should be focused before card Escape");
+const escCard = makeKeyEvent("Escape");
+handleBoardKeydown(escCard);
+assert(document.activeElement === null && state.focusedRunId === null,
+  "Escape with focused card should blur card and clear state.focusedRunId");
+
+// 14. state.focusedRunId is cleared when the focused run is no longer in the rendered board
+handleBoardKeydown(makeKeyEvent("j"));
+assert(state.focusedRunId === "r1", "r1 should be focused again");
+state.lastBoardSig = "";
+renderBoardView(boardRuns.filter(r => r.id !== "r1"));
+assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the focused run is no longer in the rendered board");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("keyboard navigation JS check failed: %v\n%s", err, string(out))
 			}
 		})
 
