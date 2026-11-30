@@ -35,6 +35,7 @@ type Defaults struct {
 	Harness        string
 	Executor       string
 	Model          string
+	Thinking       string
 	SetupScript    string
 	HarnessScript  string
 	TeardownScript string
@@ -116,11 +117,17 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("default executor must be %q or %q, got %q", ExecutorFake, ExecutorHerdr, c.Defaults.Executor)
 	}
+	if c.Defaults.Thinking != "" && !piThinkingLevels[c.Defaults.Thinking] {
+		return fmt.Errorf("default thinking: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", c.Defaults.Thinking, DefaultHarness)
+	}
 	if len(c.Projects) == 0 {
 		return fmt.Errorf("at least one project is required")
 	}
 	if c.Defaults.Coordinator.Harness == "" {
 		return fmt.Errorf("default coordinator harness is required")
+	}
+	if c.Defaults.Coordinator.Thinking != "" && !piThinkingLevels[c.Defaults.Coordinator.Thinking] {
+		return fmt.Errorf("default coordinator thinking: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", c.Defaults.Coordinator.Thinking, DefaultHarness)
 	}
 	if c.Defaults.Coordinator.MaxDeaths < 1 {
 		return fmt.Errorf("default coordinator max_deaths must be at least 1, got %d", c.Defaults.Coordinator.MaxDeaths)
@@ -137,6 +144,9 @@ func (c Config) Validate() error {
 		}
 		if coordinator.Harness == "" {
 			return fmt.Errorf("coordinator %q: harness is required", id)
+		}
+		if coordinator.Thinking != "" && !piThinkingLevels[coordinator.Thinking] {
+			return fmt.Errorf("coordinator %q: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", id, coordinator.Thinking, DefaultHarness)
 		}
 		if coordinator.MaxDeaths < 1 {
 			return fmt.Errorf("coordinator %q: max_deaths must be at least 1, got %d", id, coordinator.MaxDeaths)
