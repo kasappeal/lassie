@@ -251,14 +251,9 @@ kbd {
   border-radius: 4px;
   transition: color .12s, background-color .12s, border-color .12s;
 }
-.cid[data-copy],
-.meta-val[data-copy] {
+.cid[data-copy] {
   padding: 1px 5px;
   border: 1px solid transparent;
-}
-.meta-val[data-copy] {
-  align-self: flex-start;
-  max-width: 100%;
 }
 [data-copy]:hover,
 .drawer-head .cid[data-copy]:hover,
@@ -670,7 +665,6 @@ main {
 }
 .run-modal {
   width: min(1440px, 95vw);
-  height: min(92vh, 1080px);
   max-width: 95vw;
   max-height: 92vh;
   background: var(--surface);
@@ -714,13 +708,22 @@ main {
   gap: 8px;
   flex-wrap: wrap;
 }
-.drawer-top-badges .cid {
+.drawer-top-badges > .chip.slug,
+.drawer-top-badges > .cid:not(.chip.slug ~ .cid) {
   margin-left: auto;
+}
+.drawer-top-badges .cid {
   padding: 2px 7px;
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--surface-2);
   font-size: 12px;
+}
+@media (max-width: 640px) {
+  .drawer-top-badges > .chip.slug,
+  .drawer-top-badges > .cid:not(.chip.slug ~ .cid) {
+    margin-left: 0;
+  }
 }
 .chip.slug {
   text-transform: lowercase;
@@ -840,36 +843,6 @@ main {
   gap: 8px;
 }
 
-/* Metadata grid */
-.meta-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 8px;
-}
-.meta-item {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 7px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.meta-label {
-  font-size: 11px;
-  color: var(--faint);
-  text-transform: uppercase;
-  letter-spacing: .04em;
-}
-.meta-val {
-  font: 500 12.5px var(--mono);
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Drawer Step Pipeline */
 .drawer-steps {
   display: flex;
@@ -931,7 +904,7 @@ main {
   color: var(--faint);
 }
 
-/* Event Ledger Timeline */
+/* Events log */
 .ledger-details > summary {
   cursor: pointer;
   user-select: none;
@@ -1489,11 +1462,14 @@ main {
   }
 
   function renderDrawerTopBadgesHTML(run) {
+    const shortUuid = String(run.id || "").split("-")[0];
     return `
       <div class="drawer-top-badges">
-        <span id="drawer-status-badge">${statusBadgeHTML(run.status)}</span>
+        <span class="chip">${escapeHTML(run.project)}</span>
+        ${workflowBadgeHTML(run.workflow)}
         ${slugBadgeHTML(run.task)}
-        <span id="drawer-run-id" class="cid" data-copy="${escapeHTML(run.id)}" data-copy-label="ID" title="Click to copy ID: ${escapeHTML(run.id)}">${escapeHTML(run.id)}</span>
+        <span id="drawer-run-id" class="cid" data-copy="${escapeHTML(run.id)}" data-copy-label="ID" title="Click to copy ID: ${escapeHTML(run.id)}">${escapeHTML(shortUuid)}</span>
+        <span id="drawer-status-badge">${statusBadgeHTML(run.status)}</span>
       </div>
     `;
   }
@@ -1997,54 +1973,10 @@ main {
       `;
     }
 
-    // 2. Task & Metadata
-    const meta = run.metadata || {};
-    const metaEntries = Object.keys(meta).sort().map(k => `
-      <div class="meta-item">
-        <span class="meta-label">${escapeHTML(k)}</span>
-        <span class="meta-val" title="${escapeHTML(meta[k])}">${escapeHTML(meta[k])}</span>
-      </div>
-    `).join("");
-
-    const taskSlug = ((run.task && run.task.slug) || "").toLowerCase();
+    // 2. Task prompt
     const infoHTML = `
       <section>
-        <div class="section-title">
-          <span>Task</span>
-        </div>
         ${renderTaskPromptHTML(run)}
-      </section>
-      <section>
-        <div class="section-title">Run Details &amp; Metadata</div>
-        <div class="meta-grid">
-          <div class="meta-item">
-            <span class="meta-label">Project</span>
-            <span class="meta-val">${escapeHTML(run.project)}</span>
-          </div>
-          <div class="meta-item">
-            <span class="meta-label">Workflow</span>
-            <span class="meta-val">${run.workflow ? escapeHTML(run.workflow) : "triage…"}</span>
-          </div>
-          ${taskSlug ? `
-          <div class="meta-item">
-            <span class="meta-label">Slug</span>
-            <span class="meta-val" data-copy="${escapeHTML(taskSlug)}" data-copy-label="slug" title="Click to copy slug: ${escapeHTML(taskSlug)}">${escapeHTML(taskSlug)}</span>
-          </div>` : ""}
-          <div class="meta-item">
-            <span class="meta-label">Base Commit</span>
-            <span class="meta-val" title="${escapeHTML(run.base_commit || "—")}">${escapeHTML(run.base_commit || "—")}</span>
-          </div>
-          <div class="meta-item">
-            <span class="meta-label">Created At</span>
-            <span class="meta-val">${formatTimestamp(run.created_at)}</span>
-          </div>
-          ${run.completed_at ? `
-          <div class="meta-item">
-            <span class="meta-label">Completed At</span>
-            <span class="meta-val">${formatTimestamp(run.completed_at)}</span>
-          </div>` : ""}
-          ${metaEntries}
-        </div>
       </section>
     `;
 
@@ -2061,7 +1993,7 @@ main {
       </section>
     `;
 
-    // 4. Append-only Event Ledger (collapsed by default)
+    // 4. Append-only Events log (collapsed by default)
     const eventsHTML = events.length
       ? events.map(ev => `
           <div class="event-item ev-${escapeHTML(ev.type)}">
@@ -2080,7 +2012,7 @@ main {
       <section>
         <details class="ledger-details" data-detail-key="${escapeHTML(ledgerKey)}"${isLedgerOpen ? " open" : ""}>
           <summary class="section-title">
-            <span class="ledger-summary-title">Event Ledger</span>
+            <span class="ledger-summary-title">Events log</span>
             <span class="chip">${events.length} event${events.length === 1 ? "" : "s"}</span>
           </summary>
           <div class="ledger">${eventsHTML}</div>
