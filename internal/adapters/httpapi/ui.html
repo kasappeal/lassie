@@ -330,44 +330,77 @@ header.top {
   70%, 100% { box-shadow: 0 0 0 7px transparent; }
 }
 
-.notif-toggle {
+.settings-menu {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+}
+.settings-btn {
+  height: 32px;
+  width: 32px;
+  padding: 0;
+  justify-content: center;
   color: var(--muted);
 }
-.notif-toggle svg {
-  width: 13px;
-  height: 13px;
+.settings-btn:hover,
+.settings-btn[aria-expanded="true"] {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+.settings-btn svg {
+  width: 15px;
+  height: 15px;
   flex: none;
 }
-.notif-toggle.active {
-  border-color: color-mix(in srgb, var(--waiting-amber) 50%, var(--border));
-  color: var(--waiting-text);
-  background: color-mix(in srgb, var(--waiting-amber) 14%, var(--surface-2));
+.settings-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 196px;
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: 25;
 }
-
-.theme-toggle {
-  height: 32px;
-  padding: 0 10px;
+.settings-item {
+  width: 100%;
+  justify-content: space-between;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--muted);
-}
-.theme-toggle:hover {
   color: var(--text);
 }
-.theme-toggle svg {
+.settings-item:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+.settings-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+}
+.settings-item svg {
   width: 14px;
   height: 14px;
   flex: none;
+}
+.settings-item-value {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text);
+}
+.settings-item.active .settings-item-value {
+  color: var(--waiting-amber);
 }
 
 .spacer { flex: 1; }
@@ -1120,14 +1153,6 @@ main {
     <span id="waiting-badge-text">0 waiting</span>
   </button>
 
-  <button type="button" id="desktop-notif-btn" class="notif-toggle" title="Toggle desktop notifications for waiting runs" hidden>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
-      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
-    </svg>
-    <span id="desktop-notif-text">Enable Alerts</span>
-  </button>
-
   <div class="spacer"></div>
 
   <div class="tools">
@@ -1150,16 +1175,36 @@ main {
       <kbd>/</kbd>
     </div>
 
-    <button type="button" id="theme-toggle-btn" class="theme-toggle" aria-label="Switch to light theme" title="Switch to light theme">
-      <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="4"/>
-        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
-      </svg>
-      <svg id="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-      </svg>
-      <span id="theme-toggle-text">Light</span>
-    </button>
+    <div class="settings-menu" id="settings-menu">
+      <button type="button" id="settings-btn" class="settings-btn" aria-haspopup="true" aria-expanded="false" aria-controls="settings-dropdown" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+      <div id="settings-dropdown" class="settings-dropdown" role="menu" aria-label="Settings" hidden>
+        <button type="button" id="desktop-notif-btn" class="settings-item" role="menuitem" title="Toggle desktop notifications for waiting runs" hidden>
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
+              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+            </svg>
+            <span>Alerts</span>
+          </span>
+          <span id="desktop-notif-text" class="settings-item-value">Enable Alerts</span>
+        </button>
+        <button type="button" id="theme-toggle-btn" class="settings-item" role="menuitem" aria-label="Switch to light theme" title="Switch to light theme">
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>
+            </svg>
+            <span>Theme</span>
+          </span>
+          <span id="theme-toggle-text" class="settings-item-value">Dark</span>
+        </button>
+      </div>
+    </div>
 
     <button type="button" id="new-run-btn" class="primary" aria-label="New Run" title="New Run">+</button>
   </div>
@@ -1268,8 +1313,6 @@ main {
     }
     const btn = document.getElementById("theme-toggle-btn");
     const textEl = document.getElementById("theme-toggle-text");
-    const sunEl = document.getElementById("theme-icon-sun");
-    const moonEl = document.getElementById("theme-icon-moon");
     const isLight = resolved === "light";
     const actionLabel = isLight ? "Switch to dark theme" : "Switch to light theme";
     if (btn) {
@@ -1278,13 +1321,7 @@ main {
       btn.title = actionLabel;
     }
     if (textEl) {
-      textEl.textContent = isLight ? "Dark" : "Light";
-    }
-    if (sunEl) {
-      sunEl.hidden = isLight;
-    }
-    if (moonEl) {
-      moonEl.hidden = !isLight;
+      textEl.textContent = isLight ? "Light" : "Dark";
     }
   }
 
@@ -1292,6 +1329,81 @@ main {
     const next = state.theme === "light" ? "dark" : "light";
     saveStoredTheme(next);
     applyTheme(next);
+  }
+
+  function getEnabledSettingsItems() {
+    const items = [];
+    for (const id of ["desktop-notif-btn", "theme-toggle-btn"]) {
+      const el = document.getElementById(id);
+      if (el && !el.hidden && !el.disabled) {
+        items.push(el);
+      }
+    }
+    return items;
+  }
+
+  function isSettingsMenuOpen() {
+    const dropdown = document.getElementById("settings-dropdown");
+    return Boolean(dropdown && !dropdown.hidden);
+  }
+
+  function openSettingsMenu() {
+    const btn = document.getElementById("settings-btn");
+    const dropdown = document.getElementById("settings-dropdown");
+    if (!btn || !dropdown) return;
+    updateDesktopNotifButton();
+    dropdown.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    const items = getEnabledSettingsItems();
+    if (items.length > 0 && typeof items[0].focus === "function") {
+      items[0].focus();
+    }
+  }
+
+  function closeSettingsMenu(opts) {
+    const returnFocus = Boolean(opts && opts.returnFocus);
+    const btn = document.getElementById("settings-btn");
+    const dropdown = document.getElementById("settings-dropdown");
+    if (!btn || !dropdown) return;
+    if (dropdown.hidden) return;
+    dropdown.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    if (returnFocus && typeof btn.focus === "function") {
+      btn.focus();
+    }
+  }
+
+  function toggleSettingsMenu() {
+    if (isSettingsMenuOpen()) {
+      closeSettingsMenu({ returnFocus: false });
+    } else {
+      openSettingsMenu();
+    }
+  }
+
+  function handleSettingsMenuKeydown(e) {
+    if (!isSettingsMenuOpen()) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (typeof e.stopPropagation === "function") e.stopPropagation();
+      closeSettingsMenu({ returnFocus: true });
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const items = getEnabledSettingsItems();
+      if (items.length === 0) return;
+      const currentIdx = items.indexOf(document.activeElement);
+      let nextIdx = 0;
+      if (e.key === "ArrowDown") {
+        nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+      } else {
+        nextIdx = currentIdx <= 0 ? items.length - 1 : currentIdx - 1;
+      }
+      if (typeof items[nextIdx].focus === "function") {
+        items[nextIdx].focus();
+      }
+    }
   }
 
   function loadStoredProjectFilter() {
@@ -2187,7 +2299,22 @@ main {
   }
 
   // Event Listeners
+  const settingsMenuEl = document.getElementById("settings-menu");
+  document.getElementById("settings-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleSettingsMenu();
+  });
+  settingsMenuEl.addEventListener("keydown", handleSettingsMenuKeydown);
+  settingsMenuEl.addEventListener("focusout", (e) => {
+    if (!isSettingsMenuOpen()) return;
+    if (e.relatedTarget && settingsMenuEl.contains(e.relatedTarget)) return;
+    closeSettingsMenu({ returnFocus: false });
+  });
+
   document.addEventListener("click", (e) => {
+    if (isSettingsMenuOpen() && settingsMenuEl && !settingsMenuEl.contains(e.target)) {
+      closeSettingsMenu({ returnFocus: false });
+    }
     const copyEl = e.target.closest("[data-copy]");
     if (copyEl) {
       const val = copyEl.dataset.copy;
@@ -2408,6 +2535,11 @@ main {
       return;
     }
     if (e.key === "Escape") {
+      if (isSettingsMenuOpen()) {
+        e.preventDefault();
+        closeSettingsMenu({ returnFocus: true });
+        return;
+      }
       if (!modalEl.hidden) {
         closeNewRunModal();
         return;
