@@ -65,6 +65,7 @@ type RunScheduler struct {
 	repos        TaskRunRepository
 	executor     RunExecutor
 	projects     domain.Config
+	config       *ConfigSource
 	worktreesDir string
 	newID        func() string
 
@@ -94,9 +95,40 @@ func NewRunScheduler(
 		repos:        repos,
 		executor:     executor,
 		projects:     projects,
+		config:       NewConfigSource(projects),
 		worktreesDir: worktreesDir,
 		newID:        newID,
 		maxParallel:  projects.Limits.MaxParallelRuns,
+	}
+}
+
+// SetConfigSource attaches a shared configuration source so the scheduler pins
+// and releases per-run snapshots from the active configuration.
+func (s *RunScheduler) SetConfigSource(config *ConfigSource) {
+	s.config = config
+	if config != nil {
+		s.SetMaxParallelRuns(config.Current().Limits.MaxParallelRuns)
+	}
+}
+
+// SetMaxParallelRuns updates the capacity ceiling for future scheduling claims.
+// Runs already executing keep running.
+func (s *RunScheduler) SetMaxParallelRuns(maxParallel int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maxParallel = maxParallel
+}
+
+func (s *RunScheduler) configForRun(runID string) domain.Config {
+	if s.config != nil {
+		return s.config.Snapshot(runID)
+	}
+	return s.projects
+}
+
+func (s *RunScheduler) releaseRunConfig(runID string) {
+	if s.config != nil {
+		s.config.Release(runID)
 	}
 }
 
@@ -136,6 +168,10 @@ func (s *RunScheduler) ProcessQueued(ctx context.Context) error {
 		}
 		if err != nil {
 			return err
+		}
+
+		if s.config != nil {
+			s.config.Snapshot(claimed.ID)
 		}
 
 		s.wg.Add(1)
@@ -180,7 +216,8 @@ func (s *RunScheduler) Wait() {
 func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 	defer s.wg.Done()
 
-	runDir, err := s.runDir(run)
+	runCfg := s.configForRun(run.ID)
+	runDir, err := s.runDir(run, runCfg)
 	if err != nil {
 		s.settleRunAsFailed(ctx, run, fmt.Errorf("resolve run directory: %w", err))
 		return
@@ -191,7 +228,7 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 		return
 	}
 
-	if err := runSetupHook(ctx, s.Hooks, s.projects, run, runDir); err != nil {
+	if err := runSetupHook(ctx, s.Hooks, runCfg, run, runDir); err != nil {
 		s.settleRunAsFailed(ctx, run, fmt.Errorf("run setup_script: %w", err))
 		return
 	}
@@ -224,12 +261,12 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 // runDir resolves the checkout the run executes in: the run's worktree when
 // one was created at submission, the project path otherwise. A non-empty base
 // commit marks worktree runs; submission guarantees the invariant.
-func (s *RunScheduler) runDir(run domain.TaskRun) (string, error) {
+func (s *RunScheduler) runDir(run domain.TaskRun, projects domain.Config) (string, error) {
 	if run.BaseCommit != "" {
 		return filepath.Join(s.worktreesDir, run.ID), nil
 	}
 
-	project, ok := s.projects.Projects[run.Project]
+	project, ok := projects.Projects[run.Project]
 	if !ok {
 		return "", fmt.Errorf("%w: %q", ErrProjectNotFound, run.Project)
 	}
@@ -263,14 +300,22 @@ func (s *RunScheduler) settleRunAsSucceeded(ctx context.Context, run domain.Task
 	now := time.Now().UTC()
 	run.CompletedAt = &now
 
+	runCfg := s.configForRun(run.ID)
+	defer func() {
+		s.releaseRunConfig(run.ID)
+	}()
+
 	if err := s.saveRun(ctx, run, "run_succeeded", nil); err != nil {
 		return
 	}
-	_ = runTeardownHook(ctx, s.Hooks, s.projects, s.worktreesDir, run)
+	_ = runTeardownHook(ctx, s.Hooks, runCfg, s.worktreesDir, run)
 	s.ProcessQueued(ctx)
 }
 
 func (s *RunScheduler) settleRunAsFailed(ctx context.Context, run domain.TaskRun, cause error) {
+	runCfg := s.configForRun(run.ID)
+	defer s.releaseRunConfig(run.ID)
+
 	if err := run.TransitionTo(domain.RunFailed); err != nil {
 		return
 	}
@@ -294,7 +339,7 @@ func (s *RunScheduler) settleRunAsFailed(ctx context.Context, run domain.TaskRun
 	if err := s.saveRun(ctx, run, "run_failed", payload); err != nil {
 		return
 	}
-	_ = runTeardownHook(ctx, s.Hooks, s.projects, s.worktreesDir, run)
+	_ = runTeardownHook(ctx, s.Hooks, runCfg, s.worktreesDir, run)
 	s.ProcessQueued(ctx)
 }
 

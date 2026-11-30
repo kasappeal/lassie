@@ -27,9 +27,10 @@ import (
 // chooseExecutor selects the run executor declared by the configuration.
 // "herdr" drives real pi sessions; anything else validated by the config
 // loader means the deterministic fake executor.
-func chooseExecutor(projects domain.Config, store *sqlite.Store, workflows app.WorkflowSource, artifactsDir, configDir, socket, binaryPath string) app.RunExecutor {
+func chooseExecutor(configSource *app.ConfigSource, store *sqlite.Store, workflows app.WorkflowSource, artifactsDir, configDir, socket, binaryPath string) app.RunExecutor {
+	projects := configSource.Current()
 	if projects.Defaults.Executor == domain.ExecutorHerdr {
-		return herdrexecutor.NewExecutor(herdrexecutor.NewClient(), store, artifactsDir, projects, workflows, configDir, socket, binaryPath)
+		return herdrexecutor.NewExecutor(herdrexecutor.NewClient(), store, artifactsDir, projects, workflows, configDir, socket, binaryPath).WithConfigSource(configSource)
 	}
 	return fakeexecutor.New(artifactsDir)
 }
@@ -102,6 +103,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 
 	gitClient := git.NewClient()
 	workflows := workflow.NewDirectory(paths.workflowsDir)
+	configSource := app.NewConfigSource(loaded)
 	binaryPath, err := os.Executable()
 	if err != nil {
 		store.Close()
@@ -109,16 +111,18 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 		os.Remove(paths.pidFile)
 		return nil, fmt.Errorf("resolve collie binary: %w", err)
 	}
-	executor := chooseExecutor(loaded, store, workflows, paths.artifacts, filepath.Dir(paths.configPath), paths.socket, binaryPath)
+	executor := chooseExecutor(configSource, store, workflows, paths.artifacts, filepath.Dir(paths.configPath), paths.socket, binaryPath)
 	spawner, _ := executor.(app.StepAgentSpawner)
 	commander, _ := executor.(app.StepCommandRunner)
 	messenger, _ := executor.(app.AgentMessenger)
 	watcher, _ := executor.(app.StepWatcher)
-	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil)
+	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil).WithConfigSource(configSource)
 	scheduler := app.NewRunScheduler(store, executor, loaded, paths.worktrees, nil)
+	scheduler.SetConfigSource(configSource)
 	scheduler.Hooks = app.ExecLifecycleHookRunner{}
 
 	coordinatorService := app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, spawner, commander, messenger, watcher)
+	coordinatorService.SetConfigSource(configSource)
 	coordinatorService.OnSettled = scheduler.ProcessQueued
 	coordinatorService.Git = gitClient
 	coordinatorService.Worktrees = paths.worktrees
@@ -147,7 +151,11 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 		return nil, fmt.Errorf("process queued runs: %w", err)
 	}
 
+	reloader := app.NewConfigReloader(paths.configPath, config.Load, configSource, workflows, scheduler)
+
 	api := httpapi.New(submitter, store, workflows, loaded, scheduler, coordinatorService)
+	api.SetConfigSource(configSource)
+	api.SetReloader(reloader)
 	uiServer := &http.Server{Handler: api.Handler()}
 	serveErr := make(chan error, 2)
 	go func() {

@@ -25,6 +25,7 @@ Service lifecycle:
   serve                          run the service in this terminal (used by up)
   up [-d]                        start the service; -d spawns it detached
   down                           stop the service and wait for the drain
+  reload [--json]                reload config.yaml and workflow files
 
 Runs:
   run [-w <workflow>] [--project <name>] [--title <title>] <task input...>
@@ -74,6 +75,8 @@ func dispatch(args []string) error {
 		return runUp(paths, *detached)
 	case "down":
 		return runDown(paths)
+	case "reload":
+		return runReloadCommand(paths, rest)
 	case "status":
 		return runStatusCommand(paths, rest)
 	case "attach":

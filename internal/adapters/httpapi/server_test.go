@@ -1745,6 +1745,63 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
 			t.Error("the request context did not reach the storage dependency")
 		}
 	})
+
+	t.Run("POST /v1/reload handles 200, 400, and 503", func(t *testing.T) {
+		t.Run("503 when no reloader is wired", func(t *testing.T) {
+			server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/v1/reload", nil)
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusServiceUnavailable {
+				t.Fatalf("POST /v1/reload status = %d, want 503 (body: %s)", recorder.Code, recorder.Body.String())
+			}
+			if !jsonContains(recorder.Body.String(), `{"error":"config reload is not enabled"}`) {
+				t.Errorf("POST /v1/reload body = %s", recorder.Body.String())
+			}
+		})
+
+		t.Run("200 returns sorted projects and workflows", func(t *testing.T) {
+			server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
+			server.SetReloader(&fakeReloader{
+				outcome: app.ReloadOutcome{
+					MaxParallelRuns: 4,
+					Projects:        []string{"website", "collie"},
+					Workflows:       []string{"quick-fix", "bug-hunt"},
+				},
+			})
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/v1/reload", nil)
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("POST /v1/reload status = %d, want 200 (body: %s)", recorder.Code, recorder.Body.String())
+			}
+			want := `{"status":"reloaded","max_parallel_runs":4,"projects":["collie","website"],"workflows":["bug-hunt","quick-fix"]}`
+			if !jsonContains(recorder.Body.String(), want) {
+				t.Errorf("POST /v1/reload body = %s, want %s", recorder.Body.String(), want)
+			}
+		})
+
+		t.Run("400 on reload validation error", func(t *testing.T) {
+			server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
+			server.SetReloader(&fakeReloader{
+				err: errors.New(`validate config "/etc/collie/config.yaml": max_parallel_runs must be at least 1, got 0`),
+			})
+
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/v1/reload", nil)
+			server.Handler().ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("POST /v1/reload status = %d, want 400 (body: %s)", recorder.Code, recorder.Body.String())
+			}
+			if !strings.Contains(recorder.Body.String(), "max_parallel_runs must be at least 1") {
+				t.Errorf("POST /v1/reload body = %s", recorder.Body.String())
+			}
+		})
+	})
 }
 
 func extractJSConstArray(htmlSource, constName string) (string, error) {
@@ -1875,4 +1932,13 @@ func (f *fakeWorkflows) Resolve(name string) (domain.WorkflowSnapshot, error) {
 
 func (f *fakeWorkflows) List() ([]string, error) {
 	return f.names, f.err
+}
+
+type fakeReloader struct {
+	outcome app.ReloadOutcome
+	err     error
+}
+
+func (f *fakeReloader) Reload(ctx context.Context) (app.ReloadOutcome, error) {
+	return f.outcome, f.err
 }

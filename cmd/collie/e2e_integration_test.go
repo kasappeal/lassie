@@ -239,3 +239,98 @@ func forceRunningStatus(t *testing.T, paths runtimePaths, runID string) error {
 		CreatedAt: time.Now().UTC(),
 	})
 }
+
+func TestServiceReloadEndToEnd(t *testing.T) {
+	root := t.TempDir()
+	paths := fixtureServicePaths(t, root)
+
+	handle, err := startService(paths)
+	if err != nil {
+		t.Fatalf("start service: %v", err)
+	}
+	t.Cleanup(func() { handle.Stop() })
+
+	client := newAPIClient(paths.socket)
+
+	// Add a second project directory and a new workflow file, and update config.yaml.
+	secondProjectPath := filepath.Join(root, "project-two")
+	if err := os.MkdirAll(secondProjectPath, 0o755); err != nil {
+		t.Fatalf("create second project dir: %v", err)
+	}
+	newWorkflowYAML := `version: 1
+name: polish
+description: Polish a change and verify.
+steps:
+  - id: polish
+    type: agent
+    prompt: Polish {{ task.input }}
+`
+	if err := os.WriteFile(filepath.Join(paths.workflowsDir, "polish.yaml"), []byte(newWorkflowYAML), 0o600); err != nil {
+		t.Fatalf("write new workflow: %v", err)
+	}
+	updatedConfigYAML := fmt.Sprintf(`version: 1
+limits:
+  max_parallel_runs: 3
+projects:
+  demo:
+    path: %q
+  second:
+    path: %q
+    workflows: [polish]
+`, filepath.Join(root, "project"), secondProjectPath)
+	if err := os.WriteFile(paths.configPath, []byte(updatedConfigYAML), 0o600); err != nil {
+		t.Fatalf("write updated config: %v", err)
+	}
+
+	if err := runReloadCommand(paths, nil); err != nil {
+		t.Fatalf("runReloadCommand() after valid edits: %v", err)
+	}
+
+	projects, err := client.listProjects()
+	if err != nil {
+		t.Fatalf("listProjects(): %v", err)
+	}
+	if len(projects) != 2 || projects[0].Name != "demo" || projects[1].Name != "second" {
+		t.Fatalf("projects after reload = %+v, want [demo second]", projects)
+	}
+
+	var workflows []string
+	status, raw, err := client.do(http.MethodGet, "/v1/workflows", nil, &workflows)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("GET /v1/workflows = status %d, raw %s, err %v", status, raw, err)
+	}
+	if fmt.Sprint(workflows) != "[polish quick-fix]" {
+		t.Fatalf("workflows after reload = %v, want [polish quick-fix]", workflows)
+	}
+
+	// Submit a run to the newly registered project using the newly added workflow.
+	var run runEntry
+	status, raw, err = client.do(http.MethodPost, "/v1/runs", map[string]string{
+		"project":  "second",
+		"workflow": "polish",
+		"input":    "Tidy up README",
+	}, &run)
+	if err != nil || status != http.StatusCreated {
+		t.Fatalf("POST /v1/runs to reloaded project = status %d, raw %s, err %v", status, raw, err)
+	}
+	waitUntil(func() bool {
+		fetched, err := fetchRun(paths, run.ID)
+		return err == nil && fetched.Status == "succeeded"
+	}, 5*time.Second)
+
+	// Write an invalid config, verify reload fails, and verify the previous config stays active.
+	if err := os.WriteFile(paths.configPath, []byte("version: 1\nlimits:\n  max_parallel_runs: 0\nprojects:\n  demo:\n    path: /tmp\n"), 0o600); err != nil {
+		t.Fatalf("write invalid config: %v", err)
+	}
+	if err := runReloadCommand(paths, nil); err == nil {
+		t.Fatal("runReloadCommand() with invalid config succeeded, want error")
+	}
+
+	projectsAfterFailure, err := client.listProjects()
+	if err != nil {
+		t.Fatalf("listProjects() after failed reload: %v", err)
+	}
+	if len(projectsAfterFailure) != 2 || projectsAfterFailure[0].Name != "demo" || projectsAfterFailure[1].Name != "second" {
+		t.Errorf("projects after failed reload = %+v, want [demo second] preserved", projectsAfterFailure)
+	}
+}

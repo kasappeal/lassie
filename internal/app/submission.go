@@ -25,6 +25,7 @@ type RunSubmitter struct {
 	git          Git
 	workflows    WorkflowSource
 	projects     domain.Config
+	config       *ConfigSource
 	worktreesDir string
 	newID        func() string
 }
@@ -47,9 +48,29 @@ func NewRunSubmitter(
 		git:          git,
 		workflows:    workflows,
 		projects:     projects,
+		config:       NewConfigSource(projects),
 		worktreesDir: worktreesDir,
 		newID:        newID,
 	}
+}
+
+// SetConfigSource attaches a shared configuration source so live reloads reach
+// subsequent submissions.
+func (s *RunSubmitter) SetConfigSource(config *ConfigSource) {
+	s.config = config
+}
+
+// WithConfigSource returns a copy of the submitter wired to config.
+func (s RunSubmitter) WithConfigSource(config *ConfigSource) RunSubmitter {
+	s.config = config
+	return s
+}
+
+func (s RunSubmitter) currentConfig() domain.Config {
+	if s.config != nil {
+		return s.config.Current()
+	}
+	return s.projects
 }
 
 func defaultNewID() string {
@@ -110,7 +131,7 @@ func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submiss
 	}
 	taskSlug := domain.DeriveTaskSlug(taskTitle)
 
-	configured, ok := s.projects.Projects[project]
+	configured, ok := s.currentConfig().Projects[project]
 	if !ok {
 		return Submission{}, fmt.Errorf("%w: %q", ErrProjectNotFound, project)
 	}

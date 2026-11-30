@@ -115,6 +115,21 @@ Delivered to the coordinator session as a new prompt **before** the state change
 
 `{"status": "ok"}` — liveness for `collie up -d` and monitoring.
 
+### `POST /v1/reload`
+
+Reload `config.yaml`, coordinator `prompt_file` references, and every workflow file on disk in the running service.
+
+```json
+{
+  "status": "reloaded",
+  "max_parallel_runs": 2,
+  "projects": ["my-project"],
+  "workflows": ["quick-fix"]
+}
+```
+
+`200` with the reload summary (sorted project and workflow names, active `max_parallel_runs`) · `400` when `config.yaml`, any coordinator `prompt_file`, any workflow file or step `prompt_file`, any project allowlist entry, or an unsupported `defaults.executor` change fails validation (with `{"error": "..."}`, leaving the previous configuration active) · `503` when reload is not wired on the server.
+
 ### `GET /v1/projects`
 
 Registered projects: name, path, resolved worktree mode.

@@ -34,7 +34,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Run** — one execution of a task through a workflow: the primary object with an ID (addressable in the CLI and API by exact ID, task slug, or a unique ID prefix of at least 6 characters), states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history. Settled runs (`succeeded`, `failed`, `cancelled`) and their worktrees, artifacts, and workspaces can be removed with `collie delete`.
 
-**Snapshot** — the immutable copy of a workflow taken when a run is created, including prompt files. Later edits affect only new runs.
+**Snapshot** — the immutable copy of a workflow taken when a run is created (including prompt files, persisted with the run), and the in-memory copy of `config.yaml` pinned for a run when the scheduler claims it until it reaches a terminal state. Later edits and `collie reload` calls affect only new work.
 
 **Direct run** — a run submitted with `-w <workflow>`: no coordinator; the executor prompts step agents directly, step by step.
 

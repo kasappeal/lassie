@@ -98,6 +98,7 @@ type CoordinatorService struct {
 	repos     TaskRunRepository
 	workflows WorkflowSource
 	projects  domain.Config
+	config    *ConfigSource
 	spawner   StepAgentSpawner
 	commander StepCommandRunner
 	messenger AgentMessenger
@@ -147,12 +148,39 @@ func NewCoordinatorService(
 		repos:     repos,
 		workflows: workflows,
 		projects:  projects,
+		config:    NewConfigSource(projects),
 		spawner:   spawner,
 		commander: commander,
 		messenger: messenger,
 		watcher:   watcher,
 		artifacts: artifactsDir,
 		newID:     defaultNewID,
+	}
+}
+
+// SetConfigSource attaches a shared configuration source so the coordinator
+// service reads and releases per-run snapshots from the active configuration.
+func (s *CoordinatorService) SetConfigSource(config *ConfigSource) {
+	s.config = config
+}
+
+func (s *CoordinatorService) configForRun(runID string) domain.Config {
+	if s.config != nil {
+		return s.config.Snapshot(runID)
+	}
+	return s.projects
+}
+
+func (s *CoordinatorService) currentConfig() domain.Config {
+	if s.config != nil {
+		return s.config.Current()
+	}
+	return s.projects
+}
+
+func (s *CoordinatorService) releaseRunConfig(runID string) {
+	if s.config != nil {
+		s.config.Release(runID)
 	}
 }
 
@@ -262,7 +290,7 @@ func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, re
 		return fmt.Errorf("%w: status %q", ErrRunNotRunning, run.Status)
 	}
 
-	allowlist := s.projects.Projects[run.Project].Workflows
+	allowlist := s.configForRun(run.ID).Projects[run.Project].Workflows
 	if len(allowlist) > 0 {
 		allowed := false
 		for _, candidate := range allowlist {
@@ -726,8 +754,9 @@ func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
 		return err
 	}
 	if wasStarted {
-		_ = runTeardownHook(ctx, s.Hooks, s.projects, s.Worktrees, run)
+		_ = runTeardownHook(ctx, s.Hooks, s.configForRun(run.ID), s.Worktrees, run)
 	}
+	s.releaseRunConfig(run.ID)
 	if s.OnSettled != nil {
 		return s.OnSettled(ctx)
 	}
@@ -745,12 +774,13 @@ func (s *CoordinatorService) Delete(ctx context.Context, runID string) error {
 	if !run.Status.IsFinal() {
 		return fmt.Errorf("%w: run %s is %q", ErrRunNotSettled, run.ID, run.Status)
 	}
+	defer s.releaseRunConfig(run.ID)
 
 	if s.WorkspaceCloser != nil {
 		_ = s.WorkspaceCloser.CloseRunWorkspace(ctx, run)
 	}
 	if s.Git != nil {
-		project := s.projects.Projects[run.Project]
+		project := s.currentConfig().Projects[run.Project]
 		if err := s.Git.RemoveWorktree(ctx, project.Path, run.ID, s.Worktrees); err != nil {
 			return fmt.Errorf("remove worktree for run %s: %w", run.ID, err)
 		}
@@ -880,6 +910,9 @@ func loadRunFor(ctx context.Context, repos TaskRunRepository, runID string) (dom
 // failRun settles an infrastructure failure: the step and the run fail
 // together, the cause is recorded on both.
 func (s *CoordinatorService) failRun(ctx context.Context, run domain.TaskRun, cause error) error {
+	runCfg := s.configForRun(run.ID)
+	defer s.releaseRunConfig(run.ID)
+
 	if err := run.TransitionTo(domain.RunFailed); err != nil {
 		return err
 	}
@@ -899,7 +932,7 @@ func (s *CoordinatorService) failRun(ctx context.Context, run domain.TaskRun, ca
 	if err := s.saveRun(ctx, run, "run_failed", payload); err != nil {
 		return err
 	}
-	_ = runTeardownHook(ctx, s.Hooks, s.projects, s.Worktrees, run)
+	_ = runTeardownHook(ctx, s.Hooks, runCfg, s.Worktrees, run)
 	if s.OnSettled != nil {
 		return s.OnSettled(ctx)
 	}
@@ -907,6 +940,9 @@ func (s *CoordinatorService) failRun(ctx context.Context, run domain.TaskRun, ca
 }
 
 func (s *CoordinatorService) settleSucceeded(ctx context.Context, run domain.TaskRun) error {
+	runCfg := s.configForRun(run.ID)
+	defer s.releaseRunConfig(run.ID)
+
 	if err := run.TransitionTo(domain.RunSucceeded); err != nil {
 		return err
 	}
@@ -915,7 +951,7 @@ func (s *CoordinatorService) settleSucceeded(ctx context.Context, run domain.Tas
 	if err := s.saveRun(ctx, run, "run_succeeded", nil); err != nil {
 		return err
 	}
-	_ = runTeardownHook(ctx, s.Hooks, s.projects, s.Worktrees, run)
+	_ = runTeardownHook(ctx, s.Hooks, runCfg, s.Worktrees, run)
 	if s.OnSettled != nil {
 		return s.OnSettled(ctx)
 	}

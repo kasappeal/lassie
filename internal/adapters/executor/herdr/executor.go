@@ -37,6 +37,7 @@ type Executor struct {
 	repos        app.TaskRunRepository
 	artifactsDir string
 	projects     domain.Config
+	config       *app.ConfigSource
 	workflows    app.WorkflowSource
 	configDir    string
 	socket       string
@@ -49,11 +50,26 @@ func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string
 		repos:        repos,
 		artifactsDir: artifactsDir,
 		projects:     projects,
+		config:       app.NewConfigSource(projects),
 		workflows:    workflows,
 		configDir:    configDir,
 		socket:       socket,
 		binaryPath:   binaryPath,
 	}
+}
+
+// WithConfigSource returns a copy of the executor wired to config so per-run
+// reads consult the run's pinned snapshot.
+func (e Executor) WithConfigSource(config *app.ConfigSource) Executor {
+	e.config = config
+	return e
+}
+
+func (e Executor) configForRun(runID string) domain.Config {
+	if e.config != nil {
+		return e.config.Snapshot(runID)
+	}
+	return e.projects
 }
 
 // Execute starts or reuses the run's pi session, then works through the
@@ -99,7 +115,7 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 	if run.Metadata == nil {
 		run.Metadata = map[string]string{}
 	}
-	model, thinking := e.stepSettings(definition)
+	model, thinking := e.stepSettings(run, definition)
 	if agentName, ok := run.Metadata["agent_name"]; ok && agentName != "" &&
 		run.Metadata["session_model"] == model && run.Metadata["session_thinking"] == thinking {
 		return sessionInfo{
@@ -255,14 +271,15 @@ func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.Workf
 
 // stepSettings resolves a step's harness settings: the step's own values,
 // with the configured default model and thinking level as fallbacks.
-func (e Executor) stepSettings(definition domain.WorkflowStep) (string, string) {
+func (e Executor) stepSettings(run domain.TaskRun, definition domain.WorkflowStep) (string, string) {
+	cfg := e.configForRun(run.ID)
 	model := definition.Model
 	if model == "" {
-		model = e.projects.Defaults.Model
+		model = cfg.Defaults.Model
 	}
 	thinking := definition.Thinking
 	if thinking == "" {
-		thinking = e.projects.Defaults.Thinking
+		thinking = cfg.Defaults.Thinking
 	}
 	return model, thinking
 }
@@ -483,7 +500,7 @@ func (e Executor) coordinatorBriefing(ctx context.Context, run domain.TaskRun, p
 
 // briefingFacts renders the run's situation as readable text for the prompt.
 func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string, error) {
-	briefing, err := app.BuildBriefing(ctx, e.repos, e.workflows, e.projects, run.ID)
+	briefing, err := app.BuildBriefing(ctx, e.repos, e.workflows, e.configForRun(run.ID), run.ID)
 	if err != nil {
 		return "", err
 	}
@@ -531,14 +548,15 @@ func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string
 // coordinatorFor resolves the persona and replacement budget of a run's
 // coordinator: the referenced registry entry, or Collie's built-in default.
 func (e Executor) coordinatorFor(run domain.TaskRun) (string, int, error) {
-	project, ok := e.projects.Projects[run.Project]
+	cfg := e.configForRun(run.ID)
+	project, ok := cfg.Projects[run.Project]
 	if !ok {
 		return "", 0, fmt.Errorf("%w: %q", app.ErrProjectNotFound, run.Project)
 	}
 	if project.Coordinator == "" {
-		return app.DefaultCoordinatorPersona, e.projects.Defaults.Coordinator.MaxDeaths, nil
+		return app.DefaultCoordinatorPersona, cfg.Defaults.Coordinator.MaxDeaths, nil
 	}
-	coordinator, ok := e.projects.Coordinators[project.Coordinator]
+	coordinator, ok := cfg.Coordinators[project.Coordinator]
 	if !ok {
 		return "", 0, fmt.Errorf("project %q references unknown coordinator %q", run.Project, project.Coordinator)
 	}
@@ -728,7 +746,7 @@ func (e Executor) runWorkspace(ctx context.Context, run domain.TaskRun) (Workspa
 // creating one labelled with the project key when none has it open. Herdr
 // renders every run worktree under it as a tree.
 func (e Executor) projectWorkspace(ctx context.Context, run domain.TaskRun) (string, error) {
-	project, ok := e.projects.Projects[run.Project]
+	project, ok := e.configForRun(run.ID).Projects[run.Project]
 	if !ok {
 		return "", fmt.Errorf("%w: %q", app.ErrProjectNotFound, run.Project)
 	}
@@ -813,7 +831,7 @@ func (e Executor) workerEnv(run domain.TaskRun, runDir, stepID string) (map[stri
 }
 
 func (e Executor) withHarnessScriptEnv(run domain.TaskRun, runDir, role, stepID string, env map[string]string) (map[string]string, error) {
-	project, ok := e.projects.Projects[run.Project]
+	project, ok := e.configForRun(run.ID).Projects[run.Project]
 	if !ok || project.HarnessScript == "" {
 		return env, nil
 	}
@@ -921,9 +939,10 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 // coordinatorLaunchArgs resolves the referenced coordinator's harness
 // settings; the built-in persona runs on the configured defaults.
 func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
-	model, thinking := e.projects.Defaults.Coordinator.Model, e.projects.Defaults.Coordinator.Thinking
-	if project, ok := e.projects.Projects[run.Project]; ok && project.Coordinator != "" {
-		if coordinator, ok := e.projects.Coordinators[project.Coordinator]; ok {
+	cfg := e.configForRun(run.ID)
+	model, thinking := cfg.Defaults.Coordinator.Model, cfg.Defaults.Coordinator.Thinking
+	if project, ok := cfg.Projects[run.Project]; ok && project.Coordinator != "" {
+		if coordinator, ok := cfg.Coordinators[project.Coordinator]; ok {
 			model = coordinator.Model
 			if coordinator.Thinking != "" {
 				thinking = coordinator.Thinking
@@ -931,7 +950,7 @@ func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
 		}
 	}
 	if thinking == "" {
-		thinking = e.projects.Defaults.Thinking
+		thinking = cfg.Defaults.Thinking
 	}
 	return HarnessLaunchArgs("pi", model, thinking)
 }
@@ -967,7 +986,7 @@ func outcomeFromRun(run domain.TaskRun) app.ExecutionOutcome {
 // coordinator service, which persists them before the briefing is sent.
 func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (app.StepSession, error) {
 	definition := e.stepDefinition(run, stepID)
-	model, thinking := e.stepSettings(definition)
+	model, thinking := e.stepSettings(run, definition)
 	launchArgs, err := HarnessLaunchArgs("pi", model, thinking)
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("resolve launch settings for step %q: %w", stepID, err)
@@ -1008,7 +1027,7 @@ func (e Executor) stepRunDir(run domain.TaskRun) string {
 	if run.BaseCommit != "" {
 		return filepath.Join(e.worktreesDir(), run.ID)
 	}
-	if project, ok := e.projects.Projects[run.Project]; ok {
+	if project, ok := e.configForRun(run.ID).Projects[run.Project]; ok {
 		return project.Path
 	}
 	return ""

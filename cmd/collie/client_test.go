@@ -696,3 +696,111 @@ func TestEmbeddedUIServer(t *testing.T) {
 		}
 	})
 }
+
+type fakeClientReloader struct {
+	outcome app.ReloadOutcome
+	err     error
+}
+
+func (f *fakeClientReloader) Reload(ctx context.Context) (app.ReloadOutcome, error) {
+	return f.outcome, f.err
+}
+
+func TestRunReloadCommand(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "collie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+
+	reloader := &fakeClientReloader{
+		outcome: app.ReloadOutcome{
+			MaxParallelRuns: 3,
+			Projects:        []string{"collie", "website"},
+			Workflows:       []string{"quick-fix"},
+		},
+	}
+	projects := domain.Config{
+		Version: 1,
+		Projects: map[string]domain.Project{
+			"collie": {Name: "collie", Path: "/project"},
+		},
+	}
+	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
+	api.SetReloader(reloader)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+	paths := runtimePaths{socket: socket}
+
+	t.Run("prints human summary on success", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := runReloadCommand(paths, nil); err != nil {
+				t.Fatalf("runReloadCommand() unexpected error: %v", err)
+			}
+		})
+
+		want := "reloaded config (2 projects, 1 workflows, max_parallel_runs: 3)\n"
+		if output != want {
+			t.Errorf("stdout = %q, want %q", output, want)
+		}
+	})
+
+	t.Run("prints raw JSON with --json", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := runReloadCommand(paths, []string{"--json"}); err != nil {
+				t.Fatalf("runReloadCommand(--json) unexpected error: %v", err)
+			}
+		})
+
+		var decoded reloadEntry
+		if err := json.Unmarshal([]byte(output), &decoded); err != nil {
+			t.Fatalf("decode --json output %q: %v", output, err)
+		}
+		if decoded.Status != "reloaded" || decoded.MaxParallelRuns != 3 ||
+			len(decoded.Projects) != 2 || len(decoded.Workflows) != 1 {
+			t.Errorf("decoded --json = %+v", decoded)
+		}
+	})
+
+	t.Run("decodes error response and returns reload failed", func(t *testing.T) {
+		reloader.err = fmt.Errorf("max_parallel_runs must be at least 1, got 0")
+		defer func() { reloader.err = nil }()
+
+		err := runReloadCommand(paths, nil)
+		if err == nil || err.Error() != "reload failed: max_parallel_runs must be at least 1, got 0" {
+			t.Fatalf("runReloadCommand() error = %v, want 'reload failed: max_parallel_runs must be at least 1, got 0'", err)
+		}
+	})
+
+	t.Run("rejects positional arguments with usage hint", func(t *testing.T) {
+		err := runReloadCommand(paths, []string{"extra"})
+		if err == nil || err.Error() != "usage: collie reload [--json]" {
+			t.Fatalf("runReloadCommand(extra) error = %v, want usage error", err)
+		}
+	})
+
+	t.Run("fails cleanly when socket is down", func(t *testing.T) {
+		downPaths := runtimePaths{socket: filepath.Join(t.TempDir(), "missing.sock")}
+		err := runReloadCommand(downPaths, nil)
+		if err == nil || !strings.Contains(err.Error(), "service did not answer on the socket") {
+			t.Fatalf("runReloadCommand(down) error = %v, want socket error", err)
+		}
+	})
+
+	t.Run("help includes reload", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := dispatch([]string{"help"}); err != nil {
+				t.Fatalf("dispatch(help): %v", err)
+			}
+		})
+		if !strings.Contains(output, "reload [--json]") {
+			t.Errorf("help output missing 'reload [--json]': %s", output)
+		}
+	})
+}

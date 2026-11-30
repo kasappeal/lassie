@@ -36,13 +36,20 @@ type RunStarter interface {
 	ProcessQueued(ctx context.Context) error
 }
 
+// Reloader reloads configuration and workflow files on disk.
+type Reloader interface {
+	Reload(ctx context.Context) (app.ReloadOutcome, error)
+}
+
 type Server struct {
 	submitter   RunSubmitter
 	runs        RunReader
 	workflows   app.WorkflowSource
 	projects    domain.Config
+	config      *app.ConfigSource
 	starter     RunStarter
 	coordinator RunCoordinatorAPI
+	reloader    Reloader
 	http        *http.Server
 }
 
@@ -55,6 +62,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 		runs:        runs,
 		workflows:   workflows,
 		projects:    projects,
+		config:      app.NewConfigSource(projects),
 		starter:     starter,
 		coordinator: coordinator,
 	}
@@ -62,6 +70,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", server.handleUI)
 	mux.HandleFunc("GET /v1/health", server.handleHealth)
+	mux.HandleFunc("POST /v1/reload", server.handleReload)
 	mux.HandleFunc("GET /v1/projects", server.handleProjects)
 	mux.HandleFunc("GET /v1/workflows", server.handleWorkflows)
 	mux.HandleFunc("GET /v1/runs", server.handleListRuns)
@@ -79,6 +88,24 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 
 	server.http = &http.Server{Handler: mux}
 	return server
+}
+
+// SetConfigSource attaches a shared configuration source so GET /v1/projects
+// serves the active configuration after reloads.
+func (s *Server) SetConfigSource(config *app.ConfigSource) {
+	s.config = config
+}
+
+// SetReloader enables the POST /v1/reload endpoint.
+func (s *Server) SetReloader(reloader Reloader) {
+	s.reloader = reloader
+}
+
+func (s *Server) currentConfig() domain.Config {
+	if s.config != nil {
+		return s.config.Current()
+	}
+	return s.projects
 }
 
 // Handler exposes the routed HTTP handler, mainly for tests.
@@ -100,6 +127,41 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+type reloadResponse struct {
+	Status          string   `json:"status"`
+	MaxParallelRuns int      `json:"max_parallel_runs"`
+	Projects        []string `json:"projects"`
+	Workflows       []string `json:"workflows"`
+}
+
+func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
+	if s.reloader == nil {
+		writeMessage(w, http.StatusServiceUnavailable, "config reload is not enabled")
+		return
+	}
+	outcome, err := s.reloader.Reload(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	projects := append([]string(nil), outcome.Projects...)
+	sort.Strings(projects)
+	if projects == nil {
+		projects = []string{}
+	}
+	workflows := append([]string(nil), outcome.Workflows...)
+	sort.Strings(workflows)
+	if workflows == nil {
+		workflows = []string{}
+	}
+	writeJSON(w, http.StatusOK, reloadResponse{
+		Status:          "reloaded",
+		MaxParallelRuns: outcome.MaxParallelRuns,
+		Projects:        projects,
+		Workflows:       workflows,
+	})
+}
+
 type projectResponse struct {
 	Name     string `json:"name"`
 	Path     string `json:"path"`
@@ -107,15 +169,16 @@ type projectResponse struct {
 }
 
 func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
-	names := make([]string, 0, len(s.projects.Projects))
-	for name := range s.projects.Projects {
+	cfg := s.currentConfig()
+	names := make([]string, 0, len(cfg.Projects))
+	for name := range cfg.Projects {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 
 	projects := make([]projectResponse, 0, len(names))
 	for _, name := range names {
-		project := s.projects.Projects[name]
+		project := cfg.Projects[name]
 		projects = append(projects, projectResponse{
 			Name:     name,
 			Path:     project.Path,
