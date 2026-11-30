@@ -23,10 +23,14 @@ type fileCoordinatorDefaults struct {
 }
 
 type fileDefaults struct {
-	Harness     string                   `yaml:"harness"`
-	Executor    string                   `yaml:"executor"`
-	Model       string                   `yaml:"model"`
-	Coordinator *fileCoordinatorDefaults `yaml:"coordinator"`
+	Harness        string                   `yaml:"harness"`
+	Executor       string                   `yaml:"executor"`
+	Model          string                   `yaml:"model"`
+	Thinking       string                   `yaml:"thinking"`
+	SetupScript    string                   `yaml:"setup_script"`
+	HarnessScript  string                   `yaml:"harness_script"`
+	TeardownScript string                   `yaml:"teardown_script"`
+	Coordinator    *fileCoordinatorDefaults `yaml:"coordinator"`
 }
 
 // fileCoordinator is one entry of the coordinators registry.
@@ -41,10 +45,13 @@ type fileCoordinator struct {
 }
 
 type fileProject struct {
-	Path        string   `yaml:"path"`
-	Worktree    *bool    `yaml:"worktree"`
-	Coordinator string   `yaml:"coordinator"`
-	Workflows   []string `yaml:"workflows"`
+	Path           string   `yaml:"path"`
+	Worktree       *bool    `yaml:"worktree"`
+	Coordinator    string   `yaml:"coordinator"`
+	Workflows      []string `yaml:"workflows"`
+	SetupScript    string   `yaml:"setup_script"`
+	HarnessScript  string   `yaml:"harness_script"`
+	TeardownScript string   `yaml:"teardown_script"`
 }
 
 type fileConfig struct {
@@ -55,7 +62,7 @@ type fileConfig struct {
 	Projects     map[string]fileProject     `yaml:"projects"`
 }
 
-func (raw fileConfig) domainConfig() domain.Config {
+func (raw fileConfig) domainConfig(configDir string) domain.Config {
 	maxParallelRuns := domain.DefaultMaxParallelRuns
 	if raw.Limits != nil && raw.Limits.MaxParallelRuns != nil {
 		maxParallelRuns = *raw.Limits.MaxParallelRuns
@@ -72,6 +79,7 @@ func (raw fileConfig) domainConfig() domain.Config {
 
 	coordinatorDefaults := domain.CoordinatorDefaults{
 		Harness:   domain.DefaultHarness,
+		Thinking:  raw.Defaults.Thinking,
 		MaxDeaths: domain.DefaultMaxCoordinatorDeaths,
 		CloseTabs: domain.DefaultCoordinatorCloseTabs,
 	}
@@ -80,7 +88,9 @@ func (raw fileConfig) domainConfig() domain.Config {
 			coordinatorDefaults.Harness = raw.Defaults.Coordinator.Harness
 		}
 		coordinatorDefaults.Model = raw.Defaults.Coordinator.Model
-		coordinatorDefaults.Thinking = raw.Defaults.Coordinator.Thinking
+		if raw.Defaults.Coordinator.Thinking != "" {
+			coordinatorDefaults.Thinking = raw.Defaults.Coordinator.Thinking
+		}
 		if raw.Defaults.Coordinator.MaxDeaths != nil {
 			coordinatorDefaults.MaxDeaths = *raw.Defaults.Coordinator.MaxDeaths
 		}
@@ -123,14 +133,34 @@ func (raw fileConfig) domainConfig() domain.Config {
 		}
 	}
 
+	defaultSetupScript := resolveScriptPath(configDir, raw.Defaults.SetupScript)
+	defaultHarnessScript := resolveScriptPath(configDir, raw.Defaults.HarnessScript)
+	defaultTeardownScript := resolveScriptPath(configDir, raw.Defaults.TeardownScript)
+
 	projects := make(map[string]domain.Project, len(raw.Projects))
 	for name, project := range raw.Projects {
+		projectPath := filepath.Clean(project.Path)
+		setupScript := defaultSetupScript
+		if project.SetupScript != "" {
+			setupScript = resolveScriptPath(projectPath, project.SetupScript)
+		}
+		harnessScript := defaultHarnessScript
+		if project.HarnessScript != "" {
+			harnessScript = resolveScriptPath(projectPath, project.HarnessScript)
+		}
+		teardownScript := defaultTeardownScript
+		if project.TeardownScript != "" {
+			teardownScript = resolveScriptPath(projectPath, project.TeardownScript)
+		}
 		projects[name] = domain.Project{
-			Name:        name,
-			Path:        filepath.Clean(project.Path),
-			Worktree:    project.Worktree,
-			Coordinator: project.Coordinator,
-			Workflows:   project.Workflows,
+			Name:           name,
+			Path:           projectPath,
+			Worktree:       project.Worktree,
+			Coordinator:    project.Coordinator,
+			Workflows:      project.Workflows,
+			SetupScript:    setupScript,
+			HarnessScript:  harnessScript,
+			TeardownScript: teardownScript,
 		}
 	}
 
@@ -140,14 +170,31 @@ func (raw fileConfig) domainConfig() domain.Config {
 			MaxParallelRuns: maxParallelRuns,
 		},
 		Defaults: domain.Defaults{
-			Harness:     harness,
-			Executor:    executor,
-			Model:       raw.Defaults.Model,
-			Coordinator: coordinatorDefaults,
+			Harness:        harness,
+			Executor:       executor,
+			Model:          raw.Defaults.Model,
+			Thinking:       raw.Defaults.Thinking,
+			SetupScript:    defaultSetupScript,
+			HarnessScript:  defaultHarnessScript,
+			TeardownScript: defaultTeardownScript,
+			Coordinator:    coordinatorDefaults,
 		},
 		Coordinators: coordinators,
 		Projects:     projects,
 	}
+}
+
+func resolveScriptPath(baseDir, script string) string {
+	if script == "" {
+		return ""
+	}
+	if filepath.IsAbs(script) {
+		return filepath.Clean(script)
+	}
+	if !filepath.IsAbs(baseDir) {
+		return script
+	}
+	return filepath.Join(baseDir, script)
 }
 
 // Load reads and validates configuration from path.
@@ -166,7 +213,7 @@ func Load(path string) (domain.Config, error) {
 		return domain.Config{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
 
-	config := raw.domainConfig()
+	config := raw.domainConfig(filepath.Dir(path))
 	if err := config.Validate(); err != nil {
 		return domain.Config{}, fmt.Errorf("validate config %q: %w", path, err)
 	}

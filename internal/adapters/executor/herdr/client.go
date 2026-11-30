@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 )
@@ -269,14 +270,30 @@ func (c Client) ClosePane(ctx context.Context, paneID string) error {
 	return nil
 }
 
+// CloseTab closes a tab by ID.
+func (c Client) CloseTab(ctx context.Context, tabID string) error {
+	if tabID == "" {
+		return nil
+	}
+	if _, err := c.runnerOrDefault().Output(ctx, "tab", "close", tabID); err != nil {
+		return fmt.Errorf("close tab %q: %w", tabID, err)
+	}
+	return nil
+}
+
 // CreateTab opens a tab inside the workspace and returns its pane id. The tab
 // starts at a plain shell prompt, ready for an agent to be installed.
 func (c Client) CreateTab(ctx context.Context, workspaceID, cwd, label string, env map[string]string) (string, error) {
 	runner := c.runnerOrDefault()
 
 	args := []string{"tab", "create", "--workspace", workspaceID, "--cwd", cwd, "--label", label, "--no-focus"}
-	for key, value := range env {
-		args = append(args, "--env", key+"="+value)
+	keys := make([]string, 0, len(env))
+	for key := range env {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		args = append(args, "--env", key+"="+env[key])
 	}
 
 	output, err := runner.Output(ctx, args...)

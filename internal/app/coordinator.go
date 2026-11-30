@@ -125,6 +125,10 @@ type CoordinatorService struct {
 	// collie/<runID> branch when configured.
 	Git       Git
 	Worktrees string
+
+	// Hooks executes a project's teardown_script when a started run settles to
+	// a terminal state through the coordinator or user cancellation. Optional.
+	Hooks LifecycleHookRunner
 }
 
 // NewCoordinatorService wires coordinator control. Spawner and messenger are
@@ -707,6 +711,7 @@ func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
 	if run.Status != domain.RunQueued && run.Status != domain.RunRunning && run.Status != domain.RunWaitingForUser {
 		return fmt.Errorf("run %s is %q and cannot be cancelled", run.ID, run.Status)
 	}
+	wasStarted := run.Status == domain.RunRunning || run.Status == domain.RunWaitingForUser
 	if err := run.TransitionTo(domain.RunCancelled); err != nil {
 		return err
 	}
@@ -719,6 +724,9 @@ func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
 	}
 	if err := s.saveRun(ctx, run, "run_cancelled", payload); err != nil {
 		return err
+	}
+	if wasStarted {
+		_ = runTeardownHook(ctx, s.Hooks, s.projects, s.Worktrees, run)
 	}
 	if s.OnSettled != nil {
 		return s.OnSettled(ctx)
@@ -891,6 +899,7 @@ func (s *CoordinatorService) failRun(ctx context.Context, run domain.TaskRun, ca
 	if err := s.saveRun(ctx, run, "run_failed", payload); err != nil {
 		return err
 	}
+	_ = runTeardownHook(ctx, s.Hooks, s.projects, s.Worktrees, run)
 	if s.OnSettled != nil {
 		return s.OnSettled(ctx)
 	}
@@ -906,6 +915,7 @@ func (s *CoordinatorService) settleSucceeded(ctx context.Context, run domain.Tas
 	if err := s.saveRun(ctx, run, "run_succeeded", nil); err != nil {
 		return err
 	}
+	_ = runTeardownHook(ctx, s.Hooks, s.projects, s.Worktrees, run)
 	if s.OnSettled != nil {
 		return s.OnSettled(ctx)
 	}

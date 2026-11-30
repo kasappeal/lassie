@@ -129,3 +129,18 @@ type RunWorkspaceCloser interface {
 type StepTabCloser interface {
 	CloseStepTab(ctx context.Context, run domain.TaskRun, stepID string) error
 }
+
+// LifecycleHookEnv carries the run facts passed to setup_script and
+// teardown_script as environment variables.
+type LifecycleHookEnv struct {
+	RunID       string
+	Project     string
+	ProjectPath string
+	RunDir      string
+}
+
+// LifecycleHookRunner executes a project's configured setup_script and
+// teardown_script in the run directory.
+type LifecycleHookRunner interface {
+	RunHook(ctx context.Context, scriptPath, workDir string, env LifecycleHookEnv) error
+}

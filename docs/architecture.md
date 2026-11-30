@@ -23,7 +23,7 @@ internal/
     │   ├── fake/           deterministic executor (tests, no external tools)
     │   └── herdr/          real execution: Herdr CLI + pi sessions
     ├── git/                git inspection and run worktrees
-    ├── httpapi/            HTTP API and embedded Web UI over a Unix socket
+    ├── httpapi/            HTTP API and embedded Web UI over a Unix socket and TCP (0.0.0.0:8765)
     └── persistence/sqlite/ repositories, migrations, the event log
 ```
 
@@ -39,6 +39,7 @@ Use cases and **ports** — the interfaces adapters fulfill and the app consumes
 - `Git` — inspection, worktree creation, and worktree/branch removal on run deletion. A deep module: four methods, a lot of behavior (orphan-branch recovery, reattachment, base-commit pinning, safe teardown).
 - `WorkflowSource` — resolve a named workflow into an immutable snapshot; list names.
 - `RunExecutor` — runs one run to settlement, returning facts (the scheduler owns transitions).
+- `LifecycleHookRunner` — runs a project's `setup_script` before execution and `teardown_script` on terminal settlement (`succeeded`, `failed`, `cancelled`).
 - `StepAgentSpawner`, `AgentMessenger`, `StepWatcher`, `StepCommandRunner`, `StepTabCloser` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker, run a deterministic command step, and close a step's execution tab once the step succeeds.
 - `BuildBriefing` — the single builder of run facts, shared by the socket API (when it existed) and the executors that inject facts into prompts.
 
@@ -52,7 +53,7 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 - *Coordinated path* (`collie run` with a task): the coordinator drives agent steps through the contract (when `report-step --status succeeded` records a step's success, `StepTabCloser` closes the worker's tab when `close_tabs` is enabled; the coordinator's own tab and failed or waiting step tabs are never closed); command steps are executed and settled by Collie itself — the coordinator starts them but never judges them.
 - *Coordinated path* (`collie run` with a task): spawn the coordinator session in the run workspace's first tab (`coordinator`), deliver the briefing (protocol + injected run facts + persona), supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`.
 
-**Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...`.
+**Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...`. When a project configures `harness_script`, the executor places a shim on the session tab's `PATH` that restores the original `PATH` and `exec`s `harness_script <real-harness-binary> <launch-args...>`.
 
 **Git adapter** (`adapters/git`) — inspection and worktree creation with the safety rules: never reset or check out an existing worktree; reattach read-only; a deleted worktree stays deleted until a human decides.
 
@@ -64,6 +65,7 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 collie run "task"
   └─ POST /v1/runs            → run queued (no workflow), worktree created from HEAD
   └─ scheduler claims (CAS)   → running, run_started event
+  └─ setup_script (optional)  → runs once in the run directory; non-zero fails the run
   └─ executor, coordinated path:
        spawn coordinator      → run workspace's first tab, session persisted BEFORE any prompt
        briefing prompt        → protocol (concrete commands) + run facts + persona
@@ -77,7 +79,7 @@ collie run "task"
                                              or rewinds to an earlier step up to max_attempts)
        supervisor             → reloads the run after each coordinator turn; the
                                 ledger is the truth, nothing settles twice
-  └─ last report              → succeeded; OnSettled offers capacity to the queue
+  └─ last report              → succeeded; teardown_script runs; OnSettled offers capacity to the queue
 ```
 
 Failure paths: a dead coordinator is replaced (handoff from the event log) up to `max_deaths`; a failed step report with `--rewind-to` resets the plan back to the target step (recording `step_rewound`) until the target step's `attempts` reaches `max_attempts`, at which point the deterministic circuit breaker moves the run to `waiting_for_user` (`door: "max_retries"`); infrastructure errors fail the run; agent-level ambiguity waits for the user with a tagged door.

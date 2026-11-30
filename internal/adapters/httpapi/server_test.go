@@ -362,10 +362,13 @@ func TestServerRoutes(t *testing.T) {
 			`id="drawer"`,
 			"run-modal-backdrop",
 			"run-modal",
-			`aria-labelledby="drawer-run-id"`,
+			`aria-labelledby="drawer-title"`,
+			`id="drawer-title"`,
 			"Step Pipeline Graph",
 			"renderBoardView",
 			"renderDAGRowHTML",
+			"renderSelectedStepDetailHTML",
+			"toggleSelectedStep",
 			`id="desktop-notif-btn"`,
 			"notifyRunWaiting",
 			"collie-waiting-",
@@ -374,11 +377,25 @@ func TestServerRoutes(t *testing.T) {
 			"restart_interrupted",
 			"Resume Run",
 			`id="waiting-resume-btn"`,
-			"max-width: 780px;",
-			"min-height: 260px;",
-			`<textarea id="new-run-input" rows="14"`,
-			"Delete Run",
+			"max-width: 960px;",
+			"min-height: 360px;",
+			`<span id="modal-title">New Run</span>`,
+			`<div class="field-row">`,
+			"grid-template-columns: 1fr 1fr;",
+			`<textarea id="new-run-input" rows="18" aria-label="Task prompt"`,
+			`title="Submit run (Ctrl+Enter / ⌘+Enter)"`,
+			"handleNewRunInputKeydown",
+			`aria-label="Delete Run"`,
 			`id="drawer-delete-btn"`,
+			`[data-theme="light"]`,
+			`id="settings-btn"`,
+			`id="settings-dropdown"`,
+			`aria-haspopup="true"`,
+			`aria-expanded="false"`,
+			`aria-controls="settings-dropdown"`,
+			`id="theme-toggle-btn"`,
+			`collie.theme`,
+			`meta[name="color-scheme"]`,
 			"Queued",
 			"Running",
 			"Waiting for user",
@@ -389,6 +406,68 @@ func TestServerRoutes(t *testing.T) {
 				t.Errorf("GET / body missing %q", want)
 			}
 		}
+		for _, unwanted := range []string{
+			"Submit New Run",
+			"new-run-title",
+			"Task Title",
+			"Task Input",
+			"Leave as Coordinated to let the manager session triage and select a workflow.",
+			"<span>Waiting for you</span>",
+			"waiting-card",
+			"waiting-action-card",
+			"waiting-head",
+			"waiting-title",
+			"door-badge",
+			"--door-text",
+			`id="theme-icon-sun"`,
+			`id="theme-icon-moon"`,
+		} {
+			if strings.Contains(body, unwanted) {
+				t.Errorf("GET / body unexpectedly contains %q", unwanted)
+			}
+		}
+		fieldRowStart := strings.Index(body, `<div class="field-row">`)
+		textareaStart := strings.Index(body, `<textarea id="new-run-input"`)
+		projectSelectIdx := strings.Index(body, `id="new-run-project"`)
+		workflowSelectIdx := strings.Index(body, `id="new-run-workflow"`)
+		if fieldRowStart < 0 || textareaStart < 0 || projectSelectIdx < fieldRowStart || workflowSelectIdx < fieldRowStart || projectSelectIdx > textareaStart || workflowSelectIdx > textareaStart {
+			t.Errorf("expected new-run-project and new-run-workflow to be grouped inside .field-row before #new-run-input")
+		}
+
+		toolsStart := strings.Index(body, `<div class="tools">`)
+		headerEnd := strings.Index(body, `</header>`)
+		if toolsStart < 0 || headerEnd < 0 || headerEnd <= toolsStart {
+			t.Fatalf("GET / body missing <div class=\"tools\"> inside <header>")
+		}
+		toolsHTML := body[toolsStart:headerEnd]
+		toolIDs := []string{
+			`id="sync-indicator"`,
+			`id="project-filter"`,
+			`id="search-input"`,
+			`id="settings-btn"`,
+			`id="settings-dropdown"`,
+			`id="desktop-notif-btn"`,
+			`id="theme-toggle-btn"`,
+			`id="new-run-btn"`,
+		}
+		prevIdx := -1
+		for _, toolID := range toolIDs {
+			idx := strings.Index(toolsHTML, toolID)
+			if idx < 0 {
+				t.Fatalf("tools section missing %s", toolID)
+			}
+			if idx <= prevIdx {
+				t.Errorf("tools section order invalid: expected %s after previous tool item in %s", toolID, toolsHTML)
+			}
+			prevIdx = idx
+		}
+		dropdownStart := strings.Index(toolsHTML, `id="settings-dropdown"`)
+		newRunBtnIdx := strings.Index(toolsHTML, `id="new-run-btn"`)
+		notifBtnIdx := strings.Index(toolsHTML, `id="desktop-notif-btn"`)
+		themeBtnIdx := strings.Index(toolsHTML, `id="theme-toggle-btn"`)
+		if dropdownStart < 0 || notifBtnIdx < dropdownStart || themeBtnIdx < notifBtnIdx || newRunBtnIdx < themeBtnIdx {
+			t.Errorf("expected #desktop-notif-btn and #theme-toggle-btn inside #settings-dropdown before #new-run-btn")
+		}
 
 		t.Run("renderBoardView orders the 5 columns and groups failed and cancelled runs together", func(t *testing.T) {
 			columnsSource, err := extractJSConstArray(body, "COLUMNS")
@@ -398,12 +477,9 @@ func TestServerRoutes(t *testing.T) {
 			var fnSources []string
 			for _, fnName := range []string{
 				"escapeHTML",
-				"shortID",
 				"relativeTime",
 				"stateIconSVG",
-				"statusBadgeHTML",
 				"workflowBadgeHTML",
-				"slugBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
 				"renderRunCardHTML",
@@ -521,7 +597,7 @@ assert(gotNewQuestion && gotNewQuestion.id === "e3" && gotNewQuestion.data.reaso
 			}
 		})
 
-		t.Run("renderStepProgressHTML and renderRunCardHTML render project in header and linked colored step dots", func(t *testing.T) {
+		t.Run("renderStepProgressHTML and renderRunCardHTML render title first, project and workflow badges, and linked colored step dots", func(t *testing.T) {
 			nodePath, err := exec.LookPath("node")
 			if err != nil {
 				t.Skip("node not found in PATH; skipping JS execution check")
@@ -529,10 +605,8 @@ assert(gotNewQuestion && gotNewQuestion.id === "e3" && gotNewQuestion.data.reaso
 			var fnSources []string
 			for _, fnName := range []string{
 				"escapeHTML",
-				"shortID",
 				"relativeTime",
 				"workflowBadgeHTML",
-				"slugBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
 				"renderRunCardHTML",
@@ -568,7 +642,7 @@ assert(progressHTML === expectedProgress, "unexpected progressHTML: " + progress
 assert(!progressHTML.includes("step-pill"), "progressHTML should not include .step-pill");
 assert(!progressHTML.includes(">plan<") && !progressHTML.includes(">implement<"), "progressHTML should not render visible step_id text labels");
 
-// 3. renderRunCardHTML header and badges
+// 3. renderRunCardHTML layout: title -> badges (project + workflow) -> foot (steps + rel-time)
 const run = {
   id: "01a21e0c-bd67-7551-929c-f9fdf386a9ed",
   project: "collie",
@@ -581,21 +655,657 @@ const run = {
 const cardHTML = renderRunCardHTML(run);
 assert(!cardHTML.includes('class="badge'), "cardHTML should not include statusBadgeHTML/.badge");
 
-const headMatch = cardHTML.match(/<div class="card-head">([\s\S]*?)<\/div>/);
-assert(headMatch, "card-head not found");
-assert(headMatch[1].includes('<span class="chip">collie</span>'), "card-head should include project chip: " + headMatch[1]);
-assert(headMatch[1].includes('class="cid"'), "card-head should include .cid: " + headMatch[1]);
+// Order: .card-title before .card-badges before .card-foot
+const titleIdx = cardHTML.indexOf('<div class="card-title"');
+const badgesIdx = cardHTML.indexOf('<div class="card-badges">');
+const footIdx = cardHTML.indexOf('<div class="card-foot">');
+assert(titleIdx !== -1 && badgesIdx !== -1 && footIdx !== -1,
+  "expected .card-title, .card-badges, and .card-foot in cardHTML: " + cardHTML);
+assert(titleIdx < badgesIdx && badgesIdx < footIdx,
+  "expected .card-title before .card-badges before .card-foot, got indices " + [titleIdx, badgesIdx, footIdx].join(", "));
 
+// .card-title renders the task title
+const titleMatch = cardHTML.match(/<div class="card-title"[^>]*>([\s\S]*?)<\/div>/);
+assert(titleMatch && titleMatch[1] === "Redesign card",
+  "card-title should render task title: " + cardHTML);
+
+// .card-badges renders project chip and workflow chip
 const badgesMatch = cardHTML.match(/<div class="card-badges">([\s\S]*?)<\/div>/);
 assert(badgesMatch, "card-badges not found");
-assert(!badgesMatch[1].includes('<span class="chip">collie</span>'), "card-badges should not duplicate project chip: " + badgesMatch[1]);
-assert(badgesMatch[1].includes('<span class="chip mono">quick-fix</span>'), "card-badges should include workflow chip: " + badgesMatch[1]);
-assert(badgesMatch[1].includes('class="chip slug"'), "card-badges should include slug chip: " + badgesMatch[1]);
+assert(badgesMatch[1].includes('<span class="chip">collie</span>'),
+  "card-badges should include project chip: " + badgesMatch[1]);
+assert(badgesMatch[1].includes('<span class="chip mono">quick-fix</span>'),
+  "card-badges should include workflow chip: " + badgesMatch[1]);
+
+// .card-foot renders steps graph and .rel-time
+const footMatch = cardHTML.match(/<div class="card-foot">([\s\S]*?)<\/div>\s*<\/article>/);
+assert(footMatch, "card-foot not found: " + cardHTML);
+assert(footMatch[1].includes(expectedProgress),
+  "card-foot should include steps graph: " + footMatch[1]);
+assert(footMatch[1].includes('class="rel-time"'),
+  "card-foot should include .rel-time: " + footMatch[1]);
+
+// cardHTML does not contain .card-head, .cid, run ID text, or .chip.slug / task slug badge
+assert(!cardHTML.includes("card-head"), "cardHTML should not include .card-head: " + cardHTML);
+assert(!cardHTML.includes('class="cid"'), "cardHTML should not include .cid: " + cardHTML);
+assert(!cardHTML.includes("01a21e0c…a9ed") && !cardHTML.includes(">01a21e0c"),
+  "cardHTML should not render run ID text: " + cardHTML);
+assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
+  "cardHTML should not include .chip.slug or task slug badge: " + cardHTML);
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("card redesign JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("handleNewRunInputKeydown submits form on Ctrl+Enter and Cmd+Enter", func(t *testing.T) {
+			fnSource, err := extractJSFunction(body, "handleNewRunInputKeydown")
+			if err != nil {
+				t.Fatalf("extract handleNewRunInputKeydown: %v", err)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := fnSource + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+let submitCount = 0;
+const submitBtn = { disabled: false };
+const form = {
+  requestSubmit() { submitCount++; }
+};
+const document = {
+  getElementById(id) {
+    if (id === "modal-submit-btn") return submitBtn;
+    if (id === "new-run-form") return form;
+    return null;
+  }
+};
+
+function makeEvent(overrides) {
+  let prevented = false;
+  return Object.assign({
+    key: "Enter",
+    ctrlKey: false,
+    metaKey: false,
+    isComposing: false,
+    preventDefault() { prevented = true; },
+    get defaultPrevented() { return prevented; }
+  }, overrides);
+}
+
+// 1. Plain Enter does not submit
+const plainEnter = makeEvent({});
+handleNewRunInputKeydown(plainEnter);
+assert(submitCount === 0 && !plainEnter.defaultPrevented, "plain Enter should not submit");
+
+// 2. Ctrl+Enter submits
+const ctrlEnter = makeEvent({ ctrlKey: true });
+handleNewRunInputKeydown(ctrlEnter);
+assert(submitCount === 1 && ctrlEnter.defaultPrevented, "Ctrl+Enter should submit");
+
+// 3. Cmd+Enter (metaKey) submits
+const cmdEnter = makeEvent({ metaKey: true });
+handleNewRunInputKeydown(cmdEnter);
+assert(submitCount === 2 && cmdEnter.defaultPrevented, "Cmd+Enter should submit");
+
+// 4. IME composition does not submit
+const composingEnter = makeEvent({ ctrlKey: true, isComposing: true });
+handleNewRunInputKeydown(composingEnter);
+assert(submitCount === 2 && !composingEnter.defaultPrevented, "composing Ctrl+Enter should not submit");
+
+// 5. Disabled submit button ignores shortcut
+submitBtn.disabled = true;
+const disabledEnter = makeEvent({ ctrlKey: true });
+handleNewRunInputKeydown(disabledEnter);
+assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit button should not trigger form submit");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("handleNewRunInputKeydown failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("task detail modal renders title in header, delete icon button, top badges, 30-line clamped prompt, click-to-view step details, collapsed events log, and inline event summary", func(t *testing.T) {
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			// Verify static HTML/CSS contracts in body
+			if !strings.Contains(body, `id="drawer-delete-btn" class="danger drawer-delete-btn" aria-label="Delete Run"`) {
+				t.Errorf("expected #drawer-delete-btn to carry aria-label=\"Delete Run\"")
+			}
+			if strings.Contains(body, `>Delete Run</button>`) {
+				t.Errorf("expected #drawer-delete-btn not to use 'Delete Run' button text")
+			}
+			for _, cssWant := range []string{
+				"-webkit-line-clamp: 30;",
+				"overflow-y: auto;",
+				"margin-left: auto;",
+				"margin-left: 0;",
+				"text-transform: lowercase;",
+				"display: inline-block;",
+				"white-space: pre-wrap;",
+			} {
+				if !strings.Contains(body, cssWant) {
+					t.Errorf("expected CSS rule %q in ui.html", cssWant)
+				}
+			}
+			for _, cssUnwanted := range []string{
+				"dag-node-sub",
+				"height: min(92vh, 1080px);",
+				"Event Ledger",
+				"Run Details",
+			} {
+				if strings.Contains(body, cssUnwanted) {
+					t.Errorf("expected %q to be removed from ui.html", cssUnwanted)
+				}
+			}
+
+			var fnSources []string
+			for _, fnName := range []string{
+				"escapeHTML",
+				"formatTimestamp",
+				"stateIconSVG",
+				"statusBadgeHTML",
+				"workflowBadgeHTML",
+				"slugBadgeHTML",
+				"displayTaskTitle",
+				"renderDrawerTopBadgesHTML",
+				"renderTaskPromptHTML",
+				"renderDAGRowHTML",
+				"renderSelectedStepDetailHTML",
+				"toggleSelectedStep",
+				"findLatestNeedsUserEvent",
+				"formatEventDataBadges",
+				"renderDrawer",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const longPromptLines = [];
+for (let i = 1; i <= 40; i++) {
+  longPromptLines.push("Line " + i + " of the task prompt");
+}
+const longPrompt = longPromptLines.join("\n");
+
+const run = {
+  id: "01a21e0c-bd67-7551-929c-f9fdf386a9ed",
+  project: "collie",
+  workflow: "quick-fix",
+  status: "succeeded",
+  base_commit: "abc1234",
+  created_at: "2026-10-30T12:00:00Z",
+  completed_at: "2026-10-30T12:05:00Z",
+  task: {
+    title: "Improve task detail modal",
+    slug: "Improve-Task-Detail-Modal",
+    input: longPrompt
+  },
+  steps: [
+    { step_id: "plan", status: "succeeded", attempts: 1, result_summary: "Planned all 5 UI tasks" },
+    { step_id: "implement", status: "failed", attempts: 2, error: "build failed" },
+    { step_id: "verify", status: "pending", attempts: 0 }
+  ]
+};
+
+const events = [
+  {
+    id: "ev-1",
+    type: "step_reported",
+    created_at: "2026-10-30T12:04:00Z",
+    data: { step: "plan", status: "succeeded", summary: "Line 1 summary\nLine 2 summary" }
+  }
+];
+
+const state = {
+  runs: [run],
+  eventsByRun: { [run.id]: events },
+  selectedRunId: run.id,
+  lastDrawerSig: "",
+  openDetailsKeys: new Set(),
+  selectedStepByRun: {}
+};
+
+const elements = {
+  "drawer": { hidden: true },
+  "drawer-title": { textContent: "", title: "" },
+  "drawer-cancel-btn": { hidden: false },
+  "drawer-delete-btn": { hidden: true },
+  "drawer-body": {
+    innerHTML: "",
+    scrollTop: 0,
+    querySelectorAll() { return []; }
+  },
+  "waiting-answer-input": null,
+  "waiting-answer-form": null,
+  "drawer-task-box": null,
+  "task-prompt-toggle": null
+};
+
+const document = {
+  activeElement: null,
+  getElementById(id) {
+    return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
+  }
+};
+
+// Initial render
+renderDrawer();
+
+// Task 1: Title in modal header, Delete button visible for settled run, top badges in body
+assert(elements["drawer"].hidden === false, "drawer should be visible");
+assert(elements["drawer-title"].textContent === "Improve task detail modal",
+  "drawer-title should show task title, got: " + elements["drawer-title"].textContent);
+assert(elements["drawer-delete-btn"].hidden === false, "delete button should be visible for succeeded run");
+assert(elements["drawer-cancel-btn"].hidden === true, "cancel button should be hidden for succeeded run");
+
+const bodyHTML = elements["drawer-body"].innerHTML;
+assert(bodyHTML.startsWith("\n      <div class=\"drawer-top-badges\">"),
+  "drawer-body should start with .drawer-top-badges: " + bodyHTML.slice(0, 160));
+const topBadgesEnd = bodyHTML.indexOf("</div>");
+const topBadgesSection = bodyHTML.slice(0, topBadgesEnd + 6);
+assert(topBadgesSection.includes("<span class=\"chip\">collie</span>"),
+  "top badges should include project badge: " + topBadgesSection);
+assert(topBadgesSection.includes("<span class=\"chip mono\">quick-fix</span>"),
+  "top badges should include workflow badge: " + topBadgesSection);
+assert(topBadgesSection.includes("class=\"chip slug\"") && topBadgesSection.includes(">improve-task-detail-modal<"),
+  "top badges should include lowercase task slug badge: " + topBadgesSection);
+assert(topBadgesSection.includes("id=\"drawer-run-id\"") && topBadgesSection.includes("data-copy=\"01a21e0c-bd67-7551-929c-f9fdf386a9ed\"") && topBadgesSection.includes(">01a21e0c</span>"),
+  "top badges should show first UUID segment and copy full UUID on click: " + topBadgesSection);
+assert(topBadgesSection.includes("id=\"drawer-status-badge\""), "top badges should include status badge");
+const projPos = topBadgesSection.indexOf("<span class=\"chip\">collie</span>");
+const wfPos = topBadgesSection.indexOf("<span class=\"chip mono\">quick-fix</span>");
+const slugPos = topBadgesSection.indexOf("class=\"chip slug\"");
+const uuidPos = topBadgesSection.indexOf("id=\"drawer-run-id\"");
+const statusPos = topBadgesSection.indexOf("id=\"drawer-status-badge\"");
+assert(projPos < wfPos && wfPos < slugPos && slugPos < uuidPos && uuidPos < statusPos,
+  "expected badge order: project, workflow, slug, short UUID, status");
+
+// No 'Task' section title or 'Run details & metadata' section
+assert(!bodyHTML.includes("<span>Task</span>"), "drawer-body must not include Task heading");
+assert(!bodyHTML.includes("Run Details"), "drawer-body must not include Run Details & Metadata section");
+assert(!bodyHTML.includes("meta-grid"), "drawer-body must not include .meta-grid");
+
+// Task 2: 30-line clamped prompt + Show all button toggle persisted via openDetailsKeys
+assert(bodyHTML.includes("id=\"drawer-task-box\" class=\"task-box clamped\""),
+  "long prompt should render with .task-box.clamped by default");
+assert(bodyHTML.includes("id=\"task-prompt-toggle\"") && bodyHTML.includes(">Show all</button>"),
+  "long prompt (>30 lines) should show 'Show all' button");
+assert(!bodyHTML.includes("id=\"task-prompt-toggle\" class=\"task-prompt-toggle\" data-prompt-key=\"" + run.id + ":prompt\" aria-expanded=\"false\" hidden"),
+  "Show all button should not be hidden when prompt has >30 lines");
+
+// Simulate clicking 'Show all' (persisted in state.openDetailsKeys)
+state.openDetailsKeys.add(run.id + ":prompt");
+state.lastDrawerSig = "";
+renderDrawer();
+const expandedBodyHTML = elements["drawer-body"].innerHTML;
+assert(expandedBodyHTML.includes("id=\"drawer-task-box\" class=\"task-box expanded\""),
+  "expanded prompt should render with .task-box.expanded");
+assert(expandedBodyHTML.includes(">Show less</button>"),
+  "expanded prompt toggle button should say 'Show less'");
+
+// Short prompt should hide 'Show all' button
+const shortPromptHTML = renderTaskPromptHTML({ id: "run-short", task: { input: "Short 1-line prompt" } });
+assert(shortPromptHTML.includes("class=\"task-box clamped\"") && shortPromptHTML.includes("hidden>Show all</button>"),
+  "short prompt should be clamped and hide Show all button: " + shortPromptHTML);
+
+// Task 3: DAG nodes without prompt/sub text; step details only shown on click, one at a time
+assert(!bodyHTML.includes("dag-node-sub"), "DAG nodes must not include .dag-node-sub");
+assert(!bodyHTML.includes("Planned all 5 UI tasks"), "Step result summary must not be shown when no step is selected");
+assert(!bodyHTML.includes("build failed"), "Step error must not be shown when no step is selected");
+assert(!bodyHTML.includes("step-detail-card"), "No .step-detail-card should be rendered when selectedStepByRun is null");
+assert(bodyHTML.includes("role=\"button\" tabindex=\"0\" aria-pressed=\"false\" data-step-id=\"plan\""),
+  "DAG step nodes should be keyboard-accessible buttons");
+
+// Select step 'plan'
+toggleSelectedStep(run.id, "plan");
+const planSelectedHTML = elements["drawer-body"].innerHTML;
+assert(state.selectedStepByRun[run.id] === "plan", "selectedStepByRun should be 'plan'");
+assert((planSelectedHTML.match(/class="step-detail-card/g) || []).length === 1,
+  "exactly one step detail card should render when a step is selected");
+assert(planSelectedHTML.includes("data-step-detail=\"plan\"") && planSelectedHTML.includes("<pre>Planned all 5 UI tasks</pre>"),
+  "selected step 'plan' should display its result summary");
+assert(!planSelectedHTML.includes("build failed"),
+  "unselected step 'implement' error must not be shown");
+
+// Select step 'implement' -> replaces 'plan' detail card
+toggleSelectedStep(run.id, "implement");
+const implSelectedHTML = elements["drawer-body"].innerHTML;
+assert(state.selectedStepByRun[run.id] === "implement", "selectedStepByRun should switch to 'implement'");
+assert((implSelectedHTML.match(/class="step-detail-card/g) || []).length === 1,
+  "still exactly one step detail card should render");
+assert(implSelectedHTML.includes("data-step-detail=\"implement\"") && implSelectedHTML.includes("class=\"step-error-box\">build failed</div>"),
+  "selected step 'implement' should display its error box");
+assert(!implSelectedHTML.includes("Planned all 5 UI tasks"),
+  "previous step 'plan' summary must not be shown");
+
+// Select step 'verify' (neither error nor result_summary) -> shows faint status note
+toggleSelectedStep(run.id, "verify");
+const verifySelectedHTML = elements["drawer-body"].innerHTML;
+assert(verifySelectedHTML.includes("class=\"step-status-note\""),
+  "step without error or summary should render .step-status-note: " + verifySelectedHTML);
+
+// Click 'verify' again -> deselects
+toggleSelectedStep(run.id, "verify");
+assert(state.selectedStepByRun[run.id] === null, "clicking selected step again should deselect to null");
+assert(!elements["drawer-body"].innerHTML.includes("step-detail-card"),
+  "no step detail card should render after deselection");
+
+// Task 4: Events log wrapped in <details> collapsed by default, preserved via openDetailsKeys, and inline summary key/value
+assert(bodyHTML.includes("<span class=\"ledger-summary-title\">Events log</span>"),
+  "Events log heading should be rendered");
+const defaultLedgerMatch = bodyHTML.match(/<details class="ledger-details" data-detail-key="[^"]+:ledger"([^>]*)>/);
+assert(defaultLedgerMatch, "Events log should be wrapped in <details class=\"ledger-details\">");
+assert(!defaultLedgerMatch[1].includes("open"),
+  "Events log <details> must default to collapsed (no open attribute), got: " + defaultLedgerMatch[0]);
+
+// Opening events log persists across render via state.openDetailsKeys
+state.openDetailsKeys.add(run.id + ":ledger");
+state.lastDrawerSig = "";
+renderDrawer();
+const openLedgerMatch = elements["drawer-body"].innerHTML.match(/<details class="ledger-details" data-detail-key="[^"]+:ledger"([^>]*)>/);
+assert(openLedgerMatch && openLedgerMatch[1].includes("open"),
+  "Events log <details> should preserve open state from state.openDetailsKeys");
+
+// Verify formatEventDataBadges renders inline summary: key + value
+const badgeHTML = formatEventDataBadges(events[0]);
+assert(badgeHTML.includes("<span class=\"json-badge\"><span class=\"json-key\">summary:</span><span class=\"json-val\">Line 1 summary\nLine 2 summary</span></span>"),
+  "summary badge should render inline .json-key and .json-val: " + badgeHTML);
+
+// Waiting for user inline rendering (no 'Waiting for you' card/head/door/step chrome)
+const waitingRun = Object.assign({}, run, {
+  id: "01a21e0c-bd67-7551-929c-waiting00001",
+  status: "waiting_for_user",
+  metadata: { role: "coordinator" }
+});
+const waitingEvents = [
+  {
+    id: "ev-wait-1",
+    type: "run_needs_user",
+    created_at: "2026-10-30T12:06:00Z",
+    data: { reason: "Which approach should we take?", step: "implement", door: "manager" }
+  }
+];
+state.runs = [waitingRun];
+state.eventsByRun[waitingRun.id] = waitingEvents;
+state.selectedRunId = waitingRun.id;
+state.lastDrawerSig = "";
+renderDrawer();
+const waitingBodyHTML = elements["drawer-body"].innerHTML;
+assert(waitingBodyHTML.includes("Which approach should we take?"),
+  "waiting drawer should include the question text: " + waitingBodyHTML);
+assert(waitingBodyHTML.includes("id=\"waiting-answer-form\""),
+  "waiting drawer should include waiting-answer-form");
+assert(waitingBodyHTML.includes("id=\"waiting-answer-input\""),
+  "waiting drawer should include waiting-answer-input");
+assert(waitingBodyHTML.includes("id=\"waiting-send-btn\"") && waitingBodyHTML.includes(">Send Answer</button>"),
+  "waiting drawer should include waiting-send-btn");
+assert(!waitingBodyHTML.includes("id=\"waiting-resume-btn\""),
+  "run_needs_user drawer should not include waiting-resume-btn");
+for (const forbidden of ["Waiting for you", "waiting-card", "waiting-head", "waiting-title", "door-badge", "door: manager", "step: implement"]) {
+  assert(!waitingBodyHTML.includes(forbidden),
+    "waiting drawer should not contain " + JSON.stringify(forbidden) + ": " + waitingBodyHTML.split("<details class=\"ledger-details\"")[0]);
+}
+
+// run_recovered variant renders waiting-resume-btn alongside question, input, and Send Answer button
+const recoveredEvents = [
+  {
+    id: "ev-rec-1",
+    type: "run_recovered",
+    created_at: "2026-10-30T12:07:00Z",
+    data: { reason: "restart_interrupted" }
+  }
+];
+state.eventsByRun[waitingRun.id] = recoveredEvents;
+state.lastDrawerSig = "";
+renderDrawer();
+const recoveredBodyHTML = elements["drawer-body"].innerHTML;
+assert(recoveredBodyHTML.includes("Run interrupted by service restart (restart_interrupted). Send an answer to resume the coordinator."),
+  "recovered drawer should render recovery reason message: " + recoveredBodyHTML);
+assert(recoveredBodyHTML.includes("id=\"waiting-resume-btn\"") && recoveredBodyHTML.includes(">Resume Run</button>"),
+  "recovered drawer should render waiting-resume-btn");
+assert(recoveredBodyHTML.includes("id=\"waiting-send-btn\""),
+  "recovered drawer should render waiting-send-btn");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("task detail modal JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("theme toggle defaults to dark, persists in localStorage, and updates data-theme and color-scheme meta", func(t *testing.T) {
+			headEnd := strings.Index(body, "</head>")
+			styleStart := strings.Index(body, "<style>")
+			earlyScriptIdx := strings.Index(body, `localStorage.getItem("collie.theme")`)
+			if headEnd < 0 || styleStart < 0 || earlyScriptIdx < 0 || earlyScriptIdx > styleStart || earlyScriptIdx > headEnd {
+				t.Errorf("expected early theme initialization script in <head> before <style>")
+			}
+
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			var fnSources []string
+			for _, fnName := range []string{
+				"loadStoredTheme",
+				"saveStoredTheme",
+				"applyTheme",
+				"toggleTheme",
+				"loadDesktopNotifPref",
+				"saveDesktopNotifPref",
+				"updateDesktopNotifButton",
+				"getEnabledSettingsItems",
+				"isSettingsMenuOpen",
+				"openSettingsMenu",
+				"closeSettingsMenu",
+				"toggleSettingsMenu",
+				"handleSettingsMenuKeydown",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := `const THEME_STORAGE_KEY = "collie.theme";` + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const storage = new Map();
+const localStorage = {
+  getItem(k) { return storage.has(k) ? storage.get(k) : null; },
+  setItem(k, v) { storage.set(k, String(v)); }
+};
+
+let window = {};
+const docAttrs = new Map([["data-theme", "dark"]]);
+const metaAttrs = new Map([["content", "dark"]]);
+
+const makeElement = (id, initialHidden = false) => {
+  const attrs = new Map();
+  const classes = new Set();
+  const el = {
+    id,
+    title: "",
+    textContent: "",
+    hidden: initialHidden,
+    disabled: false,
+    classList: {
+      add(c) { classes.add(c); },
+      remove(c) { classes.delete(c); },
+      contains(c) { return classes.has(c); }
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    focus() { document.activeElement = el; }
+  };
+  return el;
+};
+
+const settingsBtn = makeElement("settings-btn", false);
+settingsBtn.setAttribute("aria-expanded", "false");
+const settingsDropdown = makeElement("settings-dropdown", true);
+const notifBtn = makeElement("desktop-notif-btn", true);
+const notifText = makeElement("desktop-notif-text", false);
+const themeBtn = makeElement("theme-toggle-btn", false);
+const themeText = makeElement("theme-toggle-text", false);
+
+const elements = {
+  "settings-btn": settingsBtn,
+  "settings-dropdown": settingsDropdown,
+  "desktop-notif-btn": notifBtn,
+  "desktop-notif-text": notifText,
+  "theme-toggle-btn": themeBtn,
+  "theme-toggle-text": themeText
+};
+
+const document = {
+  activeElement: null,
+  documentElement: {
+    setAttribute(k, v) { docAttrs.set(k, String(v)); },
+    getAttribute(k) { return docAttrs.get(k) || null; }
+  },
+  querySelector(sel) {
+    if (sel === 'meta[name="color-scheme"]') {
+      return {
+        setAttribute(k, v) { metaAttrs.set(k, String(v)); },
+        getAttribute(k) { return metaAttrs.get(k) || null; }
+      };
+    }
+    return null;
+  },
+  getElementById(id) {
+    return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
+  }
+};
+
+const state = {
+  theme: loadStoredTheme(),
+  desktopNotifEnabled: loadDesktopNotifPref()
+};
+assert(state.theme === "dark", "default theme should be dark, got " + state.theme);
+applyTheme(state.theme);
+assert(docAttrs.get("data-theme") === "dark", "data-theme should be dark");
+assert(metaAttrs.get("content") === "dark", "color-scheme meta should be dark");
+assert(themeText.textContent === "Dark", "theme item value in dark mode should show current state Dark, got " + themeText.textContent);
+assert(themeBtn.getAttribute("aria-pressed") === "false", "aria-pressed should be false in dark theme");
+
+// Toggle to light
+toggleTheme();
+assert(state.theme === "light", "toggled theme should be light");
+assert(localStorage.getItem("collie.theme") === "light", "localStorage should persist light");
+assert(docAttrs.get("data-theme") === "light", "data-theme should update to light");
+assert(metaAttrs.get("content") === "light", "color-scheme meta should update to light");
+assert(themeBtn.getAttribute("aria-pressed") === "true", "aria-pressed should be true in light theme");
+assert(themeText.textContent === "Light", "theme item value in light mode should show current state Light, got " + themeText.textContent);
+
+// Reloading from localStorage preserves light
+assert(loadStoredTheme() === "light", "loadStoredTheme should read persisted light theme");
+
+// Toggle back to dark
+toggleTheme();
+assert(state.theme === "dark", "second toggle should return to dark");
+assert(localStorage.getItem("collie.theme") === "dark", "localStorage should persist dark");
+assert(docAttrs.get("data-theme") === "dark", "data-theme should return to dark");
+assert(metaAttrs.get("content") === "dark", "color-scheme meta should return to dark");
+assert(themeText.textContent === "Dark", "theme item value should return to Dark");
+
+// Alerts states
+// 1. Notification unsupported -> hidden
+delete window.Notification;
+updateDesktopNotifButton();
+assert(notifBtn.hidden === true, "desktop-notif-btn should be hidden when Notification API is unsupported");
+
+// 2. permission = "default" -> "Enable Alerts", enabled
+let Notification = { permission: "default" };
+window.Notification = Notification;
+updateDesktopNotifButton();
+assert(notifBtn.hidden === false, "desktop-notif-btn should be visible when Notification API is supported");
+assert(notifBtn.disabled === false, "desktop-notif-btn should be enabled when permission is default");
+assert(notifText.textContent === "Enable Alerts", "default permission should render 'Enable Alerts', got " + notifText.textContent);
+assert(!notifBtn.classList.contains("active"), "default permission should not have active class");
+
+// 3. permission = "granted" + enabled -> "Alerts On", active
+Notification.permission = "granted";
+state.desktopNotifEnabled = true;
+updateDesktopNotifButton();
+assert(notifBtn.disabled === false, "desktop-notif-btn should be enabled when permission is granted");
+assert(notifText.textContent === "Alerts On", "granted+enabled should render 'Alerts On', got " + notifText.textContent);
+assert(notifBtn.classList.contains("active"), "granted+enabled should have active class");
+
+// 4. permission = "granted" + disabled -> "Alerts Off", not active
+state.desktopNotifEnabled = false;
+updateDesktopNotifButton();
+assert(notifBtn.disabled === false, "desktop-notif-btn should be enabled when permission is granted and muted");
+assert(notifText.textContent === "Alerts Off", "granted+disabled should render 'Alerts Off', got " + notifText.textContent);
+assert(!notifBtn.classList.contains("active"), "granted+disabled should not have active class");
+
+// 5. permission = "denied" -> "Alerts Blocked", disabled
+Notification.permission = "denied";
+updateDesktopNotifButton();
+assert(notifBtn.hidden === false, "desktop-notif-btn should remain visible when permission is denied");
+assert(notifBtn.disabled === true, "desktop-notif-btn should be disabled when permission is denied");
+assert(notifText.textContent === "Alerts Blocked", "denied permission should render 'Alerts Blocked', got " + notifText.textContent);
+assert(!notifBtn.classList.contains("active"), "denied permission should not have active class");
+
+// Dropdown open/close, aria-expanded, focus first enabled item, Arrow keys, Escape focus return
+// With permission = "denied", notifBtn is disabled so first enabled item is themeBtn
+assert(!isSettingsMenuOpen(), "dropdown should start closed");
+assert(settingsBtn.getAttribute("aria-expanded") === "false", "aria-expanded should start false");
+toggleSettingsMenu();
+assert(isSettingsMenuOpen(), "toggleSettingsMenu should open dropdown");
+assert(settingsDropdown.hidden === false, "settingsDropdown.hidden should be false when open");
+assert(settingsBtn.getAttribute("aria-expanded") === "true", "aria-expanded should be true when open");
+assert(document.activeElement === themeBtn, "opening menu with alerts disabled should focus themeBtn");
+
+// Close via toggleSettingsMenu
+toggleSettingsMenu();
+assert(!isSettingsMenuOpen() && settingsDropdown.hidden === true, "second toggleSettingsMenu should close dropdown");
+assert(settingsBtn.getAttribute("aria-expanded") === "false", "aria-expanded should be false when closed");
+
+// With permission = "default", both items are enabled -> open focuses notifBtn, ArrowDown/ArrowUp cycle
+Notification.permission = "default";
+openSettingsMenu();
+assert(document.activeElement === notifBtn, "opening menu with alerts enabled should focus first enabled item (notifBtn)");
+
+let downPrevented = false;
+handleSettingsMenuKeydown({ key: "ArrowDown", preventDefault() { downPrevented = true; } });
+assert(downPrevented && document.activeElement === themeBtn, "ArrowDown should move focus to themeBtn");
+
+handleSettingsMenuKeydown({ key: "ArrowDown", preventDefault() {} });
+assert(document.activeElement === notifBtn, "ArrowDown should wrap focus around to notifBtn");
+
+let upPrevented = false;
+handleSettingsMenuKeydown({ key: "ArrowUp", preventDefault() { upPrevented = true; } });
+assert(upPrevented && document.activeElement === themeBtn, "ArrowUp should cycle focus to themeBtn");
+
+// Escape closes menu, calls preventDefault, and returns focus to settings-btn
+let escPrevented = false;
+handleSettingsMenuKeydown({ key: "Escape", preventDefault() { escPrevented = true; } });
+assert(escPrevented, "Escape in settings menu should call preventDefault");
+assert(!isSettingsMenuOpen() && settingsDropdown.hidden === true, "Escape should close dropdown");
+assert(settingsBtn.getAttribute("aria-expanded") === "false", "Escape should set aria-expanded=false");
+assert(document.activeElement === settingsBtn, "Escape should return focus to settings-btn");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("theme toggle JS check failed: %v\n%s", err, string(out))
 			}
 		})
 

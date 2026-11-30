@@ -62,6 +62,9 @@ func TestDeriveRuntimePaths(t *testing.T) {
 	if paths.database != filepath.Join("/data", "collie", "collie.db") || paths.worktrees != filepath.Join("/data", "collie", "worktrees") {
 		t.Errorf("data files = %q, %q, want under /data/collie", paths.database, paths.worktrees)
 	}
+	if paths.uiAddr != "0.0.0.0:8765" {
+		t.Errorf("uiAddr = %q, want 0.0.0.0:8765", paths.uiAddr)
+	}
 }
 
 // TestClientOverUnixSocket runs the real API adapter over a Unix socket and
@@ -537,71 +540,44 @@ func TestRunDeleteCommand(t *testing.T) {
 	})
 }
 
-func TestRunUICommand(t *testing.T) {
-	t.Run("fails cleanly when the socket is down", func(t *testing.T) {
-		paths := runtimePaths{socket: filepath.Join(t.TempDir(), "missing.sock")}
-		err := runUICommandWithContext(context.Background(), paths, nil)
-		if err == nil || !strings.Contains(err.Error(), "service did not answer on the socket") {
-			t.Fatalf("runUICommandWithContext() error = %v, want socket error", err)
+func TestEmbeddedUIServer(t *testing.T) {
+	t.Run("dispatch rejects removed ui command", func(t *testing.T) {
+		err := dispatch([]string{"ui"})
+		if err == nil || !strings.Contains(err.Error(), `unknown command "ui"`) {
+			t.Fatalf("dispatch(ui) error = %v, want unknown command error", err)
 		}
 	})
 
-	t.Run("proxies GET / and /v1/* over TCP to the Unix socket and shuts down cleanly on context cancellation", func(t *testing.T) {
-		socket := filepath.Join(t.TempDir(), "collie.sock")
-		listener, err := net.Listen("unix", socket)
-		if err != nil {
-			t.Fatalf("listen on socket: %v", err)
+	t.Run("startService serves GET / and GET /v1/runs over TCP and shuts down cleanly on Stop", func(t *testing.T) {
+		root := t.TempDir()
+		paths := deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
+		paths.uiAddr = "127.0.0.1:0"
+
+		if err := os.MkdirAll(paths.workflowsDir, 0o755); err != nil {
+			t.Fatalf("create workflows dir: %v", err)
+		}
+		projectDir := filepath.Join(root, "project")
+		if err := os.MkdirAll(projectDir, 0o755); err != nil {
+			t.Fatalf("create project dir: %v", err)
+		}
+		configYAML := fmt.Sprintf("version: 1\nprojects:\n  collie:\n    path: %q\n", projectDir)
+		if err := os.WriteFile(paths.configPath, []byte(configYAML), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
 		}
 
-		run1 := domain.TaskRun{
-			ID:       "run-ui-1",
-			Project:  "collie",
-			Status:   domain.RunRunning,
-			Workflow: domain.WorkflowSnapshot{Name: "quick-fix"},
-			Task:     domain.Task{ID: "task-1", Input: "Build the UI"},
+		handle, err := startService(paths)
+		if err != nil {
+			t.Fatalf("startService: %v", err)
 		}
-		runs := &fakeRuns{
-			runs: map[string]domain.TaskRun{"run-ui-1": run1},
-			list: []domain.TaskRun{run1},
-		}
-		projects := domain.Config{
-			Version: 1,
-			Projects: map[string]domain.Project{
-				"collie": {Name: "collie", Path: "/project"},
-			},
-		}
-		api := httpapi.New(&fakeSubmitter{run: run1}, runs, &fakeWorkflows{}, projects, nil, nil)
-		go api.Serve(listener)
+		stopped := false
 		t.Cleanup(func() {
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			api.Shutdown(shutdownCtx)
+			if !stopped {
+				handle.Stop()
+			}
 		})
 
-		waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
-		addrCh := make(chan string, 1)
-		done := make(chan error, 1)
-		go func() {
-			done <- runUICommandWithContext(ctx, runtimePaths{socket: socket}, []string{"--addr", "127.0.0.1:0"}, func(boundAddr string) {
-				addrCh <- boundAddr
-			})
-		}()
-
-		var addr string
-		select {
-		case addr = <-addrCh:
-		case err := <-done:
-			t.Fatalf("runUICommandWithContext exited before listening: %v", err)
-		case <-time.After(2 * time.Second):
-			t.Fatal("runUICommandWithContext did not start listening in time")
-		}
-
 		client := &http.Client{Timeout: 2 * time.Second}
-		baseURL := "http://" + addr
+		baseURL := "http://" + handle.uiAddr
 
 		if err := waitUntil(func() bool {
 			resp, err := client.Get(baseURL + "/v1/health")
@@ -612,7 +588,7 @@ func TestRunUICommand(t *testing.T) {
 			resp.Body.Close()
 			return resp.StatusCode == http.StatusOK
 		}, 2*time.Second); err != nil {
-			t.Fatalf("UI proxy did not become ready on %s: %v", baseURL, err)
+			t.Fatalf("UI server did not become ready on %s: %v", baseURL, err)
 		}
 
 		// Verify GET / serves the embedded HTML UI.
@@ -635,7 +611,7 @@ func TestRunUICommand(t *testing.T) {
 			t.Errorf("GET / body missing <title>Collie</title>")
 		}
 
-		// Verify GET /v1/runs proxies JSON from the Unix socket API.
+		// Verify GET /v1/runs serves JSON over TCP.
 		runsResp, err := client.Get(baseURL + "/v1/runs")
 		if err != nil {
 			t.Fatalf("GET /v1/runs: %v", err)
@@ -648,20 +624,75 @@ func TestRunUICommand(t *testing.T) {
 		if runsResp.StatusCode != http.StatusOK {
 			t.Fatalf("GET /v1/runs status = %d, want 200", runsResp.StatusCode)
 		}
-		if !strings.Contains(string(runsBody), `"id": "run-ui-1"`) {
-			t.Errorf("GET /v1/runs body = %s, want run-ui-1", string(runsBody))
+		if strings.TrimSpace(string(runsBody)) != "[]" {
+			t.Errorf("GET /v1/runs body = %s, want []", string(runsBody))
 		}
 
-		// Cancel context and verify clean shutdown.
+		// Stop the service and verify the TCP listener closes cleanly.
 		client.CloseIdleConnections()
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("runUICommandWithContext returned error on shutdown: %v", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("runUICommandWithContext did not shut down in time")
+		if err := handle.Stop(); err != nil {
+			t.Fatalf("handle.Stop(): %v", err)
+		}
+		stopped = true
+		if tcpResponsive(handle.uiAddr) {
+			t.Errorf("UI TCP listener %s is still responsive after Stop()", handle.uiAddr)
+		}
+	})
+
+	t.Run("startService fails and cleans up Unix socket when UI TCP port is already in use", func(t *testing.T) {
+		occupied, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("occupy TCP port: %v", err)
+		}
+		defer occupied.Close()
+
+		root := t.TempDir()
+		paths := deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
+		paths.uiAddr = occupied.Addr().String()
+
+		if err := os.MkdirAll(paths.workflowsDir, 0o755); err != nil {
+			t.Fatalf("create workflows dir: %v", err)
+		}
+		projectDir := filepath.Join(root, "project")
+		if err := os.MkdirAll(projectDir, 0o755); err != nil {
+			t.Fatalf("create project dir: %v", err)
+		}
+		configYAML := fmt.Sprintf("version: 1\nprojects:\n  collie:\n    path: %q\n", projectDir)
+		if err := os.WriteFile(paths.configPath, []byte(configYAML), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+
+		handle, err := startService(paths)
+		if err == nil {
+			handle.Stop()
+			t.Fatal("startService() error = nil, want bind conflict error")
+		}
+		if !strings.Contains(err.Error(), "listen on UI address") {
+			t.Errorf("startService() error = %q, want mention of 'listen on UI address'", err.Error())
+		}
+		if _, statErr := os.Stat(paths.socket); !os.IsNotExist(statErr) {
+			t.Errorf("socket file %s still exists after failed startService (stat err = %v)", paths.socket, statErr)
+		}
+	})
+
+	t.Run("tcpResponsive handles wildcard 0.0.0.0 host and closed port", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen tcp: %v", err)
+		}
+		_, port, err := net.SplitHostPort(ln.Addr().String())
+		if err != nil {
+			ln.Close()
+			t.Fatalf("split host port: %v", err)
+		}
+		wildcardAddr := net.JoinHostPort("0.0.0.0", port)
+		if !tcpResponsive(wildcardAddr) {
+			ln.Close()
+			t.Fatalf("tcpResponsive(%q) = false while listener is active, want true", wildcardAddr)
+		}
+		ln.Close()
+		if tcpResponsive(wildcardAddr) {
+			t.Errorf("tcpResponsive(%q) = true after listener closed, want false", wildcardAddr)
 		}
 	})
 }

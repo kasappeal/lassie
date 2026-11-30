@@ -1,0 +1,85 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"github.com/kasappeal/Collie/internal/domain"
+)
+
+// ExecLifecycleHookRunner runs setup_script and teardown_script as OS child
+// processes with the run's COLLIE_* environment variables.
+type ExecLifecycleHookRunner struct{}
+
+func (ExecLifecycleHookRunner) RunHook(ctx context.Context, scriptPath, workDir string, env LifecycleHookEnv) error {
+	cmd := exec.CommandContext(ctx, scriptPath)
+	if workDir != "" {
+		if info, err := os.Stat(workDir); err == nil && info.IsDir() {
+			cmd.Dir = workDir
+		} else if info, err := os.Stat(env.ProjectPath); err == nil && info.IsDir() {
+			cmd.Dir = env.ProjectPath
+		}
+	}
+	cmd.Env = append(os.Environ(),
+		"COLLIE_RUN_ID="+env.RunID,
+		"COLLIE_PROJECT="+env.Project,
+		"COLLIE_PROJECT_PATH="+env.ProjectPath,
+		"COLLIE_RUN_DIR="+env.RunDir,
+	)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		trimmed := bytes.TrimSpace(output)
+		if len(trimmed) > 0 {
+			return fmt.Errorf("%s: %w: %s", scriptPath, err, trimmed)
+		}
+		return fmt.Errorf("%s: %w", scriptPath, err)
+	}
+	return nil
+}
+
+func resolveRunDir(projects domain.Config, worktreesDir string, run domain.TaskRun) (domain.Project, string, error) {
+	project, ok := projects.Projects[run.Project]
+	if !ok {
+		return domain.Project{}, "", fmt.Errorf("%w: %q", ErrProjectNotFound, run.Project)
+	}
+	if run.BaseCommit != "" && worktreesDir != "" {
+		return project, filepath.Join(worktreesDir, run.ID), nil
+	}
+	return project, project.Path, nil
+}
+
+func runSetupHook(ctx context.Context, runner LifecycleHookRunner, projects domain.Config, run domain.TaskRun, runDir string) error {
+	if runner == nil {
+		return nil
+	}
+	project, ok := projects.Projects[run.Project]
+	if !ok || project.SetupScript == "" {
+		return nil
+	}
+	return runner.RunHook(ctx, project.SetupScript, runDir, LifecycleHookEnv{
+		RunID:       run.ID,
+		Project:     run.Project,
+		ProjectPath: project.Path,
+		RunDir:      runDir,
+	})
+}
+
+func runTeardownHook(ctx context.Context, runner LifecycleHookRunner, projects domain.Config, worktreesDir string, run domain.TaskRun) error {
+	if runner == nil {
+		return nil
+	}
+	project, runDir, err := resolveRunDir(projects, worktreesDir, run)
+	if err != nil || project.TeardownScript == "" {
+		return nil
+	}
+	return runner.RunHook(ctx, project.TeardownScript, runDir, LifecycleHookEnv{
+		RunID:       run.ID,
+		Project:     run.Project,
+		ProjectPath: project.Path,
+		RunDir:      runDir,
+	})
+}
