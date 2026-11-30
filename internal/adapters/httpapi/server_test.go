@@ -387,6 +387,10 @@ func TestServerRoutes(t *testing.T) {
 			"handleNewRunInputKeydown",
 			`aria-label="Delete Run"`,
 			`id="drawer-delete-btn"`,
+			`[data-theme="light"]`,
+			`id="theme-toggle-btn"`,
+			`collie.theme`,
+			`meta[name="color-scheme"]`,
 			"Queued",
 			"Running",
 			"Waiting for user",
@@ -426,6 +430,7 @@ func TestServerRoutes(t *testing.T) {
 			`id="sync-indicator"`,
 			`id="project-filter"`,
 			`id="search-input"`,
+			`id="theme-toggle-btn"`,
 			`id="new-run-btn"`,
 		}
 		prevIdx := -1
@@ -978,6 +983,112 @@ assert(badgeHTML.includes("<span class=\"json-badge\"><span class=\"json-key\">s
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("task detail modal JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("theme toggle defaults to dark, persists in localStorage, and updates data-theme and color-scheme meta", func(t *testing.T) {
+			headEnd := strings.Index(body, "</head>")
+			styleStart := strings.Index(body, "<style>")
+			earlyScriptIdx := strings.Index(body, `localStorage.getItem("collie.theme")`)
+			if headEnd < 0 || styleStart < 0 || earlyScriptIdx < 0 || earlyScriptIdx > styleStart || earlyScriptIdx > headEnd {
+				t.Errorf("expected early theme initialization script in <head> before <style>")
+			}
+
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			var fnSources []string
+			for _, fnName := range []string{
+				"loadStoredTheme",
+				"saveStoredTheme",
+				"applyTheme",
+				"toggleTheme",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := `const THEME_STORAGE_KEY = "collie.theme";` + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const storage = new Map();
+const localStorage = {
+  getItem(k) { return storage.has(k) ? storage.get(k) : null; },
+  setItem(k, v) { storage.set(k, String(v)); }
+};
+
+const docAttrs = new Map([["data-theme", "dark"]]);
+const metaAttrs = new Map([["content", "dark"]]);
+const btnAttrs = new Map();
+const btn = {
+  title: "",
+  setAttribute(k, v) { btnAttrs.set(k, String(v)); },
+  getAttribute(k) { return btnAttrs.get(k) || null; }
+};
+const textEl = { textContent: "" };
+const sunEl = { hidden: false };
+const moonEl = { hidden: true };
+
+const document = {
+  documentElement: {
+    setAttribute(k, v) { docAttrs.set(k, String(v)); },
+    getAttribute(k) { return docAttrs.get(k) || null; }
+  },
+  querySelector(sel) {
+    if (sel === 'meta[name="color-scheme"]') {
+      return {
+        setAttribute(k, v) { metaAttrs.set(k, String(v)); },
+        getAttribute(k) { return metaAttrs.get(k) || null; }
+      };
+    }
+    return null;
+  },
+  getElementById(id) {
+    if (id === "theme-toggle-btn") return btn;
+    if (id === "theme-toggle-text") return textEl;
+    if (id === "theme-icon-sun") return sunEl;
+    if (id === "theme-icon-moon") return moonEl;
+    return null;
+  }
+};
+
+const state = { theme: loadStoredTheme() };
+assert(state.theme === "dark", "default theme should be dark, got " + state.theme);
+applyTheme(state.theme);
+assert(docAttrs.get("data-theme") === "dark", "data-theme should be dark");
+assert(metaAttrs.get("content") === "dark", "color-scheme meta should be dark");
+assert(textEl.textContent === "Light", "button label in dark mode should offer Light");
+assert(sunEl.hidden === false && moonEl.hidden === true, "sun icon visible in dark mode");
+
+// Toggle to light
+toggleTheme();
+assert(state.theme === "light", "toggled theme should be light");
+assert(localStorage.getItem("collie.theme") === "light", "localStorage should persist light");
+assert(docAttrs.get("data-theme") === "light", "data-theme should update to light");
+assert(metaAttrs.get("content") === "light", "color-scheme meta should update to light");
+assert(btn.getAttribute("aria-pressed") === "true", "aria-pressed should be true in light theme");
+assert(textEl.textContent === "Dark", "button label in light mode should offer Dark");
+assert(sunEl.hidden === true && moonEl.hidden === false, "moon icon visible in light mode");
+
+// Reloading from localStorage preserves light
+assert(loadStoredTheme() === "light", "loadStoredTheme should read persisted light theme");
+
+// Toggle back to dark
+toggleTheme();
+assert(state.theme === "dark", "second toggle should return to dark");
+assert(localStorage.getItem("collie.theme") === "dark", "localStorage should persist dark");
+assert(docAttrs.get("data-theme") === "dark", "data-theme should return to dark");
+assert(metaAttrs.get("content") === "dark", "color-scheme meta should return to dark");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("theme toggle JS check failed: %v\n%s", err, string(out))
 			}
 		})
 

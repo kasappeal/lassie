@@ -6,6 +6,17 @@
 <meta name="color-scheme" content="dark">
 <title>Collie</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='15' fill='%23161920' stroke='%238b93ff' stroke-width='3'/%3E%3Cpath d='M42 20A14 14 0 1 0 42 44' fill='none' stroke='%23e6e8ec' stroke-width='6.5' stroke-linecap='round'/%3E%3Ccircle cx='44' cy='32' r='4.5' fill='%23ffc53d'/%3E%3C/svg%3E">
+<script>
+(() => {
+  try {
+    const saved = localStorage.getItem("collie.theme");
+    const theme = saved === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", theme);
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.setAttribute("content", theme);
+  } catch (_) {}
+})();
+</script>
 <style>
 :root {
   --bg: #0d0f14;
@@ -22,6 +33,7 @@
   --raise: #2a2f3a;
   --shadow: 0 1px 2px rgb(0 0 0 / .45);
   --shadow-lg: 0 14px 34px rgb(0 0 0 / .55);
+  --backdrop: rgb(0 0 0 / .68);
 
   --queued: #3bb4f0;
   --running: #ff8a3d;
@@ -33,12 +45,61 @@
   --pending: #7a8597;
   --skipped: #656d7b;
 
+  --waiting-text: #ffe29e;
+  --door-text: #ffb8d9;
+  --error-text: #ff9b97;
+  --ev-workflow-text: #bbc0ff;
+  --ev-rewound-text: #ffb485;
+  --ev-answered-text: #8ef0b4;
+  --amber-btn-text: #1a1100;
+
   --edge: #343a47;
   --edge-active: #ff8a3d;
   --lane: rgb(255 255 255 / .022);
   --grid: #1f232c;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+[data-theme="light"] {
+  --bg: #f3f5f9;
+  --surface: #ffffff;
+  --surface-2: #f7f8fb;
+  --surface-3: #eceff5;
+  --border: #d8dee9;
+  --border-strong: #b8c2d4;
+  --text: #141821;
+  --muted: #4b5565;
+  --faint: #6e7787;
+  --accent: #4f56e8;
+  --accent-text: #ffffff;
+  --raise: #e6eaf2;
+  --shadow: 0 1px 2px rgb(15 23 42 / .07);
+  --shadow-lg: 0 12px 28px rgb(15 23 42 / .14);
+  --backdrop: rgb(15 23 42 / .42);
+
+  --queued: #0284c7;
+  --running: #d96216;
+  --waiting_for_user: #c82d73;
+  --waiting-amber: #c77d0a;
+  --succeeded: #178f49;
+  --failed: #d92d27;
+  --cancelled: #5e6778;
+  --pending: #5e6778;
+  --skipped: #6e7787;
+
+  --waiting-text: #6b3e00;
+  --door-text: #831843;
+  --error-text: #991b1b;
+  --ev-workflow-text: #312e81;
+  --ev-rewound-text: #7c2d12;
+  --ev-answered-text: #065f46;
+  --amber-btn-text: #ffffff;
+
+  --edge: #c5cddb;
+  --edge-active: #d96216;
+  --lane: rgb(15 23 42 / .03);
+  --grid: #d8dee9;
 }
 
 * { box-sizing: border-box; }
@@ -85,7 +146,7 @@ button.danger:hover { background: color-mix(in srgb, var(--failed) 14%, var(--su
 button.amber {
   background: var(--waiting-amber);
   border-color: var(--waiting-amber);
-  color: #1a1100;
+  color: var(--amber-btn-text);
   font-weight: 650;
 }
 button.amber:hover { filter: brightness(1.06); }
@@ -159,7 +220,7 @@ kbd {
 .s-waiting_for_user.badge, .s-waiting_for_user > .badge-fill {
   background: linear-gradient(100deg, color-mix(in srgb, var(--waiting-amber) 24%, var(--surface)), color-mix(in srgb, var(--waiting_for_user) 26%, var(--surface)));
   border-color: color-mix(in srgb, var(--waiting-amber) 65%, var(--waiting_for_user));
-  color: #ffd98a;
+  color: var(--waiting-text);
 }
 
 .chip {
@@ -255,7 +316,7 @@ header.top {
 .notif-badge.has-waiting {
   background: linear-gradient(100deg, color-mix(in srgb, var(--waiting-amber) 22%, var(--surface)), color-mix(in srgb, var(--waiting_for_user) 25%, var(--surface)));
   border-color: var(--waiting-amber);
-  color: #ffe29e;
+  color: var(--waiting-text);
   box-shadow: 0 0 12px color-mix(in srgb, var(--waiting-amber) 30%, transparent);
 }
 .notif-badge.active-filter {
@@ -296,8 +357,24 @@ header.top {
 }
 .notif-toggle.active {
   border-color: color-mix(in srgb, var(--waiting-amber) 50%, var(--border));
-  color: #ffe29e;
+  color: var(--waiting-text);
   background: color-mix(in srgb, var(--waiting-amber) 14%, var(--surface-2));
+}
+
+.theme-toggle {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.theme-toggle:hover {
+  color: var(--text);
+}
+.theme-toggle svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
 .spacer { flex: 1; }
@@ -584,7 +661,7 @@ main {
 .run-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(0 0 0 / .68);
+  background: var(--backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -722,7 +799,7 @@ main {
   gap: 7px;
   font-weight: 750;
   font-size: 13.5px;
-  color: #ffe29e;
+  color: var(--waiting-text);
 }
 .door-badge {
   font: 700 10.5px var(--mono);
@@ -731,7 +808,7 @@ main {
   padding: 2px 7px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--waiting_for_user) 28%, var(--surface));
-  color: #ffb8d9;
+  color: var(--door-text);
   border: 1px solid color-mix(in srgb, var(--waiting_for_user) 55%, transparent);
 }
 .waiting-reason {
@@ -844,7 +921,7 @@ main {
   border-radius: 6px;
   background: color-mix(in srgb, var(--failed) 12%, var(--bg));
   border: 1px solid color-mix(in srgb, var(--failed) 45%, var(--border));
-  color: #ff9b97;
+  color: var(--error-text);
   font: 12px/1.4 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -925,23 +1002,23 @@ main {
   border: 1px solid var(--border-strong);
 }
 .ev-workflow_selected .event-type {
-  color: #bbc0ff;
+  color: var(--ev-workflow-text);
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 22%, var(--surface));
 }
 .ev-step_rewound .event-type {
-  color: #ffb485;
+  color: var(--ev-rewound-text);
   border-color: var(--running);
   background: color-mix(in srgb, var(--running) 22%, var(--surface));
 }
 .ev-run_needs_user .event-type,
 .ev-run_recovered .event-type {
-  color: #ffe29e;
+  color: var(--waiting-text);
   border-color: var(--waiting-amber);
   background: color-mix(in srgb, var(--waiting-amber) 22%, var(--surface));
 }
 .ev-user_answered .event-type {
-  color: #8ef0b4;
+  color: var(--ev-answered-text);
   border-color: var(--succeeded);
   background: color-mix(in srgb, var(--succeeded) 22%, var(--surface));
 }
@@ -971,7 +1048,7 @@ main {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(0 0 0 / .65);
+  background: var(--backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1057,7 +1134,7 @@ main {
   border-radius: 6px;
   background: color-mix(in srgb, var(--failed) 14%, var(--surface));
   border: 1px solid var(--failed);
-  color: #ff9b97;
+  color: var(--error-text);
   font-size: 12.5px;
 }
 
@@ -1080,7 +1157,7 @@ main {
   cursor: pointer;
   border-color: var(--waiting-amber);
   background: linear-gradient(145deg, color-mix(in srgb, var(--waiting-amber) 18%, var(--surface-3)), color-mix(in srgb, var(--waiting_for_user) 16%, var(--surface-3)));
-  color: #ffe29e;
+  color: var(--waiting-text);
   font-weight: 600;
 }
 </style>
@@ -1131,6 +1208,17 @@ main {
       <input type="search" id="search-input" placeholder="Filter ID, workflow, task…" autocomplete="off">
       <kbd>/</kbd>
     </div>
+
+    <button type="button" id="theme-toggle-btn" class="theme-toggle" aria-label="Switch to light theme" title="Switch to light theme">
+      <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+      </svg>
+      <svg id="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+      </svg>
+      <span id="theme-toggle-text">Light</span>
+    </button>
 
     <button type="button" id="new-run-btn" class="primary">+ New Run</button>
   </div>
@@ -1211,6 +1299,59 @@ main {
   ];
 
   const PROJECT_FILTER_STORAGE_KEY = "collie.projectFilter";
+  const THEME_STORAGE_KEY = "collie.theme";
+
+  function loadStoredTheme() {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
+    } catch (_) {
+      return "dark";
+    }
+  }
+
+  function saveStoredTheme(theme) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme === "light" ? "light" : "dark");
+    } catch (_) {}
+  }
+
+  function applyTheme(theme) {
+    const resolved = theme === "light" ? "light" : "dark";
+    state.theme = resolved;
+    if (document.documentElement) {
+      document.documentElement.setAttribute("data-theme", resolved);
+    }
+    const meta = document.querySelector && document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", resolved);
+    }
+    const btn = document.getElementById("theme-toggle-btn");
+    const textEl = document.getElementById("theme-toggle-text");
+    const sunEl = document.getElementById("theme-icon-sun");
+    const moonEl = document.getElementById("theme-icon-moon");
+    const isLight = resolved === "light";
+    const actionLabel = isLight ? "Switch to dark theme" : "Switch to light theme";
+    if (btn) {
+      btn.setAttribute("aria-label", actionLabel);
+      btn.setAttribute("aria-pressed", isLight ? "true" : "false");
+      btn.title = actionLabel;
+    }
+    if (textEl) {
+      textEl.textContent = isLight ? "Dark" : "Light";
+    }
+    if (sunEl) {
+      sunEl.hidden = isLight;
+    }
+    if (moonEl) {
+      moonEl.hidden = !isLight;
+    }
+  }
+
+  function toggleTheme() {
+    const next = state.theme === "light" ? "dark" : "light";
+    saveStoredTheme(next);
+    applyTheme(next);
+  }
 
   function loadStoredProjectFilter() {
     try {
@@ -1252,6 +1393,7 @@ main {
     eventsByRun: {},
     runStatuses: new Map(),
     hasLoadedRuns: false,
+    theme: loadStoredTheme(),
     desktopNotifEnabled: loadDesktopNotifPref(),
     selectedRunId: null,
     projectFilter: loadStoredProjectFilter(),
@@ -2226,6 +2368,10 @@ main {
     renderAll();
   });
 
+  document.getElementById("theme-toggle-btn").addEventListener("click", () => {
+    toggleTheme();
+  });
+
   const drawerEl = document.getElementById("drawer");
   drawerEl.addEventListener("click", (e) => {
     if (e.target === drawerEl) selectRun(null);
@@ -2385,6 +2531,7 @@ main {
   });
 
   // Start initial fetch + 2-second polling loop
+  applyTheme(state.theme);
   updateDesktopNotifButton();
   pollAll();
   setInterval(pollAll, 2000);
