@@ -835,9 +835,7 @@ main {
   flex-direction: column;
   gap: 8px;
 }
-.waiting-form textarea {
-  width: 100%;
-  min-height: 68px;
+.waiting-form .composer-wrap {
   background: var(--bg);
   border-color: color-mix(in srgb, var(--waiting-amber) 45%, var(--border));
 }
@@ -846,6 +844,109 @@ main {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Auto-growing live-markdown composer */
+.composer-wrap {
+  position: relative;
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  transition: border-color .12s, box-shadow .12s;
+}
+.composer-wrap:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+.composer-input,
+.composer-highlight {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  font: 14px/1.45 var(--sans);
+  letter-spacing: normal;
+  font-variant-ligatures: none;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  box-sizing: border-box;
+  min-height: 54px;
+  max-height: 40vh;
+  scrollbar-gutter: stable;
+}
+.composer-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--text);
+  background: transparent;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  user-select: none;
+}
+.composer-highlight::-webkit-scrollbar {
+  display: none;
+}
+.composer-input {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+  resize: none;
+  overflow-x: hidden;
+  overflow-y: hidden;
+}
+.composer-input:focus {
+  outline: none;
+  border-color: transparent;
+}
+.composer-input::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+.composer-highlight .md-syntax {
+  color: var(--faint);
+}
+.composer-highlight .md-bold {
+  font-weight: 700;
+  color: var(--text);
+}
+.composer-highlight .md-italic {
+  font-style: italic;
+}
+.composer-highlight .md-code {
+  color: var(--waiting-amber);
+  background: color-mix(in srgb, var(--waiting-amber) 14%, var(--surface-3));
+  border-radius: 3px;
+}
+.composer-highlight .md-codeblock {
+  color: var(--ev-workflow-text);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-3));
+  border-radius: 4px;
+}
+.composer-highlight .md-quote {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.composer-highlight .md-quote > .md-syntax {
+  color: var(--accent);
+  font-weight: 700;
+}
+.composer-highlight .md-link-text {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.composer-highlight .md-url {
+  color: var(--queued);
+  text-decoration: underline;
 }
 
 /* Drawer Step Pipeline */
@@ -1069,10 +1170,6 @@ main {
   flex: 1;
   min-height: 0;
 }
-#new-run-input {
-  min-height: 360px;
-  max-height: 70vh;
-}
 .field {
   display: flex;
   flex-direction: column;
@@ -1263,12 +1360,15 @@ main {
           </div>
         </div>
         <div class="field">
-          <textarea id="new-run-input" rows="18" aria-label="Task prompt" placeholder="Describe the problem or feature to implement…" required></textarea>
+          <div class="composer-wrap">
+            <div id="new-run-input-highlight" class="composer-highlight" aria-hidden="true"></div>
+            <textarea id="new-run-input" class="composer-input" rows="2" aria-label="Task prompt" placeholder="Describe the problem or feature to implement…" required></textarea>
+          </div>
         </div>
       </div>
       <div class="modal-foot">
         <button type="button" id="modal-cancel-btn">Cancel</button>
-        <button type="submit" id="modal-submit-btn" class="primary" title="Submit run (Ctrl+Enter / ⌘+Enter)">Submit Run</button>
+        <button type="submit" id="modal-submit-btn" class="primary" disabled aria-disabled="true" title="Submit run (Enter or Ctrl+Enter / ⌘+Enter; Shift+Enter for newline)">Submit Run</button>
       </div>
     </form>
   </div>
@@ -1460,7 +1560,9 @@ main {
     lastBoardSig: "",
     lastDrawerSig: "",
     openDetailsKeys: new Set(),
-    selectedStepByRun: {}
+    selectedStepByRun: {},
+    newRunSubmitting: false,
+    answerSubmitting: false
   };
 
   function escapeHTML(val) {
@@ -1471,6 +1573,286 @@ main {
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function renderInlineMarkdownSegment(text) {
+    if (!text) return "";
+    let out = "";
+    let i = 0;
+    const n = text.length;
+    while (i < n) {
+      if (text[i] === "`") {
+        let tickLen = 1;
+        while (i + tickLen < n && text[i + tickLen] === "`") {
+          tickLen++;
+        }
+        const openRun = text.slice(i, i + tickLen);
+        let searchFrom = i + tickLen;
+        let closeIdx = -1;
+        while (searchFrom < n) {
+          const idx = text.indexOf(openRun, searchFrom);
+          if (idx === -1) break;
+          const prevIsTick = idx > 0 && text[idx - 1] === "`";
+          const nextIsTick = idx + tickLen < n && text[idx + tickLen] === "`";
+          if (!prevIsTick && !nextIsTick) {
+            closeIdx = idx;
+            break;
+          }
+          let skip = idx + tickLen;
+          while (skip < n && text[skip] === "`") skip++;
+          searchFrom = skip;
+        }
+        if (closeIdx > i + tickLen) {
+          const inner = text.slice(i + tickLen, closeIdx);
+          const paddedTicks = inner.startsWith(" ") && inner.endsWith(" ") && inner.trim().startsWith("`");
+          if (tickLen > 1 || paddedTicks || (!/^\s/.test(inner) && !/\s$/.test(inner))) {
+            out += `<span class="md-code"><span class="md-syntax">${openRun}</span>${escapeHTML(inner)}<span class="md-syntax">${openRun}</span></span>`;
+            i = closeIdx + tickLen;
+            continue;
+          }
+        }
+        out += openRun;
+        i += tickLen;
+        continue;
+      }
+      if (text[i] === "[") {
+        const bracketClose = text.indexOf("](", i + 1);
+        if (bracketClose > i + 1 && !text.slice(i + 1, bracketClose).includes("[") && !text.slice(i + 1, bracketClose).includes("]") && !text.slice(i + 1, bracketClose).includes("\n")) {
+          const urlStart = bracketClose + 2;
+          if (text.startsWith("http://", urlStart) || text.startsWith("https://", urlStart)) {
+            let j = urlStart;
+            let parenDepth = 0;
+            let urlEnd = -1;
+            while (j < n && !/[\s<>[\]"']/.test(text[j])) {
+              if (text[j] === "(") {
+                parenDepth++;
+              } else if (text[j] === ")") {
+                if (parenDepth === 0) {
+                  urlEnd = j;
+                  break;
+                }
+                parenDepth--;
+              }
+              j++;
+            }
+            if (urlEnd > urlStart + 8 && parenDepth === 0) {
+              const label = text.slice(i + 1, bracketClose);
+              const urlStr = text.slice(urlStart, urlEnd);
+              out += `<span class="md-link"><span class="md-syntax">[</span><span class="md-link-text">${escapeHTML(label)}</span><span class="md-syntax">](</span><span class="md-url">${escapeHTML(urlStr)}</span><span class="md-syntax">)</span></span>`;
+              i = urlEnd + 1;
+              continue;
+            }
+          }
+        }
+      }
+      if ((text[i] === "h" && (text.startsWith("http://", i) || text.startsWith("https://", i))) && (i === 0 || /[\s([<>"']/.test(text[i - 1]))) {
+        let j = i;
+        let parenDepth = 0;
+        while (j < n && !/[\s<>[\]"']/.test(text[j])) {
+          if (text[j] === "(") {
+            parenDepth++;
+          } else if (text[j] === ")") {
+            if (parenDepth === 0) break;
+            parenDepth--;
+          }
+          j++;
+        }
+        let urlStr = text.slice(i, j);
+        while (urlStr.length > 8) {
+          if (/[.,;:!?]$/.test(urlStr)) {
+            urlStr = urlStr.slice(0, -1);
+            continue;
+          }
+          if (urlStr.endsWith(")")) {
+            let balance = 0;
+            for (let k = 0; k < urlStr.length; k++) {
+              if (urlStr[k] === "(") balance++;
+              else if (urlStr[k] === ")") balance--;
+            }
+            if (balance < 0) {
+              urlStr = urlStr.slice(0, -1);
+              continue;
+            }
+          }
+          break;
+        }
+        if (urlStr.length > 8) {
+          out += `<span class="md-url">${escapeHTML(urlStr)}</span>`;
+          i += urlStr.length;
+          continue;
+        }
+      }
+      if (text.startsWith("**", i)) {
+        if (i + 2 < n && !/\s/.test(text[i + 2])) {
+          const closeIdx = text.indexOf("**", i + 2);
+          if (closeIdx > i + 2 && !/\s/.test(text[closeIdx - 1])) {
+            const inner = text.slice(i + 2, closeIdx);
+            out += `<span class="md-bold"><span class="md-syntax">**</span>${escapeHTML(inner)}<span class="md-syntax">**</span></span>`;
+            i = closeIdx + 2;
+            continue;
+          }
+        }
+      }
+      if (text[i] === "_" && (i === 0 || /[\s([<>"']/.test(text[i - 1])) && i + 1 < n && !/\s/.test(text[i + 1])) {
+        let searchFrom = i + 1;
+        let closeIdx = -1;
+        while (searchFrom < n) {
+          const idx = text.indexOf("_", searchFrom);
+          if (idx === -1) break;
+          if (/\s/.test(text[idx - 1])) break;
+          const afterChar = idx + 1 < n ? text[idx + 1] : "";
+          if (idx > i + 1 && (!afterChar || /[\s.,;:!?)\]>'"`]/.test(afterChar))) {
+            closeIdx = idx;
+            break;
+          }
+          searchFrom = idx + 1;
+        }
+        if (closeIdx > i + 1) {
+          const inner = text.slice(i + 1, closeIdx);
+          out += `<span class="md-italic"><span class="md-syntax">_</span>${escapeHTML(inner)}<span class="md-syntax">_</span></span>`;
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+      if (text[i] === "*" && text[i + 1] !== "*" && (i === 0 || /[\s([<>"']/.test(text[i - 1])) && i + 1 < n && !/\s/.test(text[i + 1])) {
+        let searchFrom = i + 1;
+        let closeIdx = -1;
+        while (searchFrom < n) {
+          const idx = text.indexOf("*", searchFrom);
+          if (idx === -1) break;
+          if (text[idx + 1] === "*") {
+            let skip = idx + 2;
+            while (skip < n && text[skip] === "*") skip++;
+            searchFrom = skip;
+            continue;
+          }
+          if (/\s/.test(text[idx - 1])) break;
+          const afterChar = idx + 1 < n ? text[idx + 1] : "";
+          if (idx > i + 1 && (!afterChar || /[\s.,;:!?)\]>'"`]/.test(afterChar))) {
+            closeIdx = idx;
+            break;
+          }
+          searchFrom = idx + 1;
+        }
+        if (closeIdx > i + 1) {
+          const inner = text.slice(i + 1, closeIdx);
+          out += `<span class="md-bold md-italic"><span class="md-syntax">*</span>${escapeHTML(inner)}<span class="md-syntax">*</span></span>`;
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+      out += escapeHTML(text[i]);
+      i++;
+    }
+    return out;
+  }
+
+  function renderMarkdownLine(line) {
+    const bqMatch = line.match(/^(>[ \t]?)(.*)$/);
+    if (bqMatch) {
+      return `<span class="md-quote"><span class="md-syntax">${escapeHTML(bqMatch[1])}</span>${renderInlineMarkdownSegment(bqMatch[2])}</span>`;
+    }
+    return renderInlineMarkdownSegment(line);
+  }
+
+  function renderMarkdownOutsideFences(chunk) {
+    if (!chunk) return "";
+    return chunk.split("\n").map(renderMarkdownLine).join("\n");
+  }
+
+  function renderComposerMarkdownHTML(raw) {
+    const text = String(raw === null || raw === undefined ? "" : raw);
+    if (!text) return "";
+    let out = "";
+    let pos = 0;
+    const fenceRe = /(^|\n)(```[^\n]*\n[\s\S]*?(?:\n```(?=\n|$)|$)|```$(?!\n))/g;
+    let m;
+    while ((m = fenceRe.exec(text)) !== null) {
+      const blockStart = m.index + m[1].length;
+      if (blockStart > pos) {
+        out += renderMarkdownOutsideFences(text.slice(pos, blockStart));
+      }
+      const block = m[2];
+      const hasClosing = block.length >= 7 && /\n```$/.test(block);
+      const inner = hasClosing ? block.slice(3, -3) : block.slice(3);
+      out += `<span class="md-codeblock"><span class="md-syntax">\`\`\`</span>${escapeHTML(inner)}${hasClosing ? `<span class="md-syntax">\`\`\`</span>` : ""}</span>`;
+      pos = blockStart + block.length;
+    }
+    if (pos < text.length) {
+      out += renderMarkdownOutsideFences(text.slice(pos));
+    }
+    if (text.endsWith("\n")) {
+      out += "\n";
+    }
+    return out;
+  }
+
+  function setButtonDisabledState(btn, isDisabled) {
+    if (!btn) return;
+    const disabled = Boolean(isDisabled);
+    btn.disabled = disabled;
+    btn.setAttribute("aria-disabled", disabled ? "true" : "false");
+  }
+
+  function autoGrowComposer(ta, highlightEl) {
+    if (!ta) return;
+    if (!ta.style) ta.style = {};
+    const savedScrollTop = ta.scrollTop || 0;
+    const savedScrollLeft = ta.scrollLeft || 0;
+    ta.style.height = "auto";
+    let maxPx = 320;
+    if (typeof window !== "undefined" && window && typeof window.innerHeight === "number" && window.innerHeight > 0) {
+      maxPx = Math.max(120, Math.round(window.innerHeight * 0.4));
+    }
+    const minPx = 54;
+    const scrollH = typeof ta.scrollHeight === "number" && ta.scrollHeight > 0 ? ta.scrollHeight : minPx;
+    const targetH = Math.max(minPx, Math.min(scrollH, maxPx));
+    ta.style.height = targetH + "px";
+    ta.style.overflowY = scrollH > maxPx ? "auto" : "hidden";
+    ta.scrollTop = savedScrollTop;
+    ta.scrollLeft = savedScrollLeft;
+    if (highlightEl) {
+      if (!highlightEl.style) highlightEl.style = {};
+      highlightEl.style.height = targetH + "px";
+      const sbGutter = (typeof ta.offsetWidth === "number" && typeof ta.clientWidth === "number")
+        ? Math.max(0, ta.offsetWidth - ta.clientWidth)
+        : 0;
+      highlightEl.style.paddingRight = (10 + sbGutter) + "px";
+      highlightEl.scrollTop = ta.scrollTop || 0;
+      highlightEl.scrollLeft = ta.scrollLeft || 0;
+    }
+  }
+
+  function syncNewRunComposer() {
+    const ta = document.getElementById("new-run-input");
+    const highlightEl = document.getElementById("new-run-input-highlight");
+    const submitBtn = document.getElementById("modal-submit-btn");
+    const projEl = document.getElementById("new-run-project");
+    const val = ta ? String(ta.value || "") : "";
+    if (highlightEl) {
+      highlightEl.innerHTML = renderComposerMarkdownHTML(val);
+    }
+    autoGrowComposer(ta, highlightEl);
+    const hasText = val.trim().length > 0;
+    const hasProject = projEl ? Boolean(projEl.value) : true;
+    const isBusy = Boolean(state && state.newRunSubmitting);
+    setButtonDisabledState(submitBtn, isBusy || !hasText || !hasProject);
+  }
+
+  function syncWaitingAnswerComposer() {
+    const ta = document.getElementById("waiting-answer-input");
+    const highlightEl = document.getElementById("waiting-answer-input-highlight");
+    const sendBtn = document.getElementById("waiting-send-btn");
+    const resumeBtn = document.getElementById("waiting-resume-btn");
+    const val = ta ? String(ta.value || "") : "";
+    if (highlightEl) {
+      highlightEl.innerHTML = renderComposerMarkdownHTML(val);
+    }
+    autoGrowComposer(ta, highlightEl);
+    const hasText = val.trim().length > 0;
+    const isBusy = Boolean(state && state.answerSubmitting);
+    setButtonDisabledState(sendBtn, isBusy || !hasText);
+    setButtonDisabledState(resumeBtn, isBusy);
   }
 
   function shortID(id) {
@@ -2025,6 +2407,8 @@ main {
     // Check if the user is actively typing in the answer textarea inside the drawer
     const answerInput = document.getElementById("waiting-answer-input");
     const savedAnswerText = answerInput ? answerInput.value : "";
+    const savedAnswerScrollTop = answerInput ? (answerInput.scrollTop || 0) : 0;
+    const savedAnswerScrollLeft = answerInput ? (answerInput.scrollLeft || 0) : 0;
     const hadAnswerFocus = answerInput && document.activeElement === answerInput;
     const selStart = hadAnswerFocus ? answerInput.selectionStart : null;
     const selEnd = hadAnswerFocus ? answerInput.selectionEnd : null;
@@ -2072,10 +2456,13 @@ main {
         <section class="waiting-section">
           <div class="waiting-reason">${escapeHTML(reason)}</div>
           <form id="waiting-answer-form" class="waiting-form">
-            <textarea id="waiting-answer-input" placeholder="${isCoordinated ? "Type your answer for the coordinator…" : "Type your answer (requires coordinated run)…"}" required>${escapeHTML(savedAnswerText)}</textarea>
+            <div class="composer-wrap">
+              <div id="waiting-answer-input-highlight" class="composer-highlight" aria-hidden="true"></div>
+              <textarea id="waiting-answer-input" class="composer-input" rows="2" aria-label="Answer for coordinator" placeholder="${isCoordinated ? "Type your answer for the coordinator…" : "Type your answer (requires coordinated run)…"}" required>${escapeHTML(savedAnswerText)}</textarea>
+            </div>
             <div class="waiting-actions">
-              ${isRecovered ? `<button type="button" id="waiting-resume-btn">Resume Run</button>` : ""}
-              <button type="submit" id="waiting-send-btn" class="amber" title="Send answer (Ctrl+Enter / ⌘+Enter)">Send Answer</button>
+              ${isRecovered ? `<button type="button" id="waiting-resume-btn" aria-disabled="false">Resume Run</button>` : ""}
+              <button type="submit" id="waiting-send-btn" class="amber" disabled aria-disabled="true" title="Send answer (Enter or Ctrl+Enter / ⌘+Enter; Shift+Enter for newline)">Send Answer</button>
             </div>
           </form>
         </section>
@@ -2177,29 +2564,34 @@ main {
     const answerForm = document.getElementById("waiting-answer-form");
     if (answerForm) {
       const ta = document.getElementById("waiting-answer-input");
+      const highlightEl = document.getElementById("waiting-answer-input-highlight");
       const sendBtn = document.getElementById("waiting-send-btn");
       const resumeBtn = document.getElementById("waiting-resume-btn");
 
       if (ta) {
-        ta.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
-            e.preventDefault();
-            const btn = document.getElementById("waiting-send-btn");
-            if (btn && btn.disabled) return;
-            if (typeof answerForm.requestSubmit === "function") {
-              answerForm.requestSubmit();
-            } else {
-              answerForm.dispatchEvent(new Event("submit", { cancelable: true }));
-            }
+        ta.value = savedAnswerText;
+        ta.scrollTop = savedAnswerScrollTop;
+        ta.scrollLeft = savedAnswerScrollLeft;
+      }
+
+      syncWaitingAnswerComposer();
+
+      if (ta) {
+        ta.addEventListener("input", syncWaitingAnswerComposer);
+        ta.addEventListener("scroll", () => {
+          if (highlightEl) {
+            highlightEl.scrollTop = ta.scrollTop;
+            highlightEl.scrollLeft = ta.scrollLeft;
           }
         });
+        ta.addEventListener("keydown", handleWaitingAnswerKeydown);
       }
-  
+
       const submitAnswer = async (rawAnswer, activeBtn, busyText, idleText) => {
         const answer = (rawAnswer || "").trim();
-        if (!answer) return;
-        if (sendBtn) sendBtn.disabled = true;
-        if (resumeBtn) resumeBtn.disabled = true;
+        if (!answer || state.answerSubmitting) return;
+        state.answerSubmitting = true;
+        syncWaitingAnswerComposer();
         if (activeBtn) activeBtn.textContent = busyText;
         try {
           const res = await fetch(`/v1/runs/${encodeURIComponent(run.id)}/answer`, {
@@ -2210,22 +2602,29 @@ main {
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
             showToast(data.error || `Answer failed (${res.status})`);
-            if (sendBtn) sendBtn.disabled = false;
-            if (resumeBtn) resumeBtn.disabled = false;
+            state.answerSubmitting = false;
+            syncWaitingAnswerComposer();
             if (activeBtn) activeBtn.textContent = idleText;
             return;
           }
-          if (ta) ta.value = "";
+          const liveTa = document.getElementById("waiting-answer-input") || ta;
+          if (liveTa) {
+            liveTa.value = "";
+            liveTa.scrollTop = 0;
+            liveTa.scrollLeft = 0;
+          }
+          state.answerSubmitting = false;
+          syncWaitingAnswerComposer();
           showToast("Answer delivered to coordinator");
           await pollAll();
         } catch (err) {
           showToast("Network error delivering answer");
-          if (sendBtn) sendBtn.disabled = false;
-          if (resumeBtn) resumeBtn.disabled = false;
+          state.answerSubmitting = false;
+          syncWaitingAnswerComposer();
           if (activeBtn) activeBtn.textContent = idleText;
         }
       };
-  
+
       answerForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         await submitAnswer(ta ? ta.value : "", sendBtn, "Sending…", "Send Answer");
@@ -2502,6 +2901,8 @@ main {
   // New Run Modal
   const modalEl = document.getElementById("new-run-modal");
   const errEl = document.getElementById("new-run-error");
+  const newRunInputEl = document.getElementById("new-run-input");
+  const newRunHighlightEl = document.getElementById("new-run-input-highlight");
   function openNewRunModal() {
     errEl.hidden = true;
     errEl.textContent = "";
@@ -2509,7 +2910,8 @@ main {
       document.getElementById("new-run-project").value = state.projectFilter;
     }
     modalEl.hidden = false;
-    document.getElementById("new-run-input").focus();
+    syncNewRunComposer();
+    newRunInputEl.focus();
   }
   function closeNewRunModal() {
     modalEl.hidden = true;
@@ -2522,32 +2924,66 @@ main {
     if (e.target === modalEl) closeNewRunModal();
   });
 
-  function handleNewRunInputKeydown(e) {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
-      e.preventDefault();
-      const submitBtn = document.getElementById("modal-submit-btn");
-      if (submitBtn && submitBtn.disabled) return;
-      const form = document.getElementById("new-run-form");
-      if (!form) return;
-      if (typeof form.requestSubmit === "function") {
-        form.requestSubmit();
-      } else {
-        form.dispatchEvent(new Event("submit", { cancelable: true }));
-      }
+  function handleComposerKeydown(e, submitBtnId, formId) {
+    if (!e || e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    if (e.shiftKey || e.altKey) {
+      return;
+    }
+    e.preventDefault();
+    const submitBtn = document.getElementById(submitBtnId);
+    if (submitBtn && (submitBtn.disabled || submitBtn.getAttribute("aria-disabled") === "true")) {
+      return;
+    }
+    const form = document.getElementById(formId);
+    if (!form) return;
+    if (typeof form.requestSubmit === "function") {
+      form.requestSubmit();
+    } else if (typeof Event === "function" && typeof form.dispatchEvent === "function") {
+      form.dispatchEvent(new Event("submit", { cancelable: true }));
     }
   }
-  document.getElementById("new-run-input").addEventListener("keydown", handleNewRunInputKeydown);
+
+  function handleNewRunInputKeydown(e) {
+    handleComposerKeydown(e, "modal-submit-btn", "new-run-form");
+  }
+
+  function handleWaitingAnswerKeydown(e) {
+    handleComposerKeydown(e, "waiting-send-btn", "waiting-answer-form");
+  }
+
+  function handleComposerWindowResize() {
+    const newRunModal = document.getElementById("new-run-modal");
+    if (newRunModal && !newRunModal.hidden) {
+      syncNewRunComposer();
+    }
+    const drawer = document.getElementById("drawer");
+    if (drawer && !drawer.hidden && document.getElementById("waiting-answer-input")) {
+      syncWaitingAnswerComposer();
+    }
+  }
+  window.addEventListener("resize", handleComposerWindowResize);
+
+  newRunInputEl.addEventListener("input", syncNewRunComposer);
+  newRunInputEl.addEventListener("scroll", () => {
+    if (newRunHighlightEl) {
+      newRunHighlightEl.scrollTop = newRunInputEl.scrollTop;
+      newRunHighlightEl.scrollLeft = newRunInputEl.scrollLeft;
+    }
+  });
+  newRunInputEl.addEventListener("keydown", handleNewRunInputKeydown);
+  document.getElementById("new-run-project").addEventListener("change", syncNewRunComposer);
 
   document.getElementById("new-run-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     errEl.hidden = true;
     const project = document.getElementById("new-run-project").value;
     const workflow = document.getElementById("new-run-workflow").value;
-    const input = document.getElementById("new-run-input").value.trim();
-    if (!project || !input) return;
+    const input = newRunInputEl.value.trim();
+    if (!project || !input || state.newRunSubmitting) return;
 
     const submitBtn = document.getElementById("modal-submit-btn");
-    submitBtn.disabled = true;
+    state.newRunSubmitting = true;
+    syncNewRunComposer();
     submitBtn.textContent = "Submitting…";
     try {
       const payload = { project, workflow, input };
@@ -2562,7 +2998,7 @@ main {
         errEl.hidden = false;
         return;
       }
-      document.getElementById("new-run-input").value = "";
+      newRunInputEl.value = "";
       closeNewRunModal();
       showToast(`Submitted run ${shortID(data.id)}`);
       await pollAll();
@@ -2571,8 +3007,9 @@ main {
       errEl.textContent = "Network error submitting run";
       errEl.hidden = false;
     } finally {
-      submitBtn.disabled = false;
+      state.newRunSubmitting = false;
       submitBtn.textContent = "Submit Run";
+      syncNewRunComposer();
     }
   });
 
