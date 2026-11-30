@@ -496,6 +496,89 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			t.Errorf("agent start args = %v, want new tab pane w5B:p3", runner.calls[3].args)
 		}
 	})
+
+	t.Run("coordinator thinking follows coordinator > defaults.coordinator.thinking > defaults.thinking", func(t *testing.T) {
+		tests := []struct {
+			name                     string
+			defaultsThinking         string
+			coordDefaultsThinking    string
+			coordinatorThinking      string
+			useNamedCoordinator      bool
+			wantThinkingFlagValue    string
+		}{
+			{
+				name:                  "built-in coordinator falls back to defaults.thinking",
+				defaultsThinking:      "low",
+				wantThinkingFlagValue: "low",
+			},
+			{
+				name:                  "defaults.coordinator.thinking overrides defaults.thinking",
+				defaultsThinking:      "low",
+				coordDefaultsThinking: "medium",
+				wantThinkingFlagValue: "medium",
+			},
+			{
+				name:                  "named coordinator inherits defaults.thinking when coordinator thinking unset",
+				defaultsThinking:      "low",
+				useNamedCoordinator:   true,
+				wantThinkingFlagValue: "low",
+			},
+			{
+				name:                  "named coordinator thinking overrides defaults.coordinator.thinking and defaults.thinking",
+				defaultsThinking:      "low",
+				coordDefaultsThinking: "medium",
+				coordinatorThinking:   "high",
+				useNamedCoordinator:   true,
+				wantThinkingFlagValue: "high",
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+				if err != nil {
+					t.Fatalf("open store: %v", err)
+				}
+				defer store.Close()
+				run := newCoordinatorRun(t, store)
+
+				projects := coordinatorProjects()
+				projects.Defaults.Thinking = tc.defaultsThinking
+				projects.Defaults.Coordinator.Thinking = tc.coordDefaultsThinking
+				if tc.useNamedCoordinator {
+					projects.Coordinators = map[string]domain.Coordinator{
+						"builder": {
+							ID:        "builder",
+							Prompt:    "You are builder.",
+							Harness:   "pi",
+							Thinking:  tc.coordinatorThinking,
+							MaxDeaths: 1,
+						},
+					}
+					proj := projects.Projects["demo"]
+					proj.Coordinator = "builder"
+					projects.Projects["demo"] = proj
+				}
+
+				runner := &fakeRunner{responses: append(append([]response{}, coordinatorSessionCanned...), promptResponse("done"))}
+				runner.onCall = func(index int, args []string) {
+					if index == 4 && len(args) > 1 && args[1] == "prompt" {
+						settleRunForTest(t, store, run, domain.RunSucceeded, "settled")
+					}
+				}
+				executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "collie")
+
+				if _, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project"); err != nil {
+					t.Fatalf("Execute() unexpected error: %v", err)
+				}
+				startArgs := runner.calls[3].args
+				if got := flagValue(startArgs, "--thinking"); got != tc.wantThinkingFlagValue {
+					t.Errorf("coordinator --thinking = %q, want %q (args=%v)", got, tc.wantThinkingFlagValue, startArgs)
+				}
+			})
+		}
+	})
 }
 
 func TestExecutorStepAgentPorts(t *testing.T) {
@@ -704,6 +787,51 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 		if containsAll(verifyStart.args, []string{"--thinking"}) {
 			t.Errorf("verify start args = %v, want no thinking flag", verifyStart.args)
+		}
+	})
+
+	t.Run("StartStepAgent falls back to defaults.thinking when step thinking is unset", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.BaseCommit = "abc"
+		run.Workflow = domain.WorkflowSnapshot{
+			Version: 1,
+			Name:    "quick-fix",
+			Steps: []domain.WorkflowStep{
+				{ID: "implement", Type: domain.StepTypeAgent, Thinking: "high"},
+				{ID: "verify", Type: domain.StepTypeAgent},
+			},
+		}
+
+		stepSession := []response{
+			{output: `{"id":"x","result":{"type":"worktree_list","source":{"source_workspace_id":"w33"}}}`},
+			{output: `{"id":"x","result":{"type":"worktree_opened","already_open":true,"workspace":{"workspace_id":"w5B"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+		}
+		runner := &fakeRunner{responses: append(append([]response{}, stepSession...), stepSession...)}
+		projects := coordinatorProjects()
+		projects.Defaults.Thinking = "low"
+		projects.Defaults.Coordinator.Thinking = "medium"
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "collie")
+
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
+			t.Fatalf("StartStepAgent(implement) unexpected error: %v", err)
+		}
+		if _, err := executor.StartStepAgent(ctx, run, "verify"); err != nil {
+			t.Fatalf("StartStepAgent(verify) unexpected error: %v", err)
+		}
+
+		if got := flagValue(runner.calls[3].args, "--thinking"); got != "high" {
+			t.Errorf("implement --thinking = %q, want step override %q", got, "high")
+		}
+		if got := flagValue(runner.calls[7].args, "--thinking"); got != "low" {
+			t.Errorf("verify --thinking = %q, want defaults.thinking fallback %q", got, "low")
 		}
 	})
 
@@ -1059,6 +1187,34 @@ func TestExecutorSessionSettings(t *testing.T) {
 		}
 		if stored.Metadata["agent_name"] != "collie-run1-s2" || stored.Metadata["session_count"] != "2" {
 			t.Errorf("metadata = %v, want the split session recorded", stored.Metadata)
+		}
+	})
+
+	t.Run("direct step falls back to defaults.thinking and step thinking overrides it", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := twoStepRun(t, store)
+
+		runner := &fakeRunner{responses: append(append(append([]response{},
+			sessionCanned("w5B:t1")...), promptDone, readOut),
+			append(sessionCanned("w5B:t9"), promptDone, readOut)...)}
+		projects := executorProjects()
+		projects.Defaults.Thinking = "low"
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+
+		if _, err := executor.Execute(ctx, run, "/worktree"); err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+
+		if got := flagValue(runner.calls[3].args, "--thinking"); got != "low" {
+			t.Errorf("first session --thinking = %q, want defaults.thinking fallback %q", got, "low")
+		}
+		if got := flagValue(runner.calls[9].args, "--thinking"); got != "high" {
+			t.Errorf("second session --thinking = %q, want step override %q", got, "high")
 		}
 	})
 }

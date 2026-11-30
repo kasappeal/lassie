@@ -117,9 +117,46 @@ projects:
 }
 
 func TestLoadCoordinatorThinkingDefaults(t *testing.T) {
-	path := writeConfig(t, `
+	t.Run("defaults.thinking seeds coordinator defaults when defaults.coordinator.thinking is unset", func(t *testing.T) {
+		path := writeConfig(t, `
 version: 1
 defaults:
+  thinking: medium
+coordinators:
+  inherited:
+    prompt: You are a careful manager.
+  explicit:
+    prompt: You are a fast manager.
+    thinking: low
+projects:
+  collie:
+    path: /home/kas/Projects/Collie
+`)
+
+		config, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load() unexpected error: %v", err)
+		}
+
+		if got := config.Defaults.Thinking; got != "medium" {
+			t.Errorf("defaults thinking = %q, want %q", got, "medium")
+		}
+		if got := config.Defaults.Coordinator.Thinking; got != "medium" {
+			t.Errorf("coordinator defaults thinking = %q, want %q", got, "medium")
+		}
+		if got := config.Coordinators["inherited"].Thinking; got != "medium" {
+			t.Errorf("inherited thinking = %q, want %q", got, "medium")
+		}
+		if got := config.Coordinators["explicit"].Thinking; got != "low" {
+			t.Errorf("explicit thinking = %q, want %q", got, "low")
+		}
+	})
+
+	t.Run("defaults.coordinator.thinking overrides defaults.thinking and coordinator thinking overrides both", func(t *testing.T) {
+		path := writeConfig(t, `
+version: 1
+defaults:
+  thinking: medium
   coordinator:
     model: opencode-go/kimi-k3.1-pro
     thinking: high
@@ -134,20 +171,24 @@ projects:
     path: /home/kas/Projects/Collie
 `)
 
-	config, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load() unexpected error: %v", err)
-	}
+		config, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load() unexpected error: %v", err)
+		}
 
-	if got := config.Defaults.Coordinator.Thinking; got != "high" {
-		t.Errorf("coordinator defaults thinking = %q, want %q", got, "high")
-	}
-	if got := config.Coordinators["inherited"].Thinking; got != "high" {
-		t.Errorf("inherited thinking = %q, want the defaults thinking %q", got, "high")
-	}
-	if got := config.Coordinators["explicit"].Thinking; got != "low" {
-		t.Errorf("explicit thinking = %q, want its own %q", got, "low")
-	}
+		if got := config.Defaults.Thinking; got != "medium" {
+			t.Errorf("defaults thinking = %q, want %q", got, "medium")
+		}
+		if got := config.Defaults.Coordinator.Thinking; got != "high" {
+			t.Errorf("coordinator defaults thinking = %q, want %q", got, "high")
+		}
+		if got := config.Coordinators["inherited"].Thinking; got != "high" {
+			t.Errorf("inherited thinking = %q, want the defaults thinking %q", got, "high")
+		}
+		if got := config.Coordinators["explicit"].Thinking; got != "low" {
+			t.Errorf("explicit thinking = %q, want its own %q", got, "low")
+		}
+	})
 }
 
 func TestLoadWorktreeModes(t *testing.T) {
@@ -266,6 +307,9 @@ projects:
 	if config.Defaults.Model != "" {
 		t.Errorf("Model = %q, want empty model", config.Defaults.Model)
 	}
+	if config.Defaults.Thinking != "" {
+		t.Errorf("Thinking = %q, want empty thinking", config.Defaults.Thinking)
+	}
 }
 
 func TestLoadRejectsInvalidConfig(t *testing.T) {
@@ -277,6 +321,9 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{name: "coordinator with both prompts", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    prompt_file: boss.md\nprojects:\n  collie:\n    path: /collie\n"},
 		{name: "coordinator with absolute prompt_file", content: "version: 1\ncoordinators:\n  boss:\n    prompt_file: /etc/boss.md\nprojects:\n  collie:\n    path: /collie\n"},
 		{name: "coordinator max_deaths below one", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    max_deaths: 0\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "invalid defaults.thinking", content: "version: 1\ndefaults:\n  thinking: aggressive\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "invalid defaults.coordinator.thinking", content: "version: 1\ndefaults:\n  coordinator:\n    thinking: aggressive\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "invalid coordinator thinking", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    thinking: aggressive\nprojects:\n  collie:\n    path: /collie\n"},
 		{name: "project references unknown coordinator", content: "version: 1\nprojects:\n  collie:\n    path: /collie\n    coordinator: boss\n"},
 		{name: "project allowlist with empty name", content: "version: 1\nprojects:\n  collie:\n    path: /collie\n    workflows: [\"\"]\n"},
 		{name: "project allowlist with duplicate", content: "version: 1\nprojects:\n  collie:\n    path: /collie\n    workflows: [quick-fix, quick-fix]\n"},

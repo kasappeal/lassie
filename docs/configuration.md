@@ -31,13 +31,14 @@ defaults:
   executor: herdr             # fake | herdr — read once at service start
   harness: pi                 # the only harness today
   model:                      # fallback model for steps and coordinators
+  thinking:                   # fallback thinking level for steps and coordinators
   setup_script:               # optional default setup script (relative to config.yaml or absolute)
   harness_script:             # optional default harness launch script (relative to config.yaml or absolute)
   teardown_script:            # optional default teardown script (relative to config.yaml or absolute)
   coordinator:
     harness: pi
     model:                    # built-in persona's model
-    thinking:                 # built-in persona's thinking level
+    thinking:                 # built-in persona's thinking level (overrides defaults.thinking)
     max_deaths: 2             # dead coordinators tolerated before a run waits
 
 coordinators:                 # named manager personas (all fields optional
@@ -65,6 +66,7 @@ projects:
 - `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails) or `herdr` (real pi sessions). Read **once at service start**; changing it requires a restart.
 - `defaults.harness` — must be `pi`.
 - `defaults.model` — fallback model when a step or coordinator declares none.
+- `defaults.thinking` — fallback thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) when a step or coordinator declares none. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
 - `defaults.setup_script`, `defaults.harness_script`, `defaults.teardown_script` — optional default lifecycle and harness launch scripts inherited by projects that do not declare their own. Relative paths resolve against the directory containing `config.yaml`.
 - `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `model`, `thinking`, and `max_deaths` are optional and inherit from `defaults.coordinator`. A project referencing a missing id is a configuration error.
 - `projects.<name>.workflows` — the **allowlist**: what this project's coordinator may triage among. Every allowlisted workflow must declare a `description`. Omit the list and the coordinator may choose any registered workflow.
@@ -151,7 +153,7 @@ steps:
 
 A `type: command` step runs **no agent**: Collie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs), and waits for its exit code — Collie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary — the last lines, plus the earlier `FAIL`/`panic:` lines when it fails, so a long test log still names the failing package; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). Command steps run in coordinated runs too: the coordinator starts them, but Collie executes and settles them itself — the coordinator neither briefs nor reports them.
 
-A step's agent session is launched with its resolved settings (`model` falls back to `defaults.model`), in both direct and coordinated runs. In a direct run, when a later step changes the settings, the run **splits** into a fresh session — a running session cannot be retuned remotely, and the split is honest about that. A coordinated run needs no split: every step already gets its own worker, launched with that step's settings.
+A step's agent session is launched with its resolved settings (`model` falls back to `defaults.model`, `thinking` falls back to `defaults.thinking`), in both direct and coordinated runs. In a direct run, when a later step changes the settings, the run **splits** into a fresh session — a running session cannot be retuned remotely, and the split is honest about that. A coordinated run needs no split: every step already gets its own worker, launched with that step's settings.
 
 ### Prompt templates
 
