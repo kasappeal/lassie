@@ -395,6 +395,16 @@ func TestServerRoutes(t *testing.T) {
 			"handleWaitingAnswerKeydown",
 			`aria-label="Delete Run"`,
 			`id="drawer-delete-btn"`,
+			`id="delete-run-modal"`,
+			`id="delete-modal-title"`,
+			`id="delete-modal-message"`,
+			`id="delete-modal-cancel-btn"`,
+			`id="delete-modal-confirm-btn"`,
+			`id="delete-modal-close-btn"`,
+			"openDeleteRunModal",
+			"closeDeleteRunModal",
+			"confirmDeleteRun",
+			"handleBoardKeydown",
 			`[data-theme="light"]`,
 			`id="settings-btn"`,
 			`id="settings-dropdown"`,
@@ -431,6 +441,7 @@ func TestServerRoutes(t *testing.T) {
 			"--door-text",
 			`id="theme-icon-sun"`,
 			`id="theme-icon-moon"`,
+			"window.confirm",
 		} {
 			if strings.Contains(body, unwanted) {
 				t.Errorf("GET / body unexpectedly contains %q", unwanted)
@@ -1283,8 +1294,25 @@ assert(typeof submitHandler === "function", "renderDrawer should bind submit han
 			if !strings.Contains(body, `id="drawer-delete-btn" class="danger drawer-delete-btn" aria-label="Delete Run"`) {
 				t.Errorf("expected #drawer-delete-btn to carry aria-label=\"Delete Run\"")
 			}
-			if strings.Contains(body, `>Delete Run</button>`) {
-				t.Errorf("expected #drawer-delete-btn not to use 'Delete Run' button text")
+			deleteBtnIdx := strings.Index(body, `id="drawer-delete-btn"`)
+			if deleteBtnIdx < 0 {
+				t.Fatalf("expected #drawer-delete-btn in ui.html")
+			}
+			deleteBtnEndRel := strings.Index(body[deleteBtnIdx:], "</button>")
+			if deleteBtnEndRel < 0 {
+				t.Fatalf("expected closing </button> for #drawer-delete-btn in ui.html")
+			}
+			deleteBtnSlice := body[deleteBtnIdx : deleteBtnIdx+deleteBtnEndRel+len("</button>")]
+			if !strings.Contains(deleteBtnSlice, "<svg") {
+				t.Errorf("expected #drawer-delete-btn to contain <svg icon, got %q", deleteBtnSlice)
+			}
+			deleteBtnOpenCloseRel := strings.Index(deleteBtnSlice, ">")
+			if deleteBtnOpenCloseRel < 0 {
+				t.Fatalf("expected closing '>' on #drawer-delete-btn opening tag, got %q", deleteBtnSlice)
+			}
+			deleteBtnInner := deleteBtnSlice[deleteBtnOpenCloseRel+1 : len(deleteBtnSlice)-len("</button>")]
+			if strings.Contains(deleteBtnInner, "Delete Run") {
+				t.Errorf("expected #drawer-delete-btn inner HTML not to contain 'Delete Run' button text, got %q", deleteBtnInner)
 			}
 			for _, cssWant := range []string{
 				"-webkit-line-clamp: 30;",
@@ -2231,6 +2259,225 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
 			}
 		})
 
+		t.Run("delete run confirmation modal replaces window.confirm and handles open, cancel/escape, busy state, success, and error", func(t *testing.T) {
+			if strings.Contains(body, "window.confirm") {
+				t.Fatalf("expected ui.html not to use window.confirm")
+			}
+			for _, idWant := range []string{
+				`id="delete-run-modal"`,
+				`id="delete-modal-title"`,
+				`id="delete-modal-message"`,
+				`id="delete-modal-cancel-btn"`,
+				`id="delete-modal-confirm-btn"`,
+				`id="delete-modal-close-btn"`,
+				`.modal.confirm-modal { max-width: 440px; }`,
+			} {
+				if !strings.Contains(body, idWant) {
+					t.Errorf("expected %q in ui.html", idWant)
+				}
+			}
+
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			var fnSources []string
+			for _, fnName := range []string{
+				"shortID",
+				"isSettingsMenuOpen",
+				"isNewRunModalOpen",
+				"openDeleteRunModal",
+				"closeDeleteRunModal",
+				"confirmDeleteRun",
+				"handleBoardKeydown",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := `
+(async () => {
+` + strings.Join(fnSources, "\n") + `
+  const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+  const runId = "01a21e0c-bd67-7551-929c-f9fdf386a9ed";
+  const expectedShort = "01a21e0c…a9ed";
+  const expectedMessage = "Delete run " + expectedShort + " and its worktree, branch, artifacts, and workspace?";
+
+  const state = {
+    selectedRunId: runId,
+    eventsByRun: { [runId]: [{ id: "e1" }] },
+    selectedStepByRun: { [runId]: "plan" },
+    openDetailsKeys: new Set([runId + ":prompt", runId + ":ledger", "other:prompt"]),
+    runStatuses: new Map([[runId, "succeeded"]])
+  };
+
+  let focusedId = null;
+  function makeBtn(id, text = "") {
+    return {
+      id,
+      hidden: false,
+      disabled: false,
+      textContent: text,
+      focus() { focusedId = id; }
+    };
+  }
+
+  const elements = {
+    "delete-run-modal": { hidden: true },
+    "delete-modal-message": { textContent: "" },
+    "delete-modal-confirm-btn": makeBtn("delete-modal-confirm-btn", "Delete Run"),
+    "delete-modal-cancel-btn": makeBtn("delete-modal-cancel-btn", "Cancel"),
+    "delete-modal-close-btn": makeBtn("delete-modal-close-btn", "✕"),
+    "drawer-delete-btn": makeBtn("drawer-delete-btn", ""),
+    "new-run-modal": { hidden: true },
+    "settings-dropdown": { hidden: true },
+    "search-input": makeBtn("search-input", "")
+  };
+
+  const document = {
+    getElementById(id) {
+      return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
+    }
+  };
+
+  let fetchCalls = [];
+  let pendingFetchResolve = null;
+  let fetchImpl = async (url, opts) => {
+    fetchCalls.push({ url, opts });
+    return new Promise((resolve) => {
+      pendingFetchResolve = resolve;
+    });
+  };
+  globalThis.fetch = (url, opts) => fetchImpl(url, opts);
+
+  let toasts = [];
+  function showToast(msg) { toasts.push(msg); }
+
+  let pollCount = 0;
+  async function pollAll() { pollCount++; }
+
+  let selectRunCalls = [];
+  function selectRun(id) {
+    selectRunCalls.push(id);
+    state.selectedRunId = id;
+  }
+  function closeNewRunModal() {
+    elements["new-run-modal"].hidden = true;
+  }
+
+  // 1. Opening populates exact message, focuses cancel button, and does not fetch
+  openDeleteRunModal();
+  assert(elements["delete-run-modal"].hidden === false, "modal should open");
+  assert(elements["delete-modal-message"].textContent === expectedMessage,
+    "unexpected modal message: " + elements["delete-modal-message"].textContent);
+  assert(focusedId === "delete-modal-cancel-btn", "cancel button should be focused on open, got: " + focusedId);
+  assert(fetchCalls.length === 0, "opening modal must not trigger fetch");
+
+  // 2. Cancel closes the modal without clearing selectedRunId and without fetch, restoring focus to drawer delete button
+  closeDeleteRunModal();
+  assert(elements["delete-run-modal"].hidden === true, "modal should close on cancel");
+  assert(state.selectedRunId === runId, "selectedRunId should remain set after cancel");
+  assert(fetchCalls.length === 0, "cancel must not trigger fetch");
+  assert(focusedId === "drawer-delete-btn", "focus should restore to drawer-delete-btn on dismiss");
+
+  // 3. Escape closes the delete modal first and leaves the run drawer open (selectedRunId intact)
+  openDeleteRunModal();
+  assert(elements["delete-run-modal"].hidden === false, "modal should reopen");
+  handleBoardKeydown({ key: "Escape", target: { tagName: "BUTTON" }, preventDefault() {} });
+  assert(elements["delete-run-modal"].hidden === true, "Escape should close delete modal");
+  assert(state.selectedRunId === runId, "Escape with delete modal open must leave drawer open (selectedRunId intact)");
+  assert(selectRunCalls.length === 0, "Escape on delete modal must not call selectRun(null)");
+  assert(fetchCalls.length === 0, "Escape must not trigger fetch");
+
+  // 4. Confirm sends DELETE /v1/runs/<id>, shows busy state while pending, and ignores dismiss while in-flight
+  openDeleteRunModal();
+  const confirmPromise = confirmDeleteRun();
+  assert(fetchCalls.length === 1, "confirm should trigger one fetch");
+  assert(fetchCalls[0].url === "/v1/runs/" + encodeURIComponent(runId) && fetchCalls[0].opts.method === "DELETE",
+    "unexpected fetch call: " + JSON.stringify(fetchCalls[0]));
+  assert(elements["delete-modal-confirm-btn"].disabled === true, "confirm button should be disabled while pending");
+  assert(elements["delete-modal-confirm-btn"].textContent === "Deleting…", "confirm button should show 'Deleting…'");
+  assert(elements["delete-modal-cancel-btn"].disabled === true, "cancel button should be disabled while pending");
+  assert(elements["delete-modal-close-btn"].disabled === true, "close button should be disabled while pending");
+  assert(elements["drawer-delete-btn"].disabled === true, "drawer delete button should be disabled while pending");
+
+  // Attempt to close via Cancel/Escape while in-flight -> must not close
+  closeDeleteRunModal();
+  handleBoardKeydown({ key: "Escape", target: { tagName: "BUTTON" }, preventDefault() {} });
+  assert(elements["delete-run-modal"].hidden === false, "modal must not dismiss while DELETE is in flight");
+
+  // 5. Non-OK response restores buttons, closes modal, keeps selectedRunId, and shows error toast
+  pendingFetchResolve({
+    ok: false,
+    status: 409,
+    async json() { return { error: "run is active" }; }
+  });
+  await confirmPromise;
+  assert(elements["delete-run-modal"].hidden === true, "modal should close on error response");
+  assert(elements["delete-modal-confirm-btn"].disabled === false, "confirm button re-enabled after error");
+  assert(elements["delete-modal-confirm-btn"].textContent === "Delete Run", "confirm button text restored after error");
+  assert(elements["delete-modal-cancel-btn"].disabled === false, "cancel button re-enabled after error");
+  assert(elements["delete-modal-close-btn"].disabled === false, "close button re-enabled after error");
+  assert(elements["drawer-delete-btn"].disabled === false, "drawer delete button re-enabled after error");
+  assert(state.selectedRunId === runId, "selectedRunId should remain unchanged after error");
+  assert(toasts[toasts.length - 1] === "run is active", "expected error toast 'run is active', got: " + toasts[toasts.length - 1]);
+
+  // 5b. Network failure (rejected fetch) restores buttons, closes modal, keeps selectedRunId, and shows network error toast
+  openDeleteRunModal();
+  const prevFetchImpl = fetchImpl;
+  fetchImpl = async (url, opts) => {
+    fetchCalls.push({ url, opts });
+    throw new Error("connection reset");
+  };
+  await confirmDeleteRun();
+  fetchImpl = prevFetchImpl;
+  assert(fetchCalls.length === 2, "network failure confirm should trigger fetch");
+  assert(elements["delete-run-modal"].hidden === true, "modal should close on network failure");
+  assert(elements["delete-modal-confirm-btn"].disabled === false, "confirm button re-enabled after network failure");
+  assert(elements["delete-modal-confirm-btn"].textContent === "Delete Run", "confirm button text restored after network failure");
+  assert(elements["delete-modal-cancel-btn"].disabled === false, "cancel button re-enabled after network failure");
+  assert(elements["delete-modal-close-btn"].disabled === false, "close button re-enabled after network failure");
+  assert(elements["drawer-delete-btn"].disabled === false, "drawer delete button re-enabled after network failure");
+  assert(state.selectedRunId === runId, "selectedRunId should remain unchanged after network failure");
+  assert(toasts[toasts.length - 1] === "Network error deleting run",
+    "expected network error toast, got: " + toasts[toasts.length - 1]);
+
+  // 6. Success closes modal, cleans run state, calls selectRun(null), shows deleted toast, and awaits pollAll()
+  openDeleteRunModal();
+  const successPromise = confirmDeleteRun();
+  assert(fetchCalls.length === 3, "third confirm should trigger third fetch");
+  pendingFetchResolve({
+    ok: true,
+    status: 200,
+    async json() { return { status: "deleted" }; }
+  });
+  await successPromise;
+  assert(elements["delete-run-modal"].hidden === true, "modal should close on success");
+  assert(!(runId in state.eventsByRun), "eventsByRun entry should be deleted");
+  assert(!(runId in state.selectedStepByRun), "selectedStepByRun entry should be deleted");
+  assert(!state.openDetailsKeys.has(runId + ":prompt") && !state.openDetailsKeys.has(runId + ":ledger"),
+    "openDetailsKeys for run should be deleted");
+  assert(state.openDetailsKeys.has("other:prompt"), "unrelated openDetailsKeys should be preserved");
+  assert(!state.runStatuses.has(runId), "runStatuses entry should be deleted");
+  assert(selectRunCalls.length === 1 && selectRunCalls[0] === null && state.selectedRunId === null,
+    "selectRun(null) should be called on success");
+  assert(toasts[toasts.length - 1] === "Run " + expectedShort + " deleted",
+    "expected deleted toast, got: " + toasts[toasts.length - 1]);
+  assert(pollCount === 1, "pollAll should be awaited on success");
+})().catch(err => { console.error(err); process.exit(1); });
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("delete confirmation modal JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
 		unknownRecorder := httptest.NewRecorder()
 		unknownRequest := httptest.NewRequest(http.MethodGet, "/unknown", nil)
 		server.Handler().ServeHTTP(unknownRecorder, unknownRequest)
@@ -2345,6 +2592,9 @@ func extractJSFunction(htmlSource, funcName string) (string, error) {
 	start := strings.Index(htmlSource, sig)
 	if start < 0 {
 		return "", fmt.Errorf("function %s not found", funcName)
+	}
+	if start >= 6 && htmlSource[start-6:start] == "async " {
+		start -= 6
 	}
 	braceStart := strings.Index(htmlSource[start:], "{")
 	if braceStart < 0 {
