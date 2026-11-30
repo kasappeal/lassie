@@ -401,6 +401,12 @@ func TestServerRoutes(t *testing.T) {
 			`id="delete-modal-cancel-btn"`,
 			`id="delete-modal-confirm-btn"`,
 			`id="delete-modal-close-btn"`,
+			`aria-label="No, cancel deletion"`,
+			`title="Cancel (n / Esc)">NO</button>`,
+			`aria-label="Yes, delete run"`,
+			`title="Confirm delete (y)">YES</button>`,
+			"isDeletableRun",
+			"isDeleteRunModalOpen",
 			"openDeleteRunModal",
 			"closeDeleteRunModal",
 			"confirmDeleteRun",
@@ -1863,6 +1869,7 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 			}
 			var fnSources []string
 			for _, fnName := range []string{
+				"shortID",
 				"escapeHTML",
 				"relativeTime",
 				"stateIconSVG",
@@ -1873,8 +1880,12 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 				"isTypingElement",
 				"isSettingsMenuOpen",
 				"isNewRunModalOpen",
+				"isDeletableRun",
+				"isDeleteRunModalOpen",
 				"findCardElementByRunId",
 				"renderBoardView",
+				"openDeleteRunModal",
+				"closeDeleteRunModal",
 				"openNewRunModal",
 				"closeNewRunModal",
 				"getNonEmptyCardColumns",
@@ -1892,8 +1903,10 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
 
 const state = {
+  runs: [],
   selectedRunId: null,
   focusedRunId: null,
+  deleteTargetRunId: null,
   projectFilter: "",
   lastBoardSig: ""
 };
@@ -1940,6 +1953,11 @@ const newRunInput = makeFocusable("TEXTAREA", { id: "new-run-input" });
 const newRunInputEl = newRunInput;
 const headerBtn = makeFocusable("BUTTON", { id: "theme-toggle-btn" });
 const settingsDropdown = { id: "settings-dropdown", hidden: true };
+const deleteRunModal = { id: "delete-run-modal", hidden: true };
+const deleteModalMessage = { id: "delete-modal-message", textContent: "" };
+const deleteModalCancelBtn = makeFocusable("BUTTON", { id: "delete-modal-cancel-btn", disabled: false, textContent: "NO" });
+const deleteModalConfirmBtn = makeFocusable("BUTTON", { id: "delete-modal-confirm-btn", disabled: false, textContent: "YES" });
+const deleteModalCloseBtn = makeFocusable("BUTTON", { id: "delete-modal-close-btn", disabled: false, textContent: "✕" });
 
 let cardNodesByCol = {};
 let allCardNodes = [];
@@ -1998,13 +2016,22 @@ const elements = {
   "new-run-error": newRunError,
   "new-run-project": newRunProject,
   "new-run-input": newRunInput,
-  "settings-dropdown": settingsDropdown
+  "settings-dropdown": settingsDropdown,
+  "delete-run-modal": deleteRunModal,
+  "delete-modal-message": deleteModalMessage,
+  "delete-modal-cancel-btn": deleteModalCancelBtn,
+  "delete-modal-confirm-btn": deleteModalConfirmBtn,
+  "delete-modal-close-btn": deleteModalCloseBtn
 };
 
 const selectedRunCalls = [];
 function selectRun(runId) {
   selectedRunCalls.push(runId);
   state.selectedRunId = runId;
+}
+let confirmDeleteCalls = 0;
+function confirmDeleteRun() {
+  confirmDeleteCalls++;
 }
 function syncNewRunComposer() {}
 
@@ -2111,6 +2138,7 @@ const boardRuns = [
   { id: "f1", project: "collie", status: "failed", task: { title: "Fail 1" }, steps: [] },
   { id: "f2", project: "collie", status: "cancelled", task: { title: "Cancel 2" }, steps: [] }
 ];
+state.runs = boardRuns;
 renderBoardView(boardRuns);
 
 // Initial entry when nothing is focused: first card (row 0) of first non-empty column (r1 in running, skipping empty queued)
@@ -2251,6 +2279,114 @@ assert(state.focusedRunId === "r1", "r1 should be focused again");
 state.lastBoardSig = "";
 renderBoardView(boardRuns.filter(r => r.id !== "r1"));
 assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the focused run is no longer in the rendered board");
+
+// 15. 'd' shortcut opens delete confirmation modal only for a focused settled card (succeeded, failed, cancelled)
+const fullRuns = [
+  { id: "q1", project: "collie", status: "queued", task: { title: "Queue 1" }, steps: [] },
+  { id: "r1", project: "collie", status: "running", task: { title: "Run 1" }, steps: [] },
+  { id: "w1", project: "collie", status: "waiting_for_user", task: { title: "Wait 1" }, steps: [] },
+  { id: "s1", project: "collie", status: "succeeded", task: { title: "Succ 1" }, steps: [] },
+  { id: "f1", project: "collie", status: "failed", task: { title: "Fail 1" }, steps: [] },
+  { id: "f2", project: "collie", status: "cancelled", task: { title: "Cancel 2" }, steps: [] }
+];
+state.runs = fullRuns;
+state.lastBoardSig = "";
+renderBoardView(fullRuns);
+
+// 15a. No-op when no card is focused (even if state.focusedRunId is stale) or when focus is on header button
+state.focusedRunId = "s1";
+document.activeElement = null;
+const dUnfocused = makeKeyEvent("d");
+handleBoardKeydown(dUnfocused);
+assert(!dUnfocused.defaultPrevented && deleteRunModal.hidden === true && state.deleteTargetRunId === null,
+  "'d' with null activeElement and stale focusedRunId must be a no-op");
+
+headerBtn.focus();
+const dOnHeaderBtn = makeKeyEvent("d", { target: headerBtn });
+handleBoardKeydown(dOnHeaderBtn);
+assert(!dOnHeaderBtn.defaultPrevented && deleteRunModal.hidden === true && state.deleteTargetRunId === null,
+  "'d' with focus on a non-card button must be a no-op");
+
+// 15b. No-op (and no preventDefault) when focused card is non-settled (queued, running, waiting_for_user)
+for (const nonSettledId of ["q1", "r1", "w1"]) {
+  findCardElementByRunId(nonSettledId).focus();
+  state.focusedRunId = nonSettledId;
+  const dNonSettled = makeKeyEvent("d");
+  handleBoardKeydown(dNonSettled);
+  assert(!dNonSettled.defaultPrevented && deleteRunModal.hidden === true && state.deleteTargetRunId === null,
+    "'d' on non-settled run " + nonSettledId + " must not preventDefault or open modal");
+}
+
+// 15c. No-op when typing, modifiers held, IME composing, settings menu open, new-run modal open, or drawer open
+findCardElementByRunId("s1").focus();
+state.focusedRunId = "s1";
+
+const dTyping = makeKeyEvent("d", { target: searchInput });
+handleBoardKeydown(dTyping);
+assert(!dTyping.defaultPrevented && deleteRunModal.hidden === true, "'d' while typing must be ignored");
+
+for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }]) {
+  const dMod = makeKeyEvent("d", mod);
+  handleBoardKeydown(dMod);
+  assert(!dMod.defaultPrevented && deleteRunModal.hidden === true, "'d' with modifier/IME " + JSON.stringify(mod) + " must be ignored");
+}
+
+settingsDropdown.hidden = false;
+const dSettingsOpen = makeKeyEvent("d");
+handleBoardKeydown(dSettingsOpen);
+assert(!dSettingsOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' while settings menu is open must be ignored");
+settingsDropdown.hidden = true;
+
+newRunModal.hidden = false;
+const dNewRunOpen = makeKeyEvent("d");
+handleBoardKeydown(dNewRunOpen);
+assert(!dNewRunOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' while new-run modal is open must be ignored");
+newRunModal.hidden = true;
+
+state.selectedRunId = "s1";
+const dDrawerOpen = makeKeyEvent("d");
+handleBoardKeydown(dDrawerOpen);
+assert(!dDrawerOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' while run drawer is open must be ignored");
+state.selectedRunId = null;
+
+// 15d. 'd' on focused settled cards (succeeded, failed, cancelled) opens delete modal, leaves drawer closed, focuses NO, and 'n' / Escape cancel and restore card focus
+for (const settledId of ["s1", "f1", "f2"]) {
+  const cardEl = findCardElementByRunId(settledId);
+  cardEl.focus();
+  const focusCallsBefore = cardEl.focusCalls.length;
+  const dSettled = makeKeyEvent("d");
+  handleBoardKeydown(dSettled);
+  assert(dSettled.defaultPrevented, "'d' on settled card " + settledId + " should call preventDefault");
+  assert(deleteRunModal.hidden === false, "'d' on settled card " + settledId + " should open #delete-run-modal");
+  assert(state.deleteTargetRunId === settledId, "state.deleteTargetRunId should be " + settledId + ", got " + state.deleteTargetRunId);
+  assert(state.selectedRunId === null, "'d' from board must leave drawer closed (state.selectedRunId === null)");
+  assert(document.activeElement === deleteModalCancelBtn, "opening delete modal should focus NO (#delete-modal-cancel-btn)");
+
+  // While delete modal is open, board shortcuts ('j', '/', 'd') are suppressed
+  const jInDelModal = makeKeyEvent("j");
+  handleBoardKeydown(jInDelModal);
+  assert(!jInDelModal.defaultPrevented && state.focusedRunId === settledId, "'j' must be suppressed while delete modal is open");
+
+  // Dismiss with 'n' for s1/f1 and 'Escape' for f2; verify focus restores to card with { preventScroll: true }
+  const dismissKey = settledId === "f2" ? "Escape" : "n";
+  const dismissEv = makeKeyEvent(dismissKey);
+  handleBoardKeydown(dismissEv);
+  assert(dismissEv.defaultPrevented, dismissKey + " in delete modal should call preventDefault");
+  assert(deleteRunModal.hidden === true && state.deleteTargetRunId === null, dismissKey + " should close delete modal and clear deleteTargetRunId");
+  assert(document.activeElement === cardEl, dismissKey + " should restore focus to card " + settledId);
+  const restoredOpts = cardEl.focusCalls[cardEl.focusCalls.length - 1];
+  assert(cardEl.focusCalls.length === focusCallsBefore + 1 && restoredOpts && restoredOpts.preventScroll === true,
+    "closing delete modal from board should restore card focus with { preventScroll: true }");
+}
+
+// 15e. 'y' while delete modal is open calls preventDefault and triggers confirmDeleteRun()
+findCardElementByRunId("s1").focus();
+handleBoardKeydown(makeKeyEvent("d"));
+assert(deleteRunModal.hidden === false, "delete modal should open for 'y' test");
+const yEv = makeKeyEvent("y");
+handleBoardKeydown(yEv);
+assert(yEv.defaultPrevented && confirmDeleteCalls === 1, "'y' in delete modal should call preventDefault and confirmDeleteRun()");
+closeDeleteRunModal();
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
@@ -2270,6 +2406,10 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
 				`id="delete-modal-cancel-btn"`,
 				`id="delete-modal-confirm-btn"`,
 				`id="delete-modal-close-btn"`,
+				`aria-label="No, cancel deletion"`,
+				`title="Cancel (n / Esc)">NO</button>`,
+				`aria-label="Yes, delete run"`,
+				`title="Confirm delete (y)">YES</button>`,
 				`.modal.confirm-modal { max-width: 440px; }`,
 			} {
 				if !strings.Contains(body, idWant) {
@@ -2285,8 +2425,12 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
 			var fnSources []string
 			for _, fnName := range []string{
 				"shortID",
+				"isTypingElement",
 				"isSettingsMenuOpen",
 				"isNewRunModalOpen",
+				"isDeletableRun",
+				"isDeleteRunModalOpen",
+				"findCardElementByRunId",
 				"openDeleteRunModal",
 				"closeDeleteRunModal",
 				"confirmDeleteRun",
@@ -2308,42 +2452,91 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
   const expectedShort = "01a21e0c…a9ed";
   const expectedMessage = "Delete run " + expectedShort + " and its worktree, branch, artifacts, and workspace?";
 
+  const boardRunId = "01a21e0c-bd67-7551-929c-000000000002";
+  const expectedBoardShort = "01a21e0c…0002";
+
   const state = {
+    runs: [
+      { id: runId, status: "succeeded" },
+      { id: boardRunId, status: "failed" }
+    ],
     selectedRunId: runId,
-    eventsByRun: { [runId]: [{ id: "e1" }] },
-    selectedStepByRun: { [runId]: "plan" },
-    openDetailsKeys: new Set([runId + ":prompt", runId + ":ledger", "other:prompt"]),
-    runStatuses: new Map([[runId, "succeeded"]])
+    focusedRunId: null,
+    deleteTargetRunId: null,
+    eventsByRun: { [runId]: [{ id: "e1" }], [boardRunId]: [{ id: "e2" }] },
+    selectedStepByRun: { [runId]: "plan", [boardRunId]: "build" },
+    openDetailsKeys: new Set([runId + ":prompt", runId + ":ledger", boardRunId + ":prompt", "other:prompt"]),
+    runStatuses: new Map([[runId, "succeeded"], [boardRunId, "failed"]])
   };
 
   let focusedId = null;
   function makeBtn(id, text = "") {
-    return {
+    const el = {
       id,
+      tagName: "BUTTON",
       hidden: false,
       disabled: false,
       textContent: text,
-      focus() { focusedId = id; }
+      focusCalls: [],
+      focus(opts) {
+        focusedId = id;
+        this.focusCalls.push(opts || null);
+        document.activeElement = el;
+      }
     };
+    return el;
   }
+
+  const boardCardEl = {
+    id: "card-" + boardRunId,
+    tagName: "ARTICLE",
+    dataset: { runId: boardRunId },
+    focusCalls: [],
+    focus(opts) {
+      focusedId = this.id;
+      this.focusCalls.push(opts || null);
+      document.activeElement = boardCardEl;
+    }
+  };
 
   const elements = {
     "delete-run-modal": { hidden: true },
     "delete-modal-message": { textContent: "" },
-    "delete-modal-confirm-btn": makeBtn("delete-modal-confirm-btn", "Delete Run"),
-    "delete-modal-cancel-btn": makeBtn("delete-modal-cancel-btn", "Cancel"),
+    "delete-modal-confirm-btn": makeBtn("delete-modal-confirm-btn", "YES"),
+    "delete-modal-cancel-btn": makeBtn("delete-modal-cancel-btn", "NO"),
     "delete-modal-close-btn": makeBtn("delete-modal-close-btn", "✕"),
     "drawer-delete-btn": makeBtn("drawer-delete-btn", ""),
     "new-run-modal": { hidden: true },
     "settings-dropdown": { hidden: true },
-    "search-input": makeBtn("search-input", "")
+    "search-input": makeBtn("search-input", ""),
+    "board-view": {
+      querySelectorAll(sel) {
+        if (sel === ".kcard[data-run-id]") return [boardCardEl];
+        return [];
+      }
+    }
   };
 
   const document = {
+    activeElement: null,
     getElementById(id) {
       return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
     }
   };
+
+  function makeKeyEvent(key, overrides) {
+    let prevented = false;
+    return Object.assign({
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      isComposing: false,
+      target: document.activeElement || { tagName: "BUTTON" },
+      preventDefault() { prevented = true; },
+      get defaultPrevented() { return prevented; }
+    }, overrides || {});
+  }
 
   let fetchCalls = [];
   let pendingFetchResolve = null;
@@ -2370,34 +2563,66 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
     elements["new-run-modal"].hidden = true;
   }
 
-  // 1. Opening populates exact message, focuses cancel button, and does not fetch
-  openDeleteRunModal();
+  // 1. Opening (including with a MouseEvent from click handler) populates exact message, sets YES/NO, focuses NO button, and does not fetch
+  openDeleteRunModal({ type: "click" });
   assert(elements["delete-run-modal"].hidden === false, "modal should open");
+  assert(state.deleteTargetRunId === runId, "deleteTargetRunId should fall back to selectedRunId when given MouseEvent");
   assert(elements["delete-modal-message"].textContent === expectedMessage,
     "unexpected modal message: " + elements["delete-modal-message"].textContent);
-  assert(focusedId === "delete-modal-cancel-btn", "cancel button should be focused on open, got: " + focusedId);
+  assert(elements["delete-modal-confirm-btn"].textContent === "YES", "confirm button should read 'YES'");
+  assert(elements["delete-modal-cancel-btn"].textContent === "NO", "cancel button should read 'NO'");
+  assert(focusedId === "delete-modal-cancel-btn", "NO button should be focused on open, got: " + focusedId);
   assert(fetchCalls.length === 0, "opening modal must not trigger fetch");
 
   // 2. Cancel closes the modal without clearing selectedRunId and without fetch, restoring focus to drawer delete button
   closeDeleteRunModal();
   assert(elements["delete-run-modal"].hidden === true, "modal should close on cancel");
+  assert(state.deleteTargetRunId === null, "deleteTargetRunId should be cleared on cancel");
   assert(state.selectedRunId === runId, "selectedRunId should remain set after cancel");
   assert(fetchCalls.length === 0, "cancel must not trigger fetch");
   assert(focusedId === "drawer-delete-btn", "focus should restore to drawer-delete-btn on dismiss");
 
-  // 3. Escape closes the delete modal first and leaves the run drawer open (selectedRunId intact)
+  // 3. Escape and 'n' close the delete modal first and leave the run drawer open (selectedRunId intact)
   openDeleteRunModal();
   assert(elements["delete-run-modal"].hidden === false, "modal should reopen");
-  handleBoardKeydown({ key: "Escape", target: { tagName: "BUTTON" }, preventDefault() {} });
+  const escEv = makeKeyEvent("Escape");
+  handleBoardKeydown(escEv);
+  assert(escEv.defaultPrevented, "Escape on delete modal should call preventDefault");
   assert(elements["delete-run-modal"].hidden === true, "Escape should close delete modal");
   assert(state.selectedRunId === runId, "Escape with delete modal open must leave drawer open (selectedRunId intact)");
   assert(selectRunCalls.length === 0, "Escape on delete modal must not call selectRun(null)");
   assert(fetchCalls.length === 0, "Escape must not trigger fetch");
+  assert(focusedId === "drawer-delete-btn", "Escape should restore focus to drawer-delete-btn when drawer is open");
 
-  // 4. Confirm sends DELETE /v1/runs/<id>, shows busy state while pending, and ignores dismiss while in-flight
   openDeleteRunModal();
-  const confirmPromise = confirmDeleteRun();
-  assert(fetchCalls.length === 1, "confirm should trigger one fetch");
+  const nEv = makeKeyEvent("n");
+  handleBoardKeydown(nEv);
+  assert(nEv.defaultPrevented, "'n' on delete modal should call preventDefault");
+  assert(elements["delete-run-modal"].hidden === true, "'n' should close delete modal");
+  assert(state.selectedRunId === runId, "'n' with delete modal open must leave drawer open");
+  assert(fetchCalls.length === 0, "'n' must not trigger fetch");
+  assert(focusedId === "drawer-delete-btn", "'n' should restore focus to drawer-delete-btn when drawer is open");
+
+  // 3b. Modifiers (Ctrl/Meta/Alt) with 'y' or 'n' are ignored while modal is open
+  openDeleteRunModal();
+  for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+    const modY = makeKeyEvent("y", mod);
+    handleBoardKeydown(modY);
+    assert(!modY.defaultPrevented && fetchCalls.length === 0 && elements["delete-run-modal"].hidden === false,
+      "modified 'y' must be ignored");
+    const modN = makeKeyEvent("n", mod);
+    handleBoardKeydown(modN);
+    assert(!modN.defaultPrevented && elements["delete-run-modal"].hidden === false,
+      "modified 'n' must be ignored");
+  }
+  closeDeleteRunModal();
+
+  // 4. Confirm ('y' or click) sends DELETE /v1/runs/<id>, shows busy state while pending, and ignores y/n/Escape while in-flight
+  openDeleteRunModal();
+  const yConfirmEv = makeKeyEvent("y");
+  handleBoardKeydown(yConfirmEv);
+  assert(yConfirmEv.defaultPrevented, "'y' should call preventDefault");
+  assert(fetchCalls.length === 1, "'y' should trigger exactly one DELETE fetch");
   assert(fetchCalls[0].url === "/v1/runs/" + encodeURIComponent(runId) && fetchCalls[0].opts.method === "DELETE",
     "unexpected fetch call: " + JSON.stringify(fetchCalls[0]));
   assert(elements["delete-modal-confirm-btn"].disabled === true, "confirm button should be disabled while pending");
@@ -2406,28 +2631,35 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
   assert(elements["delete-modal-close-btn"].disabled === true, "close button should be disabled while pending");
   assert(elements["drawer-delete-btn"].disabled === true, "drawer delete button should be disabled while pending");
 
-  // Attempt to close via Cancel/Escape while in-flight -> must not close
+  // Attempt y/n/Escape and closeDeleteRunModal while in-flight -> preventDefault on keys, neither refetch nor dismiss
   closeDeleteRunModal();
-  handleBoardKeydown({ key: "Escape", target: { tagName: "BUTTON" }, preventDefault() {} });
-  assert(elements["delete-run-modal"].hidden === false, "modal must not dismiss while DELETE is in flight");
+  const yInFlight = makeKeyEvent("y");
+  handleBoardKeydown(yInFlight);
+  assert(yInFlight.defaultPrevented && fetchCalls.length === 1, "'y' while in-flight should preventDefault and not refetch");
+  const nInFlight = makeKeyEvent("n");
+  handleBoardKeydown(nInFlight);
+  assert(nInFlight.defaultPrevented && elements["delete-run-modal"].hidden === false, "'n' while in-flight should preventDefault and not dismiss");
+  const escInFlight = makeKeyEvent("Escape");
+  handleBoardKeydown(escInFlight);
+  assert(escInFlight.defaultPrevented && elements["delete-run-modal"].hidden === false, "Escape while in-flight should preventDefault and not dismiss");
 
-  // 5. Non-OK response restores buttons, closes modal, keeps selectedRunId, and shows error toast
+  // 5. Non-OK response restores buttons to 'YES', closes modal, keeps selectedRunId, and shows error toast
   pendingFetchResolve({
     ok: false,
     status: 409,
     async json() { return { error: "run is active" }; }
   });
-  await confirmPromise;
+  await new Promise(r => setTimeout(r, 0));
   assert(elements["delete-run-modal"].hidden === true, "modal should close on error response");
   assert(elements["delete-modal-confirm-btn"].disabled === false, "confirm button re-enabled after error");
-  assert(elements["delete-modal-confirm-btn"].textContent === "Delete Run", "confirm button text restored after error");
+  assert(elements["delete-modal-confirm-btn"].textContent === "YES", "confirm button text restored to 'YES' after error");
   assert(elements["delete-modal-cancel-btn"].disabled === false, "cancel button re-enabled after error");
   assert(elements["delete-modal-close-btn"].disabled === false, "close button re-enabled after error");
   assert(elements["drawer-delete-btn"].disabled === false, "drawer delete button re-enabled after error");
   assert(state.selectedRunId === runId, "selectedRunId should remain unchanged after error");
   assert(toasts[toasts.length - 1] === "run is active", "expected error toast 'run is active', got: " + toasts[toasts.length - 1]);
 
-  // 5b. Network failure (rejected fetch) restores buttons, closes modal, keeps selectedRunId, and shows network error toast
+  // 5b. Network failure (rejected fetch) restores buttons to 'YES', closes modal, keeps selectedRunId, and shows network error toast
   openDeleteRunModal();
   const prevFetchImpl = fetchImpl;
   fetchImpl = async (url, opts) => {
@@ -2439,7 +2671,7 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
   assert(fetchCalls.length === 2, "network failure confirm should trigger fetch");
   assert(elements["delete-run-modal"].hidden === true, "modal should close on network failure");
   assert(elements["delete-modal-confirm-btn"].disabled === false, "confirm button re-enabled after network failure");
-  assert(elements["delete-modal-confirm-btn"].textContent === "Delete Run", "confirm button text restored after network failure");
+  assert(elements["delete-modal-confirm-btn"].textContent === "YES", "confirm button text restored to 'YES' after network failure");
   assert(elements["delete-modal-cancel-btn"].disabled === false, "cancel button re-enabled after network failure");
   assert(elements["delete-modal-close-btn"].disabled === false, "close button re-enabled after network failure");
   assert(elements["drawer-delete-btn"].disabled === false, "drawer delete button re-enabled after network failure");
@@ -2458,6 +2690,7 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
   });
   await successPromise;
   assert(elements["delete-run-modal"].hidden === true, "modal should close on success");
+  assert(state.deleteTargetRunId === null, "deleteTargetRunId should be cleared on success");
   assert(!(runId in state.eventsByRun), "eventsByRun entry should be deleted");
   assert(!(runId in state.selectedStepByRun), "selectedStepByRun entry should be deleted");
   assert(!state.openDetailsKeys.has(runId + ":prompt") && !state.openDetailsKeys.has(runId + ":ledger"),
@@ -2469,6 +2702,41 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
   assert(toasts[toasts.length - 1] === "Run " + expectedShort + " deleted",
     "expected deleted toast, got: " + toasts[toasts.length - 1]);
   assert(pollCount === 1, "pollAll should be awaited on success");
+
+  // 7. Board card 'd' -> 'n' restores focus to card with { preventScroll: true }; 'd' -> 'y' deletes targetRunId when selectedRunId is null
+  boardCardEl.focus();
+  state.focusedRunId = boardRunId;
+  const dFromCard = makeKeyEvent("d");
+  handleBoardKeydown(dFromCard);
+  assert(dFromCard.defaultPrevented, "'d' on focused settled card should call preventDefault");
+  assert(elements["delete-run-modal"].hidden === false, "modal should open from board card 'd'");
+  assert(state.deleteTargetRunId === boardRunId && state.selectedRunId === null,
+    "deleteTargetRunId should be set to board card runId while selectedRunId stays null");
+  assert(focusedId === "delete-modal-cancel-btn", "NO button should be focused");
+
+  const nFromCard = makeKeyEvent("n");
+  handleBoardKeydown(nFromCard);
+  assert(nFromCard.defaultPrevented && elements["delete-run-modal"].hidden === true, "'n' should close modal");
+  assert(document.activeElement === boardCardEl, "'n' should restore focus to the board card");
+  assert(boardCardEl.focusCalls[boardCardEl.focusCalls.length - 1] &&
+    boardCardEl.focusCalls[boardCardEl.focusCalls.length - 1].preventScroll === true,
+    "restoring focus to board card should pass { preventScroll: true }");
+
+  // Reopen with 'd' and confirm with 'y'
+  handleBoardKeydown(makeKeyEvent("d"));
+  handleBoardKeydown(makeKeyEvent("y"));
+  assert(fetchCalls.length === 4 && fetchCalls[3].url === "/v1/runs/" + encodeURIComponent(boardRunId),
+    "'y' should DELETE boardRunId when opened from board card");
+  pendingFetchResolve({
+    ok: true,
+    status: 200,
+    async json() { return { status: "deleted" }; }
+  });
+  await new Promise(r => setTimeout(r, 0));
+  assert(elements["delete-run-modal"].hidden === true, "modal should close after board card delete");
+  assert(state.focusedRunId === null, "focusedRunId matching deleted run should be cleared");
+  assert(toasts[toasts.length - 1] === "Run " + expectedBoardShort + " deleted",
+    "expected deleted toast for board card run, got: " + toasts[toasts.length - 1]);
 })().catch(err => { console.error(err); process.exit(1); });
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
