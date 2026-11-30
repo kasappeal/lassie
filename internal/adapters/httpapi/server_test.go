@@ -378,13 +378,21 @@ func TestServerRoutes(t *testing.T) {
 			"Resume Run",
 			`id="waiting-resume-btn"`,
 			"max-width: 960px;",
-			"min-height: 360px;",
+			"max-height: 40vh;",
+			"min-height: 54px;",
 			`<span id="modal-title">New Run</span>`,
 			`<div class="field-row">`,
 			"grid-template-columns: 1fr 1fr;",
-			`<textarea id="new-run-input" rows="18" aria-label="Task prompt"`,
-			`title="Submit run (Ctrl+Enter / ⌘+Enter)"`,
+			`id="new-run-input-highlight" class="composer-highlight" aria-hidden="true"`,
+			`<textarea id="new-run-input" class="composer-input" rows="2" aria-label="Task prompt"`,
+			`id="waiting-answer-input-highlight" class="composer-highlight" aria-hidden="true"`,
+			`id="waiting-answer-input" class="composer-input" rows="2" aria-label="Answer for coordinator"`,
+			"renderComposerMarkdownHTML",
+			"autoGrowComposer",
+			"syncNewRunComposer",
+			"syncWaitingAnswerComposer",
 			"handleNewRunInputKeydown",
+			"handleWaitingAnswerKeydown",
 			`aria-label="Delete Run"`,
 			`id="drawer-delete-btn"`,
 			`id="delete-run-modal"`,
@@ -422,6 +430,8 @@ func TestServerRoutes(t *testing.T) {
 			"Task Title",
 			"Task Input",
 			"Leave as Coordinated to let the manager session triage and select a workflow.",
+			`rows="18"`,
+			"min-height: 360px;",
 			"<span>Waiting for you</span>",
 			"waiting-card",
 			"waiting-action-card",
@@ -716,27 +726,48 @@ assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
 			}
 		})
 
-		t.Run("handleNewRunInputKeydown submits form on Ctrl+Enter and Cmd+Enter", func(t *testing.T) {
-			fnSource, err := extractJSFunction(body, "handleNewRunInputKeydown")
-			if err != nil {
-				t.Fatalf("extract handleNewRunInputKeydown: %v", err)
+		t.Run("handleNewRunInputKeydown and handleWaitingAnswerKeydown follow Slack Enter/Shift+Enter/Ctrl+Enter semantics", func(t *testing.T) {
+			var fnSources []string
+			for _, fnName := range []string{
+				"handleComposerKeydown",
+				"handleNewRunInputKeydown",
+				"handleWaitingAnswerKeydown",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
 			}
 			nodePath, err := exec.LookPath("node")
 			if err != nil {
 				t.Skip("node not found in PATH; skipping JS execution check")
 			}
-			script := fnSource + `
+			script := strings.Join(fnSources, "\n") + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
 
-let submitCount = 0;
-const submitBtn = { disabled: false };
-const form = {
-  requestSubmit() { submitCount++; }
+let newRunSubmitCount = 0;
+let answerSubmitCount = 0;
+const submitBtn = {
+  disabled: false,
+  getAttribute(k) { return k === "aria-disabled" ? (this.disabled ? "true" : "false") : null; }
+};
+const sendBtn = {
+  disabled: false,
+  getAttribute(k) { return k === "aria-disabled" ? (this.disabled ? "true" : "false") : null; }
+};
+const newRunForm = {
+  requestSubmit() { newRunSubmitCount++; }
+};
+const answerForm = {
+  requestSubmit() { answerSubmitCount++; }
 };
 const document = {
   getElementById(id) {
     if (id === "modal-submit-btn") return submitBtn;
-    if (id === "new-run-form") return form;
+    if (id === "new-run-form") return newRunForm;
+    if (id === "waiting-send-btn") return sendBtn;
+    if (id === "waiting-answer-form") return answerForm;
     return null;
   }
 };
@@ -745,44 +776,511 @@ function makeEvent(overrides) {
   let prevented = false;
   return Object.assign({
     key: "Enter",
+    shiftKey: false,
     ctrlKey: false,
     metaKey: false,
+    altKey: false,
     isComposing: false,
+    keyCode: 13,
     preventDefault() { prevented = true; },
     get defaultPrevented() { return prevented; }
   }, overrides);
 }
 
-// 1. Plain Enter does not submit
+// 1. Plain Enter submits (Slack semantics)
 const plainEnter = makeEvent({});
 handleNewRunInputKeydown(plainEnter);
-assert(submitCount === 0 && !plainEnter.defaultPrevented, "plain Enter should not submit");
+assert(newRunSubmitCount === 1 && plainEnter.defaultPrevented, "plain Enter should submit new run");
 
-// 2. Ctrl+Enter submits
+const plainAnswerEnter = makeEvent({});
+handleWaitingAnswerKeydown(plainAnswerEnter);
+assert(answerSubmitCount === 1 && plainAnswerEnter.defaultPrevented, "plain Enter should submit waiting answer");
+
+// 2. Shift+Enter, Ctrl+Shift+Enter, Cmd+Shift+Enter, and Alt+Enter do not submit and do not prevent default (insert newline)
+const shiftEnter = makeEvent({ shiftKey: true });
+handleNewRunInputKeydown(shiftEnter);
+assert(newRunSubmitCount === 1 && !shiftEnter.defaultPrevented, "Shift+Enter should allow native newline in new run");
+
+const shiftAnswerEnter = makeEvent({ shiftKey: true });
+handleWaitingAnswerKeydown(shiftAnswerEnter);
+assert(answerSubmitCount === 1 && !shiftAnswerEnter.defaultPrevented, "Shift+Enter should allow native newline in waiting answer");
+
+const ctrlShiftEnter = makeEvent({ ctrlKey: true, shiftKey: true });
+handleNewRunInputKeydown(ctrlShiftEnter);
+assert(newRunSubmitCount === 1 && !ctrlShiftEnter.defaultPrevented, "Ctrl+Shift+Enter should allow newline without submitting");
+
+const cmdShiftEnter = makeEvent({ metaKey: true, shiftKey: true });
+handleWaitingAnswerKeydown(cmdShiftEnter);
+assert(answerSubmitCount === 1 && !cmdShiftEnter.defaultPrevented, "Cmd+Shift+Enter should allow newline without submitting");
+
+const altEnter = makeEvent({ altKey: true });
+handleNewRunInputKeydown(altEnter);
+assert(newRunSubmitCount === 1 && !altEnter.defaultPrevented, "Alt+Enter should allow newline without submitting");
+
+const altAnswerEnter = makeEvent({ altKey: true });
+handleWaitingAnswerKeydown(altAnswerEnter);
+assert(answerSubmitCount === 1 && !altAnswerEnter.defaultPrevented, "Alt+Enter in waiting composer should allow newline without submitting");
+
+// 3. Ctrl+Enter submits
 const ctrlEnter = makeEvent({ ctrlKey: true });
 handleNewRunInputKeydown(ctrlEnter);
-assert(submitCount === 1 && ctrlEnter.defaultPrevented, "Ctrl+Enter should submit");
+assert(newRunSubmitCount === 2 && ctrlEnter.defaultPrevented, "Ctrl+Enter should submit new run");
 
-// 3. Cmd+Enter (metaKey) submits
+const ctrlAnswerEnter = makeEvent({ ctrlKey: true });
+handleWaitingAnswerKeydown(ctrlAnswerEnter);
+assert(answerSubmitCount === 2 && ctrlAnswerEnter.defaultPrevented, "Ctrl+Enter should submit waiting answer");
+
+// 4. Cmd+Enter (metaKey) submits
 const cmdEnter = makeEvent({ metaKey: true });
 handleNewRunInputKeydown(cmdEnter);
-assert(submitCount === 2 && cmdEnter.defaultPrevented, "Cmd+Enter should submit");
+assert(newRunSubmitCount === 3 && cmdEnter.defaultPrevented, "Cmd+Enter should submit new run");
 
-// 4. IME composition does not submit
-const composingEnter = makeEvent({ ctrlKey: true, isComposing: true });
+const cmdAnswerEnter = makeEvent({ metaKey: true });
+handleWaitingAnswerKeydown(cmdAnswerEnter);
+assert(answerSubmitCount === 3 && cmdAnswerEnter.defaultPrevented, "Cmd+Enter should submit waiting answer");
+
+// 5. IME composition (isComposing or keyCode === 229) never submits
+const composingEnter = makeEvent({ isComposing: true });
 handleNewRunInputKeydown(composingEnter);
-assert(submitCount === 2 && !composingEnter.defaultPrevented, "composing Ctrl+Enter should not submit");
+assert(newRunSubmitCount === 3 && !composingEnter.defaultPrevented, "composing plain Enter should not submit");
 
-// 5. Disabled submit button ignores shortcut
+const composingCtrlEnter = makeEvent({ ctrlKey: true, isComposing: true });
+handleWaitingAnswerKeydown(composingCtrlEnter);
+assert(answerSubmitCount === 3 && !composingCtrlEnter.defaultPrevented, "composing Ctrl+Enter should not submit");
+
+const ime229Enter = makeEvent({ keyCode: 229 });
+handleNewRunInputKeydown(ime229Enter);
+assert(newRunSubmitCount === 3 && !ime229Enter.defaultPrevented, "IME keyCode 229 Enter should not submit");
+
+// 6. Disabled submit button refuses Enter-submit (prevents default newline and does not submit)
 submitBtn.disabled = true;
-const disabledEnter = makeEvent({ ctrlKey: true });
+const disabledEnter = makeEvent({});
 handleNewRunInputKeydown(disabledEnter);
-assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit button should not trigger form submit");
+assert(newRunSubmitCount === 3 && disabledEnter.defaultPrevented, "disabled submit button should refuse Enter submit and prevent default");
+
+sendBtn.disabled = true;
+const disabledAnswerEnter = makeEvent({});
+handleWaitingAnswerKeydown(disabledAnswerEnter);
+assert(answerSubmitCount === 3 && disabledAnswerEnter.defaultPrevented, "disabled send button should refuse Enter submit and prevent default");
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
-				t.Fatalf("handleNewRunInputKeydown failed: %v\n%s", err, string(out))
+				t.Fatalf("handleNewRunInputKeydown / handleWaitingAnswerKeydown failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("renderComposerMarkdownHTML, autoGrowComposer, and composer disabled-state sync cover all markdown tags, XSS escaping, 1:1 text preservation, and draft persistence", func(t *testing.T) {
+			if !strings.Contains(body, "scrollbar-gutter: stable;") {
+				t.Errorf("expected .composer-input, .composer-highlight to declare scrollbar-gutter: stable; in ui.html")
+			}
+
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			var fnSources []string
+			for _, fnName := range []string{
+				"escapeHTML",
+				"renderInlineMarkdownSegment",
+				"renderMarkdownLine",
+				"renderMarkdownOutsideFences",
+				"renderComposerMarkdownHTML",
+				"setButtonDisabledState",
+				"autoGrowComposer",
+				"syncNewRunComposer",
+				"syncWaitingAnswerComposer",
+				"handleComposerKeydown",
+				"handleWaitingAnswerKeydown",
+				"handleComposerWindowResize",
+				"formatTimestamp",
+				"stateIconSVG",
+				"statusBadgeHTML",
+				"workflowBadgeHTML",
+				"slugBadgeHTML",
+				"displayTaskTitle",
+				"renderDrawerTopBadgesHTML",
+				"renderTaskPromptHTML",
+				"renderDAGRowHTML",
+				"renderSelectedStepDetailHTML",
+				"findLatestNeedsUserEvent",
+				"formatEventDataBadges",
+				"renderDrawer",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+function decodeHTML(html) {
+  return html
+    .replace(/<[^>]+>/g, "")
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&amp;/g, "&");
+}
+
+function assertPreservesText(sample) {
+  const rendered = renderComposerMarkdownHTML(sample);
+  const expectedDecoded = sample.endsWith("\n") ? sample + "\n" : sample;
+  const gotDecoded = decodeHTML(rendered);
+  assert(gotDecoded === expectedDecoded,
+    "1:1 text mismatch for " + JSON.stringify(sample) + ": got " + JSON.stringify(gotDecoded) + ", want " + JSON.stringify(expectedDecoded));
+  return rendered;
+}
+
+// 1. Markdown constructs coverage + 1:1 character preservation
+const boldDouble = assertPreservesText("Hello **world**!");
+assert(boldDouble.includes('<span class="md-bold"><span class="md-syntax">**</span>world<span class="md-syntax">**</span></span>'),
+  "expected **bold** span: " + boldDouble);
+
+const unclosedBoldBeforeReal = assertPreservesText("**unclosed bold and **real bold**");
+assert(!unclosedBoldBeforeReal.includes('>unclosed bold and <'),
+  "unclosed ** must not pair across trailing whitespace: " + unclosedBoldBeforeReal);
+assert(unclosedBoldBeforeReal.includes('<span class="md-bold"><span class="md-syntax">**</span>real bold<span class="md-syntax">**</span></span>'),
+  "second **real bold** should still highlight: " + unclosedBoldBeforeReal);
+
+const boldSingle = assertPreservesText("Hello *slack* style");
+assert(boldSingle.includes('class="md-bold md-italic"') && boldSingle.includes('>slack<'),
+  "expected *bold/italic* span: " + boldSingle);
+
+const italicUnderscore = assertPreservesText("Use _italic_ text, _waiting_for_user_, and snake_case_var untouched");
+assert(italicUnderscore.includes('<span class="md-italic"><span class="md-syntax">_</span>italic<span class="md-syntax">_</span></span>'),
+  "expected _italic_ span: " + italicUnderscore);
+assert(italicUnderscore.includes('<span class="md-italic"><span class="md-syntax">_</span>waiting_for_user<span class="md-syntax">_</span></span>'),
+  "expected _waiting_for_user_ to scan past inner underscores to valid closing boundary: " + italicUnderscore);
+assert(!italicUnderscore.includes('<span class="md-italic"><span class="md-syntax">_</span>case<span class="md-syntax">_</span></span>'),
+  "snake_case_var mid-word underscores must not be italicized: " + italicUnderscore);
+
+const BT = "\x60";
+const FENCE = BT + BT + BT;
+
+const inlineCode = assertPreservesText("Run " + BT + "go test ./..." + BT + " now");
+assert(inlineCode.includes('<span class="md-code"><span class="md-syntax">' + BT + '</span>go test ./...<span class="md-syntax">' + BT + '</span></span>'),
+  "expected inline code span: " + inlineCode);
+
+const multiTickAndUnclosed = assertPreservesText(BT + BT + "empty" + BT + BT + " and " + BT + "real" + BT + " plus a " + BT + " b and " + BT + "code" + BT);
+assert(multiTickAndUnclosed.includes('<span class="md-code"><span class="md-syntax">' + BT + BT + '</span>empty<span class="md-syntax">' + BT + BT + '</span></span>'),
+  "double-backtick inline code should pair with matching double backtick: " + multiTickAndUnclosed);
+assert(multiTickAndUnclosed.includes('<span class="md-code"><span class="md-syntax">' + BT + '</span>real<span class="md-syntax">' + BT + '</span></span>'),
+  "single-backtick inline code should highlight after double-backtick span: " + multiTickAndUnclosed);
+assert(!multiTickAndUnclosed.includes('> b and <'),
+  "unclosed single backtick surrounded by spaces must not pair across whitespace to later span: " + multiTickAndUnclosed);
+assert(multiTickAndUnclosed.includes('<span class="md-code"><span class="md-syntax">' + BT + '</span>code<span class="md-syntax">' + BT + '</span></span>'),
+  "later code span after unclosed single backtick should highlight: " + multiTickAndUnclosed);
+
+const midLineFenceExample = assertPreservesText("Inline " + BT + " " + FENCE + "fenced code blocks" + FENCE + " " + BT + " and mid-line " + FENCE + "not a fence" + FENCE);
+assert(!midLineFenceExample.includes("md-codeblock"),
+  "mid-line triple backticks or inline-code triple backticks must not match as block fences: " + midLineFenceExample);
+assert(midLineFenceExample.includes('<span class="md-code"><span class="md-syntax">' + BT + '</span> ' + FENCE + 'fenced code blocks' + FENCE + ' <span class="md-syntax">' + BT + '</span></span>'),
+  "inline code wrapping triple backticks should render as inline md-code: " + midLineFenceExample);
+
+const fencedCode = assertPreservesText("Before\n" + FENCE + "go\nfmt.Println(\"**not bold**\")\n" + FENCE + "\nAfter");
+assert(fencedCode.includes('<span class="md-codeblock"><span class="md-syntax">' + FENCE + '</span>go\nfmt.Println(&quot;**not bold**&quot;)\n<span class="md-syntax">' + FENCE + '</span></span>'),
+  "expected fenced code block without inner bold parsing: " + fencedCode);
+
+const unclosedFenceTrailingNewline = assertPreservesText("Header\n" + FENCE + "sh\necho hi\n");
+assert(unclosedFenceTrailingNewline.includes('<span class="md-codeblock"><span class="md-syntax">' + FENCE + '</span>sh\necho hi\n</span>\n'),
+  "unclosed fence at EOF ending with newline should preserve md-codeblock and trailing newline: " + unclosedFenceTrailingNewline);
+
+const trailingNewlinePlain = assertPreservesText("Line with trailing newline\n");
+assert(trailingNewlinePlain.endsWith("\n\n"),
+  "input ending with newline should append extra trailing newline for textarea parity");
+
+const blockquote = assertPreservesText("> quoted **bold** line\nnormal line");
+assert(blockquote.includes('<span class="md-quote"><span class="md-syntax">&gt; </span>quoted <span class="md-bold"><span class="md-syntax">**</span>bold<span class="md-syntax">**</span></span> line</span>'),
+  "expected blockquote with inline markdown: " + blockquote);
+
+const mdLink = assertPreservesText("See [Collie docs](https://example.com/docs) and [Wikipedia](https://en.wikipedia.org/wiki/Markdown_(markup_language)) for details");
+assert(mdLink.includes('<span class="md-link"><span class="md-syntax">[</span><span class="md-link-text">Collie docs</span><span class="md-syntax">](</span><span class="md-url">https://example.com/docs</span><span class="md-syntax">)</span></span>'),
+  "expected markdown link span: " + mdLink);
+assert(mdLink.includes('<span class="md-link"><span class="md-syntax">[</span><span class="md-link-text">Wikipedia</span><span class="md-syntax">](</span><span class="md-url">https://en.wikipedia.org/wiki/Markdown_(markup_language)</span><span class="md-syntax">)</span></span>'),
+  "expected markdown link with balanced parentheses in URL: " + mdLink);
+
+const bareUrl = assertPreservesText("Visit https://collie.dev/path?x=1&y=2. Also (https://en.wikipedia.org/wiki/Markdown_(markup_language)).");
+assert(bareUrl.includes('<span class="md-url">https://collie.dev/path?x=1&amp;y=2</span>.'),
+  "expected bare URL span excluding trailing period: " + bareUrl);
+assert(bareUrl.includes('(<span class="md-url">https://en.wikipedia.org/wiki/Markdown_(markup_language)</span>).'),
+  "expected bare URL with balanced parens inside outer parens: " + bareUrl);
+
+// 2. HTML escaping / XSS safety
+const xssInput = '<script>alert("xss")</script> & **<b>bold</b>** ' + BT + '<img>' + BT;
+const xssRendered = assertPreservesText(xssInput);
+assert(!xssRendered.includes("<script>") && !xssRendered.includes("<b>") && !xssRendered.includes("<img>"),
+  "raw HTML tags must be escaped: " + xssRendered);
+assert(xssRendered.includes("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"),
+  "expected escaped script tag: " + xssRendered);
+
+// 3. Auto-grow & disabled-state sync (empty, whitespace-only, non-empty, in-flight, shrink, scrollTop save/restore, scrollbar gutter compensation, resize)
+const window = { innerHeight: 800 }; // 40vh = 320px
+function makeButton() {
+  const attrs = new Map();
+  return {
+    disabled: false,
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.get(k) || null; },
+    addEventListener() {}
+  };
+}
+
+let currentScrollHeight = 42;
+let heightAtScrollHeightRead = "";
+const newRunTa = {
+  value: "",
+  scrollTop: 0,
+  scrollLeft: 0,
+  offsetWidth: 400,
+  clientWidth: 400,
+  style: {},
+  get scrollHeight() {
+    heightAtScrollHeightRead = this.style.height;
+    return currentScrollHeight;
+  },
+  set scrollHeight(v) {
+    currentScrollHeight = v;
+  }
+};
+const newRunHl = { innerHTML: "", scrollTop: 0, scrollLeft: 0, style: {} };
+const modalSubmitBtn = makeButton();
+const newRunProj = { value: "collie" };
+
+const waitingTa = {
+  value: "",
+  scrollHeight: 40,
+  scrollTop: 12,
+  scrollLeft: 0,
+  offsetWidth: 400,
+  clientWidth: 400,
+  selectionStart: 4,
+  selectionEnd: 4,
+  focused: false,
+  style: {},
+  addEventListener() {},
+  focus() { this.focused = true; },
+  setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; }
+};
+const waitingHl = { innerHTML: "", scrollTop: 0, scrollLeft: 0, style: {} };
+const waitingSendBtn = makeButton();
+const waitingResumeBtn = makeButton();
+
+const state = {
+  runs: [],
+  eventsByRun: {},
+  selectedRunId: "run-wait-1",
+  lastDrawerSig: "",
+  openDetailsKeys: new Set(),
+  selectedStepByRun: {},
+  newRunSubmitting: false,
+  answerSubmitting: false
+};
+
+const elements = {
+  "new-run-modal": { hidden: false },
+  "new-run-input": newRunTa,
+  "new-run-input-highlight": newRunHl,
+  "modal-submit-btn": modalSubmitBtn,
+  "new-run-project": newRunProj,
+  "waiting-answer-input": waitingTa,
+  "waiting-answer-input-highlight": waitingHl,
+  "waiting-send-btn": waitingSendBtn,
+  "waiting-resume-btn": waitingResumeBtn,
+  "waiting-answer-form": { addEventListener() {} },
+  "drawer": { hidden: true },
+  "drawer-title": { textContent: "", title: "" },
+  "drawer-cancel-btn": { hidden: false },
+  "drawer-delete-btn": { hidden: true },
+  "drawer-body": { innerHTML: "", scrollTop: 0, querySelectorAll() { return []; } },
+  "drawer-task-box": null,
+  "task-prompt-toggle": null
+};
+
+const document = {
+  activeElement: null,
+  getElementById(id) {
+    return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
+  }
+};
+
+// Empty -> disabled
+syncNewRunComposer();
+assert(heightAtScrollHeightRead === "auto", "autoGrowComposer must set ta.style.height = 'auto' before reading scrollHeight");
+assert(modalSubmitBtn.disabled === true && modalSubmitBtn.getAttribute("aria-disabled") === "true",
+  "new-run submit should be disabled when empty");
+assert(newRunTa.style.height === "54px" && newRunTa.style.overflowY === "hidden" && newRunHl.style.paddingRight === "10px",
+  "compact composer should clamp to min 54px with overflowY hidden and 10px paddingRight, got " + JSON.stringify(newRunTa.style));
+
+// Whitespace-only -> disabled
+newRunTa.value = "   \n\t  ";
+newRunTa.scrollHeight = 76;
+syncNewRunComposer();
+assert(modalSubmitBtn.disabled === true && modalSubmitBtn.getAttribute("aria-disabled") === "true",
+  "new-run submit should stay disabled when whitespace-only");
+assert(newRunTa.style.height === "76px" && newRunTa.style.overflowY === "hidden" && newRunHl.style.height === "76px",
+  "composer should grow to scrollHeight (76px) below max");
+
+// Non-empty -> enabled, grows up to 40vh (320px) then scrolls, preserves scrollTop, and compensates scrollbar gutter width
+newRunTa.value = "Implement **feature**\n" + "line\n".repeat(30);
+newRunTa.scrollHeight = 520;
+newRunTa.scrollTop = 95;
+newRunTa.offsetWidth = 400;
+newRunTa.clientWidth = 385; // 15px vertical scrollbar
+syncNewRunComposer();
+assert(modalSubmitBtn.disabled === false && modalSubmitBtn.getAttribute("aria-disabled") === "false",
+  "new-run submit should enable when non-empty");
+assert(newRunTa.style.height === "320px" && newRunTa.style.overflowY === "auto" && newRunHl.style.height === "320px",
+  "composer exceeding 40vh (320px) should clamp height to 320px and switch overflowY to auto, got " + JSON.stringify(newRunTa.style));
+assert(newRunTa.scrollTop === 95 && newRunHl.scrollTop === 95,
+  "autoGrowComposer should preserve ta.scrollTop across height='auto' measurement and sync highlightEl.scrollTop");
+assert(newRunHl.style.paddingRight === "25px",
+  "autoGrowComposer should compensate highlightEl.style.paddingRight by scrollbar width (10 + 15 = 25px), got " + newRunHl.style.paddingRight);
+assert(newRunHl.innerHTML.includes('<span class="md-bold">'),
+  "highlight layer should render markdown HTML");
+
+// Viewport resize shrinks 40vh and re-syncs open composer
+window.innerHeight = 500; // 40vh = 200px
+handleComposerWindowResize();
+assert(newRunTa.style.height === "200px" && newRunHl.style.height === "200px" && newRunTa.style.overflowY === "auto",
+  "window resize should re-clamp open composer to updated 40vh (200px)");
+window.innerHeight = 800;
+
+// Shrink back below 40vh -> overflowY returns to hidden and highlight height shrinks
+newRunTa.value = "Short prompt";
+newRunTa.scrollHeight = 64;
+newRunTa.scrollTop = 0;
+newRunTa.clientWidth = 400;
+syncNewRunComposer();
+assert(newRunTa.style.height === "64px" && newRunTa.style.overflowY === "hidden" && newRunHl.style.height === "64px" && newRunHl.style.paddingRight === "10px",
+  "shrinking below 40vh should return overflowY to hidden and shrink highlight height to 64px");
+
+// In-flight -> disabled
+state.newRunSubmitting = true;
+syncNewRunComposer();
+assert(modalSubmitBtn.disabled === true && modalSubmitBtn.getAttribute("aria-disabled") === "true",
+  "new-run submit should be disabled while newRunSubmitting is true");
+state.newRunSubmitting = false;
+syncNewRunComposer();
+assert(modalSubmitBtn.disabled === false, "new-run submit should re-enable after in-flight finishes");
+
+// Waiting composer: empty, whitespace, non-empty, in-flight (including Resume Run button)
+waitingTa.value = "   ";
+syncWaitingAnswerComposer();
+assert(waitingSendBtn.disabled === true && waitingSendBtn.getAttribute("aria-disabled") === "true",
+  "waiting send button should be disabled on whitespace-only");
+assert(waitingResumeBtn.disabled === false && waitingResumeBtn.getAttribute("aria-disabled") === "false",
+  "waiting resume button should remain enabled when idle");
+
+waitingTa.value = "Use " + BT + "Approach B" + BT;
+syncWaitingAnswerComposer();
+assert(waitingSendBtn.disabled === false && waitingSendBtn.getAttribute("aria-disabled") === "false",
+  "waiting send button should enable on non-empty answer");
+
+state.answerSubmitting = true;
+syncWaitingAnswerComposer();
+assert(waitingSendBtn.disabled === true && waitingSendBtn.getAttribute("aria-disabled") === "true",
+  "waiting send button should disable while answerSubmitting is true");
+assert(waitingResumeBtn.disabled === true && waitingResumeBtn.getAttribute("aria-disabled") === "true",
+  "waiting resume button should also disable while answerSubmitting is true");
+state.answerSubmitting = false;
+
+// 4. Draft preservation (including leading newline and scrollTop) and focus/caret restoration across renderDrawer() re-renders
+const waitingRun = {
+  id: "run-wait-1",
+  project: "collie",
+  workflow: "quick-fix",
+  status: "waiting_for_user",
+  metadata: { role: "coordinator" },
+  task: { title: "Waiting run", slug: "waiting-run", input: "Prompt" },
+  steps: []
+};
+state.runs = [waitingRun];
+state.eventsByRun[waitingRun.id] = [
+  { id: "ev-rec", type: "run_recovered", created_at: "2026-10-30T12:00:00Z", data: { reason: "restart_interrupted" } }
+];
+waitingTa.value = "\nDraft **markdown** reply";
+waitingTa.scrollHeight = 460;
+waitingTa.scrollTop = 140;
+waitingTa.selectionStart = 7;
+waitingTa.selectionEnd = 19;
+document.activeElement = waitingTa;
+
+// Simulate fresh DOM node created on renderDrawer innerHTML replacement (where browser HTML parser strips a leading newline from <textarea>)
+let submitHandler = null;
+Object.defineProperty(elements["drawer-body"], "innerHTML", {
+  get() { return this._html || ""; },
+  set(html) {
+    this._html = html;
+    const freshTa = {
+      value: "Draft **markdown** reply", // HTML parser stripped leading \n
+      scrollHeight: 460,
+      scrollTop: 0,
+      scrollLeft: 0,
+      offsetWidth: 400,
+      clientWidth: 400,
+      selectionStart: 0,
+      selectionEnd: 0,
+      focused: false,
+      style: {},
+      addEventListener() {},
+      focus() { this.focused = true; },
+      setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; }
+    };
+    elements["waiting-answer-input"] = freshTa;
+    elements["waiting-answer-form"] = {
+      addEventListener(ev, fn) {
+        if (ev === "submit") submitHandler = fn;
+      }
+    };
+  }
+});
+
+renderDrawer();
+const drawerHTML = elements["drawer-body"].innerHTML;
+const restoredTa = elements["waiting-answer-input"];
+assert(drawerHTML.includes('id="waiting-answer-input-highlight" class="composer-highlight" aria-hidden="true"'),
+  "renderDrawer should include waiting composer highlight layer");
+assert(restoredTa.value === "\nDraft **markdown** reply",
+  "renderDrawer should programmatically restore leading-newline draft on new textarea element, got " + JSON.stringify(restoredTa.value));
+assert(restoredTa.scrollTop === 140 && waitingHl.scrollTop === 140,
+  "renderDrawer should restore saved scrollTop on textarea and highlight layer, got ta=" + restoredTa.scrollTop + " hl=" + waitingHl.scrollTop);
+assert(waitingHl.innerHTML.includes('<span class="md-bold"><span class="md-syntax">**</span>markdown<span class="md-syntax">**</span></span>'),
+  "renderDrawer should sync initial markdown highlight for preserved draft");
+assert(restoredTa.focused === true && restoredTa.selectionStart === 7 && restoredTa.selectionEnd === 19,
+  "renderDrawer should restore focus and selection range on #waiting-answer-input");
+
+// Simulate drawer re-render while answer POST is in flight, then verify live #waiting-answer-input is cleared
+let resolveFetch = null;
+const fetch = () => new Promise(resolve => { resolveFetch = resolve; });
+const showToast = () => {};
+const pollAll = async () => {};
+assert(typeof submitHandler === "function", "renderDrawer should bind submit handler on #waiting-answer-form");
+(async () => {
+  const submitPromise = submitHandler({ preventDefault() {} });
+  assert(state.answerSubmitting === true, "answerSubmitting should be true while POST is in flight");
+
+  // Trigger a poll re-render while POST is in flight (creates a new live #waiting-answer-input node)
+  state.lastDrawerSig = "";
+  renderDrawer();
+  const liveTaDuringFlight = elements["waiting-answer-input"];
+  assert(liveTaDuringFlight !== restoredTa, "re-render during flight should replace #waiting-answer-input element");
+  assert(liveTaDuringFlight.value === "\nDraft **markdown** reply", "draft should still be present while in flight");
+
+  resolveFetch({ ok: true, json: async () => ({}) });
+  await submitPromise;
+  assert(elements["waiting-answer-input"].value === "" && elements["waiting-answer-input"].scrollTop === 0,
+    "submitAnswer should clear the live #waiting-answer-input even if drawer re-rendered while POST was in flight");
+})().catch(err => { console.error(err); process.exit(1); });
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("composer markdown / auto-grow / disabled sync JS check failed: %v\n%s", err, string(out))
 			}
 		})
 
@@ -843,6 +1341,13 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 			var fnSources []string
 			for _, fnName := range []string{
 				"escapeHTML",
+				"renderInlineMarkdownSegment",
+				"renderMarkdownLine",
+				"renderMarkdownOutsideFences",
+				"renderComposerMarkdownHTML",
+				"setButtonDisabledState",
+				"autoGrowComposer",
+				"syncWaitingAnswerComposer",
 				"formatTimestamp",
 				"stateIconSVG",
 				"statusBadgeHTML",
@@ -1432,6 +1937,7 @@ const modalEl = newRunModal;
 const errEl = newRunError;
 const newRunProject = makeFocusable("SELECT", { id: "new-run-project" });
 const newRunInput = makeFocusable("TEXTAREA", { id: "new-run-input" });
+const newRunInputEl = newRunInput;
 const headerBtn = makeFocusable("BUTTON", { id: "theme-toggle-btn" });
 const settingsDropdown = { id: "settings-dropdown", hidden: true };
 
@@ -1500,6 +2006,7 @@ function selectRun(runId) {
   selectedRunCalls.push(runId);
   state.selectedRunId = runId;
 }
+function syncNewRunComposer() {}
 
 function makeKeyEvent(key, overrides) {
   let prevented = false;
