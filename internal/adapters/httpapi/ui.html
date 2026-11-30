@@ -46,7 +46,6 @@
   --skipped: #656d7b;
 
   --waiting-text: #ffe29e;
-  --door-text: #ffb8d9;
   --error-text: #ff9b97;
   --ev-workflow-text: #bbc0ff;
   --ev-rewound-text: #ffb485;
@@ -89,7 +88,6 @@
   --skipped: #6e7787;
 
   --waiting-text: #6b3e00;
-  --door-text: #831843;
   --error-text: #991b1b;
   --ev-workflow-text: #312e81;
   --ev-rewound-text: #7c2d12;
@@ -778,41 +776,11 @@ main {
   padding: 4px 10px;
 }
 
-/* Waiting for user prominent action card */
-.waiting-card {
-  border-radius: 10px;
-  padding: 13px 14px;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--waiting-amber) 14%, var(--surface-2)), color-mix(in srgb, var(--waiting_for_user) 14%, var(--surface-2)));
-  border: 1.5px solid var(--waiting-amber);
-  box-shadow: 0 0 18px color-mix(in srgb, var(--waiting-amber) 18%, transparent);
+/* Waiting for user inline prompt and form */
+.waiting-section {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-.waiting-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.waiting-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-weight: 750;
-  font-size: 13.5px;
-  color: var(--waiting-text);
-}
-.door-badge {
-  font: 700 10.5px var(--mono);
-  text-transform: uppercase;
-  letter-spacing: .05em;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--waiting_for_user) 28%, var(--surface));
-  color: var(--door-text);
-  border: 1px solid color-mix(in srgb, var(--waiting_for_user) 55%, transparent);
 }
 .waiting-reason {
   font-size: 13px;
@@ -1935,7 +1903,7 @@ main {
 
     const topBadgesHTML = renderDrawerTopBadgesHTML(run);
 
-    // 1. Waiting for user action card
+    // 1. Waiting for user inline question & answer form
     let waitingHTML = "";
     if (run.status === "waiting_for_user") {
       const needsEv = findLatestNeedsUserEvent(events);
@@ -1945,22 +1913,10 @@ main {
       const reason = isRecovered
         ? `Run interrupted by service restart (${recoveryReason}). Send an answer to resume the coordinator.`
         : (evData.reason || "This run is waiting for your input to continue.");
-      const stepName = isRecovered ? "" : (evData.step || "");
-      const door = isRecovered ? "recovered" : (evData.door || "user");
       const isCoordinated = run.metadata && run.metadata.role === "coordinator";
 
       waitingHTML = `
-        <section class="waiting-card" id="waiting-action-card">
-          <div class="waiting-head">
-            <span class="waiting-title">
-              ${stateIconSVG("waiting_for_user")}
-              <span>Waiting for you</span>
-            </span>
-            <div style="display:flex;gap:6px;align-items:center;">
-              ${stepName ? `<span class="chip mono">step: ${escapeHTML(stepName)}</span>` : ""}
-              <span class="door-badge">door: ${escapeHTML(door)}</span>
-            </div>
-          </div>
+        <section class="waiting-section">
           <div class="waiting-reason">${escapeHTML(reason)}</div>
           <form id="waiting-answer-form" class="waiting-form">
             <textarea id="waiting-answer-input" placeholder="${isCoordinated ? "Type your answer for the coordinator…" : "Type your answer (requires coordinated run)…"}" required>${escapeHTML(savedAnswerText)}</textarea>
