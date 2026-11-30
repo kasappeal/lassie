@@ -117,6 +117,10 @@ type CoordinatorService struct {
 	// is deleted. Optional; missing or already closed workspaces are ignored.
 	WorkspaceCloser RunWorkspaceCloser
 
+	// Tabs closes a step's execution tab once the step succeeds. Optional and
+	// best-effort: a failed close never fails the step or the run.
+	Tabs StepTabCloser
+
 	// Git and Worktrees clean up a deleted run's worktree directory and
 	// collie/<runID> branch when configured.
 	Git       Git
@@ -397,6 +401,9 @@ func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, promp
 	}
 
 	run.Metadata[metadataAgentKey(stepID)] = session.AgentName
+	if session.PaneID != "" {
+		run.Metadata[metadataPaneKey(stepID)] = session.PaneID
+	}
 	if session.WorkspaceID != "" {
 		run.Metadata["workspace_id"] = session.WorkspaceID
 	}
@@ -581,10 +588,18 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 		}
 		return s.failRun(ctx, run, fmt.Errorf("step %q failed: %s", stepID, summary))
 	}
+	s.closeStepTab(ctx, run, stepID)
 	if run.CurrentStep >= len(run.Steps) {
 		return s.settleSucceeded(ctx, run)
 	}
 	return nil
+}
+
+func (s *CoordinatorService) closeStepTab(ctx context.Context, run domain.TaskRun, stepID string) {
+	if s.Tabs == nil || !s.projects.CloseTabsFor(run.Project) {
+		return
+	}
+	_ = s.Tabs.CloseStepTab(ctx, run, stepID)
 }
 
 // rewindStep resets the plan from the rewind target through the failed step
@@ -604,6 +619,7 @@ func (s *CoordinatorService) rewindStep(ctx context.Context, run domain.TaskRun,
 			}
 		}
 		delete(run.Metadata, metadataAgentKey(run.Steps[position].StepID))
+		delete(run.Metadata, metadataPaneKey(run.Steps[position].StepID))
 	}
 	maxAttempts := s.stepMaxAttempts(run, target.StepID)
 	run.CurrentStep = toIndex
@@ -943,6 +959,11 @@ func answerMessage(answer string) string {
 // metadataAgentKey namespaces per-step agent sessions in the run metadata.
 func metadataAgentKey(stepID string) string {
 	return "agent_name." + stepID
+}
+
+// metadataPaneKey namespaces per-step execution panes in the run metadata.
+func metadataPaneKey(stepID string) string {
+	return "pane_id." + stepID
 }
 
 // WriteResultArtifact persists the structured outcome of a step. The file

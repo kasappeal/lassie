@@ -19,6 +19,7 @@ type fileCoordinatorDefaults struct {
 	Model     string `yaml:"model"`
 	Thinking  string `yaml:"thinking"`
 	MaxDeaths *int   `yaml:"max_deaths"`
+	CloseTabs *bool  `yaml:"close_tabs"`
 }
 
 type fileDefaults struct {
@@ -40,6 +41,7 @@ type fileCoordinator struct {
 	Model      string `yaml:"model"`
 	Thinking   string `yaml:"thinking"`
 	MaxDeaths  *int   `yaml:"max_deaths"`
+	CloseTabs  *bool  `yaml:"close_tabs"`
 }
 
 type fileProject struct {
@@ -79,6 +81,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		Harness:   domain.DefaultHarness,
 		Thinking:  raw.Defaults.Thinking,
 		MaxDeaths: domain.DefaultMaxCoordinatorDeaths,
+		CloseTabs: domain.DefaultCoordinatorCloseTabs,
 	}
 	if raw.Defaults.Coordinator != nil {
 		if raw.Defaults.Coordinator.Harness != "" {
@@ -91,6 +94,9 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		if raw.Defaults.Coordinator.MaxDeaths != nil {
 			coordinatorDefaults.MaxDeaths = *raw.Defaults.Coordinator.MaxDeaths
 		}
+		if raw.Defaults.Coordinator.CloseTabs != nil {
+			coordinatorDefaults.CloseTabs = *raw.Defaults.Coordinator.CloseTabs
+		}
 	}
 
 	coordinators := make(map[string]domain.Coordinator, len(raw.Coordinators))
@@ -102,6 +108,10 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		maxDeaths := coordinatorDefaults.MaxDeaths
 		if coordinator.MaxDeaths != nil {
 			maxDeaths = *coordinator.MaxDeaths
+		}
+		closeTabs := coordinatorDefaults.CloseTabs
+		if coordinator.CloseTabs != nil {
+			closeTabs = *coordinator.CloseTabs
 		}
 		model := coordinator.Model
 		if model == "" {
@@ -119,6 +129,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 			Model:      model,
 			Thinking:   thinking,
 			MaxDeaths:  maxDeaths,
+			CloseTabs:  closeTabs,
 		}
 	}
 

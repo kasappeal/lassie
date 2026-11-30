@@ -67,6 +67,7 @@ coordinators:
     prompt: You are a careful manager.
     harness: pi
     max_deaths: 5
+    close_tabs: false
 projects:
   collie:
     path: /home/kas/Projects/Collie
@@ -82,19 +83,19 @@ projects:
 	}
 
 	defaults := config.Defaults.Coordinator
-	if defaults.MaxDeaths != 3 || defaults.Harness != "pi" {
-		t.Errorf("coordinator defaults = %+v, want pi harness with max_deaths 3", defaults)
+	if defaults.MaxDeaths != 3 || defaults.Harness != "pi" || !defaults.CloseTabs {
+		t.Errorf("coordinator defaults = %+v, want pi harness with max_deaths 3 and close_tabs true", defaults)
 	}
 
 	builder := config.Coordinators["builder"]
 	if builder.PromptFile != "coordinators/builder.md" || builder.Prompt != "" {
 		t.Errorf("builder = %+v, want the prompt_file coordinator", builder)
 	}
-	if builder.Harness != "pi" || builder.Model != "opencode-go/kimi-k3.1-pro" || builder.MaxDeaths != 3 {
-		t.Errorf("builder = %+v, want inherited harness, model, and max_deaths", builder)
+	if builder.Harness != "pi" || builder.Model != "opencode-go/kimi-k3.1-pro" || builder.MaxDeaths != 3 || !builder.CloseTabs {
+		t.Errorf("builder = %+v, want inherited harness, model, max_deaths, and close_tabs", builder)
 	}
 	inline := config.Coordinators["inline"]
-	if inline.Prompt == "" || inline.Harness != "pi" || inline.MaxDeaths != 5 {
+	if inline.Prompt == "" || inline.Harness != "pi" || inline.MaxDeaths != 5 || inline.CloseTabs {
 		t.Errorf("inline = %+v, want the inline prompt and explicit overrides", inline)
 	}
 
@@ -222,6 +223,57 @@ projects:
 	}
 }
 
+func TestLoadCoordinatorCloseTabs(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+defaults:
+  coordinator:
+    close_tabs: false
+coordinators:
+  inherited:
+    prompt: Keep tabs open by default.
+  explicit_true:
+    prompt: Close tabs explicitly.
+    close_tabs: true
+projects:
+  default_proj:
+    path: /home/kas/Projects/default_proj
+  inherited_proj:
+    path: /home/kas/Projects/inherited_proj
+    coordinator: inherited
+  explicit_proj:
+    path: /home/kas/Projects/explicit_proj
+    coordinator: explicit_true
+`)
+
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+
+	if config.Defaults.Coordinator.CloseTabs {
+		t.Errorf("Defaults.Coordinator.CloseTabs = true, want false")
+	}
+	if config.Coordinators["inherited"].CloseTabs {
+		t.Errorf("inherited.CloseTabs = true, want false")
+	}
+	if !config.Coordinators["explicit_true"].CloseTabs {
+		t.Errorf("explicit_true.CloseTabs = false, want true")
+	}
+	if config.CloseTabsFor("default_proj") {
+		t.Errorf("CloseTabsFor(default_proj) = true, want false")
+	}
+	if config.CloseTabsFor("inherited_proj") {
+		t.Errorf("CloseTabsFor(inherited_proj) = true, want false")
+	}
+	if !config.CloseTabsFor("explicit_proj") {
+		t.Errorf("CloseTabsFor(explicit_proj) = false, want true")
+	}
+	if config.CloseTabsFor("unknown_proj") {
+		t.Errorf("CloseTabsFor(unknown_proj) = true, want false")
+	}
+}
+
 func TestLoadScriptsAndInheritance(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
@@ -306,6 +358,12 @@ projects:
 	}
 	if config.Defaults.Model != "" {
 		t.Errorf("Model = %q, want empty model", config.Defaults.Model)
+	}
+	if config.Defaults.Coordinator.CloseTabs != domain.DefaultCoordinatorCloseTabs {
+		t.Errorf("Coordinator.CloseTabs = %v, want %v", config.Defaults.Coordinator.CloseTabs, domain.DefaultCoordinatorCloseTabs)
+	}
+	if !config.CloseTabsFor("collie") {
+		t.Errorf("CloseTabsFor(collie) = false, want true")
 	}
 	if config.Defaults.Thinking != "" {
 		t.Errorf("Thinking = %q, want empty thinking", config.Defaults.Thinking)

@@ -40,6 +40,7 @@ defaults:
     model:                    # built-in persona's model
     thinking:                 # built-in persona's thinking level (overrides defaults.thinking)
     max_deaths: 2             # dead coordinators tolerated before a run waits
+    close_tabs: true          # close step tabs when a step succeeds
 
 coordinators:                 # named manager personas (all fields optional
   builder:                    #   unless noted; unset values inherit from
@@ -47,6 +48,7 @@ coordinators:                 # named manager personas (all fields optional
     model: opencode-go/kimi-k3.1-pro
     thinking: high
     max_deaths: 3
+    close_tabs: true
 
 projects:
   my-project:
@@ -68,7 +70,8 @@ projects:
 - `defaults.model` — fallback model when a step or coordinator declares none.
 - `defaults.thinking` — fallback thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) when a step or coordinator declares none. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
 - `defaults.setup_script`, `defaults.harness_script`, `defaults.teardown_script` — optional default lifecycle and harness launch scripts inherited by projects that do not declare their own. Relative paths resolve against the directory containing `config.yaml`.
-- `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `model`, `thinking`, and `max_deaths` are optional and inherit from `defaults.coordinator`. A project referencing a missing id is a configuration error.
+- `defaults.coordinator.close_tabs` — whether to close a step's execution tab once the step succeeds (default `true`). The coordinator's own tab and any failed or waiting step tabs are never closed automatically.
+- `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `model`, `thinking`, `max_deaths`, and `close_tabs` are optional and inherit from `defaults.coordinator`. A project referencing a missing id is a configuration error.
 - `projects.<name>.workflows` — the **allowlist**: what this project's coordinator may triage among. Every allowlisted workflow must declare a `description`. Omit the list and the coordinator may choose any registered workflow.
 - `projects.<name>.setup_script`, `projects.<name>.harness_script`, `projects.<name>.teardown_script` — optional per-project overrides for the run lifecycle and harness launch scripts. Unset fields inherit from `defaults`; relative paths resolve against `projects.<name>.path`.
 - `projects.<name>.worktree` — where a run executes:
@@ -151,7 +154,7 @@ steps:
 
 ### Command steps
 
-A `type: command` step runs **no agent**: Collie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs), and waits for its exit code — Collie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary — the last lines, plus the earlier `FAIL`/`panic:` lines when it fails, so a long test log still names the failing package; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). Command steps run in coordinated runs too: the coordinator starts them, but Collie executes and settles them itself — the coordinator neither briefs nor reports them.
+A `type: command` step runs **no agent**: Collie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs), and waits for its exit code — Collie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary — the last lines, plus the earlier `FAIL`/`panic:` lines when it fails, so a long test log still names the failing package; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). When `close_tabs` is enabled, a command step's shell tab is closed automatically on exit code `0`, and kept open on a non-zero exit code for inspection. Command steps run in coordinated runs too: the coordinator starts them, but Collie executes and settles them itself — the coordinator neither briefs nor reports them.
 
 A step's agent session is launched with its resolved settings (`model` falls back to `defaults.model`, `thinking` falls back to `defaults.thinking`), in both direct and coordinated runs. In a direct run, when a later step changes the settings, the run **splits** into a fresh session — a running session cannot be retuned remotely, and the split is honest about that. A coordinated run needs no split: every step already gets its own worker, launched with that step's settings.
 

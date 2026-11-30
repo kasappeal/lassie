@@ -27,6 +27,7 @@ var _ app.StepWatcher = Executor{}
 var _ app.StepCommandRunner = Executor{}
 var _ app.RunWorkspaceNamer = Executor{}
 var _ app.RunWorkspaceCloser = Executor{}
+var _ app.StepTabCloser = Executor{}
 
 // Executor runs task runs through pi sessions inside Herdr tabs. Direct runs
 // drive their steps themselves; coordinated runs spawn a coordinator session
@@ -63,6 +64,9 @@ func (e Executor) Execute(ctx context.Context, run domain.TaskRun, runDir string
 	if run.Workflow.Name == "" {
 		return e.coordinateRun(ctx, run, runDir)
 	}
+	if run.Metadata == nil {
+		run.Metadata = map[string]string{}
+	}
 
 	outcome := app.ExecutionOutcome{}
 	for position := run.CurrentStep; position < len(run.Steps); position++ {
@@ -98,7 +102,13 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 	model, thinking := e.stepSettings(definition)
 	if agentName, ok := run.Metadata["agent_name"]; ok && agentName != "" &&
 		run.Metadata["session_model"] == model && run.Metadata["session_thinking"] == thinking {
-		return sessionInfo{agentName: agentName, reused: true, model: model, thinking: thinking}, nil
+		return sessionInfo{
+			agentName: agentName,
+			paneID:    run.Metadata["pane_id"],
+			reused:    true,
+			model:     model,
+			thinking:  thinking,
+		}, nil
 	}
 
 	launchArgs, err := HarnessLaunchArgs("pi", model, thinking)
@@ -139,14 +149,13 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 	// The identifiers survive restarts, so a crashed run can always be
 	// attached to; prompts are never replayed. The session settings ride
 	// along, so a later step with different settings knows to split.
-	run.Metadata = map[string]string{
-		"executor":         "herdr",
-		"workspace_id":     workspace.ID,
-		"agent_name":       agentName,
-		"session_model":    model,
-		"session_thinking": thinking,
-		"session_count":    strconv.Itoa(sessionCount),
-	}
+	run.Metadata["executor"] = "herdr"
+	run.Metadata["workspace_id"] = workspace.ID
+	run.Metadata["agent_name"] = agentName
+	run.Metadata["pane_id"] = paneID
+	run.Metadata["session_model"] = model
+	run.Metadata["session_thinking"] = thinking
+	run.Metadata["session_count"] = strconv.Itoa(sessionCount)
 	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
 		ID:        fmt.Sprintf("session-%s-%d", run.ID, sessionCount),
 		TaskRunID: run.ID,
@@ -156,7 +165,7 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 	}); err != nil {
 		return sessionInfo{}, fmt.Errorf("persist session identifiers: %w", err)
 	}
-	return sessionInfo{agentName: agentName}, nil
+	return sessionInfo{agentName: agentName, paneID: paneID}, nil
 }
 
 func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, runDir string, definition domain.WorkflowStep) (*app.StepOutcome, *app.NeedsUser, error) {
@@ -204,6 +213,11 @@ func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, runDir st
 	}
 	if err := app.WriteResultArtifact(e.artifactsDir, run.ID, definition.ID, "succeeded", summary); err != nil {
 		return nil, nil, fmt.Errorf("record result of step %q: %w", definition.ID, err)
+	}
+	delete(run.Metadata, "agent_name")
+	delete(run.Metadata, "pane_id")
+	if e.projects.CloseTabsFor(run.Project) && session.paneID != "" {
+		_ = e.client.ClosePane(ctx, session.paneID)
 	}
 
 	return &app.StepOutcome{
@@ -362,6 +376,9 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	if summary == "" {
 		summary = fmt.Sprintf("command exited %d with no output", exitCode)
 	}
+	if exitCode == 0 && e.projects.CloseTabsFor(run.Project) {
+		_ = e.client.ClosePane(ctx, paneID)
+	}
 	return exitCode, summary, nil
 }
 
@@ -434,6 +451,7 @@ func summaryLines(transcript string) []string {
 
 type sessionInfo struct {
 	agentName string
+	paneID    string
 	reused    bool
 	// model and thinking are the settings this session was launched with;
 	// empty strings mean the harness defaults.
@@ -968,7 +986,20 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
-	return app.StepSession{AgentName: agentName, WorkspaceID: workspace.ID}, nil
+	return app.StepSession{AgentName: agentName, WorkspaceID: workspace.ID, PaneID: paneID}, nil
+}
+
+// CloseStepTab closes the execution tab of a step once it succeeds, when
+// configured for the project's coordinator.
+func (e Executor) CloseStepTab(ctx context.Context, run domain.TaskRun, stepID string) error {
+	if !e.projects.CloseTabsFor(run.Project) {
+		return nil
+	}
+	paneID := run.Metadata["pane_id."+stepID]
+	if paneID == "" {
+		return nil
+	}
+	return e.client.ClosePane(ctx, paneID)
 }
 
 // stepRunDir resolves the directory the step's agent works in: the run's

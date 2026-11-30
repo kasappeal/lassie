@@ -262,6 +262,14 @@ func (c Client) RenameTab(ctx context.Context, tabID, label string) error {
 	return nil
 }
 
+// ClosePane closes a pane (and its enclosing tab when it is the only pane).
+func (c Client) ClosePane(ctx context.Context, paneID string) error {
+	if _, err := c.runnerOrDefault().Output(ctx, "pane", "close", paneID); err != nil {
+		return fmt.Errorf("close pane %q: %w", paneID, err)
+	}
+	return nil
+}
+
 // CloseTab closes a tab by ID.
 func (c Client) CloseTab(ctx context.Context, tabID string) error {
 	if tabID == "" {

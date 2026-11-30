@@ -78,6 +78,7 @@ type StepAgentSpawner interface {
 type StepSession struct {
 	AgentName   string
 	WorkspaceID string
+	PaneID      string
 }
 
 // StepStart is what starting a step yields: an agent session, or the
@@ -121,6 +122,12 @@ type RunWorkspaceNamer interface {
 // is deleted.
 type RunWorkspaceCloser interface {
 	CloseRunWorkspace(ctx context.Context, run domain.TaskRun) error
+}
+
+// StepTabCloser closes a step's execution tab once the step succeeds.
+// Cleanup is best-effort: a failed close never fails the step or the run.
+type StepTabCloser interface {
+	CloseStepTab(ctx context.Context, run domain.TaskRun, stepID string) error
 }
 
 // LifecycleHookEnv carries the run facts passed to setup_script and

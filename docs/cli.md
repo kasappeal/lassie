@@ -104,7 +104,7 @@ collie coordinator report-step --step <id> --status succeeded|failed --summary "
 collie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]
 ```
 
-The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$COLLIE_RUN_ID`, which coordinator sessions carry. Passing `--title` to `select-workflow` updates the run's task title and re-derives its slug, recording both in the `workflow_selected` event. `wait-step` is a long poll that blocks until the step's agent settles and prints its state. `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker. You normally never type these — but they are the same API, useful for debugging a live run.
+The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$COLLIE_RUN_ID`, which coordinator sessions carry. Passing `--title` to `select-workflow` updates the run's task title and re-derives its slug, recording both in the `workflow_selected` event. `wait-step` is a long poll that blocks until the step's agent settles and prints its state. Reporting `succeeded` with `report-step` closes the step's execution tab when `close_tabs` is enabled. `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker. You normally never type these — but they are the same API, useful for debugging a live run.
 
 ## Global flags and conventions
 

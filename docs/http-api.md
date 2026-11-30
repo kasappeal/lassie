@@ -73,7 +73,7 @@ Spawn the step's worker agent and deliver the coordinator's briefing to it.
 
 The state moves first (saved before the session exists — a crash leaves a reconcilable run, not a lost one), the session identifiers are persisted, then the briefing is delivered. Returns `{"kind": "agent", "session": {...}}`. `409` when the step is not pending.
 
-For a **command step** the same call executes and settles the step itself — no worker, no briefing: Collie runs the command in a fresh shell tab, the exit code decides, and the response is `{"kind": "command", "exit_code": 0, "summary": "..."}` with the run already advanced (or failed). The coordinator neither waits for nor reports command steps.
+For a **command step** the same call executes and settles the step itself — no worker, no briefing: Collie runs the command in a fresh shell tab, the exit code decides, and the response is `{"kind": "command", "exit_code": 0, "summary": "..."}` with the run already advanced (or failed). When `close_tabs` is enabled for the project's coordinator, the command step's shell tab is closed on exit code `0` (and kept open on a non-zero exit code for inspection). The coordinator neither waits for nor reports command steps.
 
 ### `GET /v1/runs/{id}/steps/{step}/wait`
 
@@ -87,7 +87,7 @@ The coordinator's judgment of a finished step.
 {"status": "succeeded", "summary": "what happened", "rewind_to": ""}
 ```
 
-Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid only when `status` is `"failed"` (it must name the current step or an earlier step in the workflow). The result artifact is written **before** any state change. Without `rewind_to`, a failed step fails the run; with `rewind_to`, Collie increments `attempts` and resets status back to `pending` for every step from `rewind_to` through the failed step, and either records `step_rewound` (when the target step's `attempts < max_attempts`) or trips the deterministic circuit breaker into `waiting_for_user` with `run_needs_user` (`door: "max_retries"`) when the target step's `attempts >= max_attempts`. The last succeeding report settles the run as `succeeded` and frees capacity. `400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
+Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid only when `status` is `"failed"` (it must name the current step or an earlier step in the workflow). The result artifact is written **before** any state change. When `status` is `"succeeded"`, Collie closes the step's execution tab (best-effort) if `close_tabs` is enabled for the project's coordinator. Without `rewind_to`, a failed step fails the run; with `rewind_to`, Collie increments `attempts` and resets status back to `pending` for every step from `rewind_to` through the failed step, and either records `step_rewound` (when the target step's `attempts < max_attempts`) or trips the deterministic circuit breaker into `waiting_for_user` with `run_needs_user` (`door: "max_retries"`) when the target step's `attempts >= max_attempts`. The last succeeding report settles the run as `succeeded` and frees capacity. `400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
 
 ### `POST /v1/runs/{id}/user-request`
 
