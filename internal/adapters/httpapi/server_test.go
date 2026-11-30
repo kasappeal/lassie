@@ -388,6 +388,11 @@ func TestServerRoutes(t *testing.T) {
 			`aria-label="Delete Run"`,
 			`id="drawer-delete-btn"`,
 			`[data-theme="light"]`,
+			`id="settings-btn"`,
+			`id="settings-dropdown"`,
+			`aria-haspopup="true"`,
+			`aria-expanded="false"`,
+			`aria-controls="settings-dropdown"`,
 			`id="theme-toggle-btn"`,
 			`collie.theme`,
 			`meta[name="color-scheme"]`,
@@ -407,6 +412,8 @@ func TestServerRoutes(t *testing.T) {
 			"Task Title",
 			"Task Input",
 			"Leave as Coordinated to let the manager session triage and select a workflow.",
+			`id="theme-icon-sun"`,
+			`id="theme-icon-moon"`,
 		} {
 			if strings.Contains(body, unwanted) {
 				t.Errorf("GET / body unexpectedly contains %q", unwanted)
@@ -430,6 +437,9 @@ func TestServerRoutes(t *testing.T) {
 			`id="sync-indicator"`,
 			`id="project-filter"`,
 			`id="search-input"`,
+			`id="settings-btn"`,
+			`id="settings-dropdown"`,
+			`id="desktop-notif-btn"`,
 			`id="theme-toggle-btn"`,
 			`id="new-run-btn"`,
 		}
@@ -443,6 +453,13 @@ func TestServerRoutes(t *testing.T) {
 				t.Errorf("tools section order invalid: expected %s after previous tool item in %s", toolID, toolsHTML)
 			}
 			prevIdx = idx
+		}
+		dropdownStart := strings.Index(toolsHTML, `id="settings-dropdown"`)
+		newRunBtnIdx := strings.Index(toolsHTML, `id="new-run-btn"`)
+		notifBtnIdx := strings.Index(toolsHTML, `id="desktop-notif-btn"`)
+		themeBtnIdx := strings.Index(toolsHTML, `id="theme-toggle-btn"`)
+		if dropdownStart < 0 || notifBtnIdx < dropdownStart || themeBtnIdx < notifBtnIdx || newRunBtnIdx < themeBtnIdx {
+			t.Errorf("expected #desktop-notif-btn and #theme-toggle-btn inside #settings-dropdown before #new-run-btn")
 		}
 
 		t.Run("renderBoardView orders the 5 columns and groups failed and cancelled runs together", func(t *testing.T) {
@@ -1027,6 +1044,15 @@ assert(badgeHTML.includes("<span class=\"json-badge\"><span class=\"json-key\">s
 				"saveStoredTheme",
 				"applyTheme",
 				"toggleTheme",
+				"loadDesktopNotifPref",
+				"saveDesktopNotifPref",
+				"updateDesktopNotifButton",
+				"getEnabledSettingsItems",
+				"isSettingsMenuOpen",
+				"openSettingsMenu",
+				"closeSettingsMenu",
+				"toggleSettingsMenu",
+				"handleSettingsMenuKeydown",
 			} {
 				src, err := extractJSFunction(body, fnName)
 				if err != nil {
@@ -1044,19 +1070,50 @@ const localStorage = {
   setItem(k, v) { storage.set(k, String(v)); }
 };
 
+let window = {};
 const docAttrs = new Map([["data-theme", "dark"]]);
 const metaAttrs = new Map([["content", "dark"]]);
-const btnAttrs = new Map();
-const btn = {
-  title: "",
-  setAttribute(k, v) { btnAttrs.set(k, String(v)); },
-  getAttribute(k) { return btnAttrs.get(k) || null; }
+
+const makeElement = (id, initialHidden = false) => {
+  const attrs = new Map();
+  const classes = new Set();
+  const el = {
+    id,
+    title: "",
+    textContent: "",
+    hidden: initialHidden,
+    disabled: false,
+    classList: {
+      add(c) { classes.add(c); },
+      remove(c) { classes.delete(c); },
+      contains(c) { return classes.has(c); }
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    focus() { document.activeElement = el; }
+  };
+  return el;
 };
-const textEl = { textContent: "" };
-const sunEl = { hidden: false };
-const moonEl = { hidden: true };
+
+const settingsBtn = makeElement("settings-btn", false);
+settingsBtn.setAttribute("aria-expanded", "false");
+const settingsDropdown = makeElement("settings-dropdown", true);
+const notifBtn = makeElement("desktop-notif-btn", true);
+const notifText = makeElement("desktop-notif-text", false);
+const themeBtn = makeElement("theme-toggle-btn", false);
+const themeText = makeElement("theme-toggle-text", false);
+
+const elements = {
+  "settings-btn": settingsBtn,
+  "settings-dropdown": settingsDropdown,
+  "desktop-notif-btn": notifBtn,
+  "desktop-notif-text": notifText,
+  "theme-toggle-btn": themeBtn,
+  "theme-toggle-text": themeText
+};
 
 const document = {
+  activeElement: null,
   documentElement: {
     setAttribute(k, v) { docAttrs.set(k, String(v)); },
     getAttribute(k) { return docAttrs.get(k) || null; }
@@ -1071,21 +1128,20 @@ const document = {
     return null;
   },
   getElementById(id) {
-    if (id === "theme-toggle-btn") return btn;
-    if (id === "theme-toggle-text") return textEl;
-    if (id === "theme-icon-sun") return sunEl;
-    if (id === "theme-icon-moon") return moonEl;
-    return null;
+    return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
   }
 };
 
-const state = { theme: loadStoredTheme() };
+const state = {
+  theme: loadStoredTheme(),
+  desktopNotifEnabled: loadDesktopNotifPref()
+};
 assert(state.theme === "dark", "default theme should be dark, got " + state.theme);
 applyTheme(state.theme);
 assert(docAttrs.get("data-theme") === "dark", "data-theme should be dark");
 assert(metaAttrs.get("content") === "dark", "color-scheme meta should be dark");
-assert(textEl.textContent === "Light", "button label in dark mode should offer Light");
-assert(sunEl.hidden === false && moonEl.hidden === true, "sun icon visible in dark mode");
+assert(themeText.textContent === "Dark", "theme item value in dark mode should show current state Dark, got " + themeText.textContent);
+assert(themeBtn.getAttribute("aria-pressed") === "false", "aria-pressed should be false in dark theme");
 
 // Toggle to light
 toggleTheme();
@@ -1093,9 +1149,8 @@ assert(state.theme === "light", "toggled theme should be light");
 assert(localStorage.getItem("collie.theme") === "light", "localStorage should persist light");
 assert(docAttrs.get("data-theme") === "light", "data-theme should update to light");
 assert(metaAttrs.get("content") === "light", "color-scheme meta should update to light");
-assert(btn.getAttribute("aria-pressed") === "true", "aria-pressed should be true in light theme");
-assert(textEl.textContent === "Dark", "button label in light mode should offer Dark");
-assert(sunEl.hidden === true && moonEl.hidden === false, "moon icon visible in light mode");
+assert(themeBtn.getAttribute("aria-pressed") === "true", "aria-pressed should be true in light theme");
+assert(themeText.textContent === "Light", "theme item value in light mode should show current state Light, got " + themeText.textContent);
 
 // Reloading from localStorage preserves light
 assert(loadStoredTheme() === "light", "loadStoredTheme should read persisted light theme");
@@ -1106,6 +1161,84 @@ assert(state.theme === "dark", "second toggle should return to dark");
 assert(localStorage.getItem("collie.theme") === "dark", "localStorage should persist dark");
 assert(docAttrs.get("data-theme") === "dark", "data-theme should return to dark");
 assert(metaAttrs.get("content") === "dark", "color-scheme meta should return to dark");
+assert(themeText.textContent === "Dark", "theme item value should return to Dark");
+
+// Alerts states
+// 1. Notification unsupported -> hidden
+delete window.Notification;
+updateDesktopNotifButton();
+assert(notifBtn.hidden === true, "desktop-notif-btn should be hidden when Notification API is unsupported");
+
+// 2. permission = "default" -> "Enable Alerts", enabled
+let Notification = { permission: "default" };
+window.Notification = Notification;
+updateDesktopNotifButton();
+assert(notifBtn.hidden === false, "desktop-notif-btn should be visible when Notification API is supported");
+assert(notifBtn.disabled === false, "desktop-notif-btn should be enabled when permission is default");
+assert(notifText.textContent === "Enable Alerts", "default permission should render 'Enable Alerts', got " + notifText.textContent);
+assert(!notifBtn.classList.contains("active"), "default permission should not have active class");
+
+// 3. permission = "granted" + enabled -> "Alerts On", active
+Notification.permission = "granted";
+state.desktopNotifEnabled = true;
+updateDesktopNotifButton();
+assert(notifBtn.disabled === false, "desktop-notif-btn should be enabled when permission is granted");
+assert(notifText.textContent === "Alerts On", "granted+enabled should render 'Alerts On', got " + notifText.textContent);
+assert(notifBtn.classList.contains("active"), "granted+enabled should have active class");
+
+// 4. permission = "granted" + disabled -> "Alerts Off", not active
+state.desktopNotifEnabled = false;
+updateDesktopNotifButton();
+assert(notifBtn.disabled === false, "desktop-notif-btn should be enabled when permission is granted and muted");
+assert(notifText.textContent === "Alerts Off", "granted+disabled should render 'Alerts Off', got " + notifText.textContent);
+assert(!notifBtn.classList.contains("active"), "granted+disabled should not have active class");
+
+// 5. permission = "denied" -> "Alerts Blocked", disabled
+Notification.permission = "denied";
+updateDesktopNotifButton();
+assert(notifBtn.hidden === false, "desktop-notif-btn should remain visible when permission is denied");
+assert(notifBtn.disabled === true, "desktop-notif-btn should be disabled when permission is denied");
+assert(notifText.textContent === "Alerts Blocked", "denied permission should render 'Alerts Blocked', got " + notifText.textContent);
+assert(!notifBtn.classList.contains("active"), "denied permission should not have active class");
+
+// Dropdown open/close, aria-expanded, focus first enabled item, Arrow keys, Escape focus return
+// With permission = "denied", notifBtn is disabled so first enabled item is themeBtn
+assert(!isSettingsMenuOpen(), "dropdown should start closed");
+assert(settingsBtn.getAttribute("aria-expanded") === "false", "aria-expanded should start false");
+toggleSettingsMenu();
+assert(isSettingsMenuOpen(), "toggleSettingsMenu should open dropdown");
+assert(settingsDropdown.hidden === false, "settingsDropdown.hidden should be false when open");
+assert(settingsBtn.getAttribute("aria-expanded") === "true", "aria-expanded should be true when open");
+assert(document.activeElement === themeBtn, "opening menu with alerts disabled should focus themeBtn");
+
+// Close via toggleSettingsMenu
+toggleSettingsMenu();
+assert(!isSettingsMenuOpen() && settingsDropdown.hidden === true, "second toggleSettingsMenu should close dropdown");
+assert(settingsBtn.getAttribute("aria-expanded") === "false", "aria-expanded should be false when closed");
+
+// With permission = "default", both items are enabled -> open focuses notifBtn, ArrowDown/ArrowUp cycle
+Notification.permission = "default";
+openSettingsMenu();
+assert(document.activeElement === notifBtn, "opening menu with alerts enabled should focus first enabled item (notifBtn)");
+
+let downPrevented = false;
+handleSettingsMenuKeydown({ key: "ArrowDown", preventDefault() { downPrevented = true; } });
+assert(downPrevented && document.activeElement === themeBtn, "ArrowDown should move focus to themeBtn");
+
+handleSettingsMenuKeydown({ key: "ArrowDown", preventDefault() {} });
+assert(document.activeElement === notifBtn, "ArrowDown should wrap focus around to notifBtn");
+
+let upPrevented = false;
+handleSettingsMenuKeydown({ key: "ArrowUp", preventDefault() { upPrevented = true; } });
+assert(upPrevented && document.activeElement === themeBtn, "ArrowUp should cycle focus to themeBtn");
+
+// Escape closes menu, calls preventDefault, and returns focus to settings-btn
+let escPrevented = false;
+handleSettingsMenuKeydown({ key: "Escape", preventDefault() { escPrevented = true; } });
+assert(escPrevented, "Escape in settings menu should call preventDefault");
+assert(!isSettingsMenuOpen() && settingsDropdown.hidden === true, "Escape should close dropdown");
+assert(settingsBtn.getAttribute("aria-expanded") === "false", "Escape should set aria-expanded=false");
+assert(document.activeElement === settingsBtn, "Escape should return focus to settings-btn");
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()

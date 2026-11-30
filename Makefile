@@ -1,4 +1,6 @@
-.PHONY: test unit-tests integration-tests check
+.PHONY: all test unit-tests integration-tests check install
+
+all: check install
 
 unit-tests:
 	go test ./...
@@ -10,3 +12,8 @@ test: unit-tests integration-tests
 
 check:
 	go vet ./... && go test ./...
+
+install:
+	go mod download
+	mkdir -p $(HOME)/.local/bin
+	go build -o $(HOME)/.local/bin/collie ./cmd/collie

@@ -54,7 +54,7 @@ Requirements: a Linux machine, Go (the version in [`go.mod`](go.mod)), `git`, an
 
 ```bash
 # build and install
-go build -o ~/.local/bin/collie ./cmd/collie
+make install
 
 # describe your factory: projects, defaults, workflow allowlists
 mkdir -p ~/.config/collie/workflows
