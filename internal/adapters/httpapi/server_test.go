@@ -746,7 +746,7 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 			}
 		})
 
-		t.Run("task detail modal renders title in header, delete icon button, top badges, 30-line clamped prompt, click-to-view step details, collapsed ledger, and inline event summary", func(t *testing.T) {
+		t.Run("task detail modal renders title in header, delete icon button, top badges, 30-line clamped prompt, click-to-view step details, collapsed events log, and inline event summary", func(t *testing.T) {
 			nodePath, err := exec.LookPath("node")
 			if err != nil {
 				t.Skip("node not found in PATH; skipping JS execution check")
@@ -763,6 +763,7 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 				"-webkit-line-clamp: 30;",
 				"overflow-y: auto;",
 				"margin-left: auto;",
+				"margin-left: 0;",
 				"text-transform: lowercase;",
 				"display: inline-block;",
 				"white-space: pre-wrap;",
@@ -771,8 +772,15 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 					t.Errorf("expected CSS rule %q in ui.html", cssWant)
 				}
 			}
-			if strings.Contains(body, "dag-node-sub") {
-				t.Errorf("expected .dag-node-sub to be removed from ui.html")
+			for _, cssUnwanted := range []string{
+				"dag-node-sub",
+				"height: min(92vh, 1080px);",
+				"Event Ledger",
+				"Run Details",
+			} {
+				if strings.Contains(body, cssUnwanted) {
+					t.Errorf("expected %q to be removed from ui.html", cssUnwanted)
+				}
 			}
 
 			var fnSources []string
@@ -781,6 +789,7 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 				"formatTimestamp",
 				"stateIconSVG",
 				"statusBadgeHTML",
+				"workflowBadgeHTML",
 				"slugBadgeHTML",
 				"displayTaskTitle",
 				"renderDrawerTopBadgesHTML",
@@ -884,16 +893,27 @@ assert(bodyHTML.startsWith("\n      <div class=\"drawer-top-badges\">"),
   "drawer-body should start with .drawer-top-badges: " + bodyHTML.slice(0, 160));
 const topBadgesEnd = bodyHTML.indexOf("</div>");
 const topBadgesSection = bodyHTML.slice(0, topBadgesEnd + 6);
-assert(topBadgesSection.includes("id=\"drawer-status-badge\""), "top badges should include status badge");
+assert(topBadgesSection.includes("<span class=\"chip\">collie</span>"),
+  "top badges should include project badge: " + topBadgesSection);
+assert(topBadgesSection.includes("<span class=\"chip mono\">quick-fix</span>"),
+  "top badges should include workflow badge: " + topBadgesSection);
 assert(topBadgesSection.includes("class=\"chip slug\"") && topBadgesSection.includes(">improve-task-detail-modal<"),
   "top badges should include lowercase task slug badge: " + topBadgesSection);
-assert(topBadgesSection.includes("id=\"drawer-run-id\"") && topBadgesSection.includes("01a21e0c-bd67-7551-929c-f9fdf386a9ed"),
-  "top badges should include task UUID badge: " + topBadgesSection);
-const statusPos = topBadgesSection.indexOf("id=\"drawer-status-badge\"");
+assert(topBadgesSection.includes("id=\"drawer-run-id\"") && topBadgesSection.includes("data-copy=\"01a21e0c-bd67-7551-929c-f9fdf386a9ed\"") && topBadgesSection.includes(">01a21e0c</span>"),
+  "top badges should show first UUID segment and copy full UUID on click: " + topBadgesSection);
+assert(topBadgesSection.includes("id=\"drawer-status-badge\""), "top badges should include status badge");
+const projPos = topBadgesSection.indexOf("<span class=\"chip\">collie</span>");
+const wfPos = topBadgesSection.indexOf("<span class=\"chip mono\">quick-fix</span>");
 const slugPos = topBadgesSection.indexOf("class=\"chip slug\"");
 const uuidPos = topBadgesSection.indexOf("id=\"drawer-run-id\"");
-assert(statusPos < slugPos && slugPos < uuidPos,
-  "expected status badge, then slug badge, then right-aligned UUID badge");
+const statusPos = topBadgesSection.indexOf("id=\"drawer-status-badge\"");
+assert(projPos < wfPos && wfPos < slugPos && slugPos < uuidPos && uuidPos < statusPos,
+  "expected badge order: project, workflow, slug, short UUID, status");
+
+// No 'Task' section title or 'Run details & metadata' section
+assert(!bodyHTML.includes("<span>Task</span>"), "drawer-body must not include Task heading");
+assert(!bodyHTML.includes("Run Details"), "drawer-body must not include Run Details & Metadata section");
+assert(!bodyHTML.includes("meta-grid"), "drawer-body must not include .meta-grid");
 
 // Task 2: 30-line clamped prompt + Show all button toggle persisted via openDetailsKeys
 assert(bodyHTML.includes("id=\"drawer-task-box\" class=\"task-box clamped\""),
@@ -960,19 +980,21 @@ assert(state.selectedStepByRun[run.id] === null, "clicking selected step again s
 assert(!elements["drawer-body"].innerHTML.includes("step-detail-card"),
   "no step detail card should render after deselection");
 
-// Task 4: Event ledger wrapped in <details> collapsed by default, preserved via openDetailsKeys, and inline summary key/value
+// Task 4: Events log wrapped in <details> collapsed by default, preserved via openDetailsKeys, and inline summary key/value
+assert(bodyHTML.includes("<span class=\"ledger-summary-title\">Events log</span>"),
+  "Events log heading should be rendered");
 const defaultLedgerMatch = bodyHTML.match(/<details class="ledger-details" data-detail-key="[^"]+:ledger"([^>]*)>/);
-assert(defaultLedgerMatch, "Event Ledger should be wrapped in <details class=\"ledger-details\">");
+assert(defaultLedgerMatch, "Events log should be wrapped in <details class=\"ledger-details\">");
 assert(!defaultLedgerMatch[1].includes("open"),
-  "Event Ledger <details> must default to collapsed (no open attribute), got: " + defaultLedgerMatch[0]);
+  "Events log <details> must default to collapsed (no open attribute), got: " + defaultLedgerMatch[0]);
 
-// Opening ledger persists across render via state.openDetailsKeys
+// Opening events log persists across render via state.openDetailsKeys
 state.openDetailsKeys.add(run.id + ":ledger");
 state.lastDrawerSig = "";
 renderDrawer();
 const openLedgerMatch = elements["drawer-body"].innerHTML.match(/<details class="ledger-details" data-detail-key="[^"]+:ledger"([^>]*)>/);
 assert(openLedgerMatch && openLedgerMatch[1].includes("open"),
-  "Event Ledger <details> should preserve open state from state.openDetailsKeys");
+  "Events log <details> should preserve open state from state.openDetailsKeys");
 
 // Verify formatEventDataBadges renders inline summary: key + value
 const badgeHTML = formatEventDataBadges(events[0]);
