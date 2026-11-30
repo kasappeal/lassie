@@ -387,6 +387,10 @@ func TestServerRoutes(t *testing.T) {
 			"handleNewRunInputKeydown",
 			`aria-label="Delete Run"`,
 			`id="drawer-delete-btn"`,
+			`[data-theme="light"]`,
+			`id="theme-toggle-btn"`,
+			`collie.theme`,
+			`meta[name="color-scheme"]`,
 			"Queued",
 			"Running",
 			"Waiting for user",
@@ -426,6 +430,7 @@ func TestServerRoutes(t *testing.T) {
 			`id="sync-indicator"`,
 			`id="project-filter"`,
 			`id="search-input"`,
+			`id="theme-toggle-btn"`,
 			`id="new-run-btn"`,
 		}
 		prevIdx := -1
@@ -741,7 +746,7 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 			}
 		})
 
-		t.Run("task detail modal renders title in header, delete icon button, top badges, 30-line clamped prompt, click-to-view step details, collapsed ledger, and inline event summary", func(t *testing.T) {
+		t.Run("task detail modal renders title in header, delete icon button, top badges, 30-line clamped prompt, click-to-view step details, collapsed events log, and inline event summary", func(t *testing.T) {
 			nodePath, err := exec.LookPath("node")
 			if err != nil {
 				t.Skip("node not found in PATH; skipping JS execution check")
@@ -758,6 +763,7 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 				"-webkit-line-clamp: 30;",
 				"overflow-y: auto;",
 				"margin-left: auto;",
+				"margin-left: 0;",
 				"text-transform: lowercase;",
 				"display: inline-block;",
 				"white-space: pre-wrap;",
@@ -766,8 +772,15 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 					t.Errorf("expected CSS rule %q in ui.html", cssWant)
 				}
 			}
-			if strings.Contains(body, "dag-node-sub") {
-				t.Errorf("expected .dag-node-sub to be removed from ui.html")
+			for _, cssUnwanted := range []string{
+				"dag-node-sub",
+				"height: min(92vh, 1080px);",
+				"Event Ledger",
+				"Run Details",
+			} {
+				if strings.Contains(body, cssUnwanted) {
+					t.Errorf("expected %q to be removed from ui.html", cssUnwanted)
+				}
 			}
 
 			var fnSources []string
@@ -776,6 +789,7 @@ assert(submitCount === 2 && disabledEnter.defaultPrevented, "disabled submit but
 				"formatTimestamp",
 				"stateIconSVG",
 				"statusBadgeHTML",
+				"workflowBadgeHTML",
 				"slugBadgeHTML",
 				"displayTaskTitle",
 				"renderDrawerTopBadgesHTML",
@@ -879,16 +893,27 @@ assert(bodyHTML.startsWith("\n      <div class=\"drawer-top-badges\">"),
   "drawer-body should start with .drawer-top-badges: " + bodyHTML.slice(0, 160));
 const topBadgesEnd = bodyHTML.indexOf("</div>");
 const topBadgesSection = bodyHTML.slice(0, topBadgesEnd + 6);
-assert(topBadgesSection.includes("id=\"drawer-status-badge\""), "top badges should include status badge");
+assert(topBadgesSection.includes("<span class=\"chip\">collie</span>"),
+  "top badges should include project badge: " + topBadgesSection);
+assert(topBadgesSection.includes("<span class=\"chip mono\">quick-fix</span>"),
+  "top badges should include workflow badge: " + topBadgesSection);
 assert(topBadgesSection.includes("class=\"chip slug\"") && topBadgesSection.includes(">improve-task-detail-modal<"),
   "top badges should include lowercase task slug badge: " + topBadgesSection);
-assert(topBadgesSection.includes("id=\"drawer-run-id\"") && topBadgesSection.includes("01a21e0c-bd67-7551-929c-f9fdf386a9ed"),
-  "top badges should include task UUID badge: " + topBadgesSection);
-const statusPos = topBadgesSection.indexOf("id=\"drawer-status-badge\"");
+assert(topBadgesSection.includes("id=\"drawer-run-id\"") && topBadgesSection.includes("data-copy=\"01a21e0c-bd67-7551-929c-f9fdf386a9ed\"") && topBadgesSection.includes(">01a21e0c</span>"),
+  "top badges should show first UUID segment and copy full UUID on click: " + topBadgesSection);
+assert(topBadgesSection.includes("id=\"drawer-status-badge\""), "top badges should include status badge");
+const projPos = topBadgesSection.indexOf("<span class=\"chip\">collie</span>");
+const wfPos = topBadgesSection.indexOf("<span class=\"chip mono\">quick-fix</span>");
 const slugPos = topBadgesSection.indexOf("class=\"chip slug\"");
 const uuidPos = topBadgesSection.indexOf("id=\"drawer-run-id\"");
-assert(statusPos < slugPos && slugPos < uuidPos,
-  "expected status badge, then slug badge, then right-aligned UUID badge");
+const statusPos = topBadgesSection.indexOf("id=\"drawer-status-badge\"");
+assert(projPos < wfPos && wfPos < slugPos && slugPos < uuidPos && uuidPos < statusPos,
+  "expected badge order: project, workflow, slug, short UUID, status");
+
+// No 'Task' section title or 'Run details & metadata' section
+assert(!bodyHTML.includes("<span>Task</span>"), "drawer-body must not include Task heading");
+assert(!bodyHTML.includes("Run Details"), "drawer-body must not include Run Details & Metadata section");
+assert(!bodyHTML.includes("meta-grid"), "drawer-body must not include .meta-grid");
 
 // Task 2: 30-line clamped prompt + Show all button toggle persisted via openDetailsKeys
 assert(bodyHTML.includes("id=\"drawer-task-box\" class=\"task-box clamped\""),
@@ -955,19 +980,21 @@ assert(state.selectedStepByRun[run.id] === null, "clicking selected step again s
 assert(!elements["drawer-body"].innerHTML.includes("step-detail-card"),
   "no step detail card should render after deselection");
 
-// Task 4: Event ledger wrapped in <details> collapsed by default, preserved via openDetailsKeys, and inline summary key/value
+// Task 4: Events log wrapped in <details> collapsed by default, preserved via openDetailsKeys, and inline summary key/value
+assert(bodyHTML.includes("<span class=\"ledger-summary-title\">Events log</span>"),
+  "Events log heading should be rendered");
 const defaultLedgerMatch = bodyHTML.match(/<details class="ledger-details" data-detail-key="[^"]+:ledger"([^>]*)>/);
-assert(defaultLedgerMatch, "Event Ledger should be wrapped in <details class=\"ledger-details\">");
+assert(defaultLedgerMatch, "Events log should be wrapped in <details class=\"ledger-details\">");
 assert(!defaultLedgerMatch[1].includes("open"),
-  "Event Ledger <details> must default to collapsed (no open attribute), got: " + defaultLedgerMatch[0]);
+  "Events log <details> must default to collapsed (no open attribute), got: " + defaultLedgerMatch[0]);
 
-// Opening ledger persists across render via state.openDetailsKeys
+// Opening events log persists across render via state.openDetailsKeys
 state.openDetailsKeys.add(run.id + ":ledger");
 state.lastDrawerSig = "";
 renderDrawer();
 const openLedgerMatch = elements["drawer-body"].innerHTML.match(/<details class="ledger-details" data-detail-key="[^"]+:ledger"([^>]*)>/);
 assert(openLedgerMatch && openLedgerMatch[1].includes("open"),
-  "Event Ledger <details> should preserve open state from state.openDetailsKeys");
+  "Events log <details> should preserve open state from state.openDetailsKeys");
 
 // Verify formatEventDataBadges renders inline summary: key + value
 const badgeHTML = formatEventDataBadges(events[0]);
@@ -978,6 +1005,112 @@ assert(badgeHTML.includes("<span class=\"json-badge\"><span class=\"json-key\">s
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("task detail modal JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("theme toggle defaults to dark, persists in localStorage, and updates data-theme and color-scheme meta", func(t *testing.T) {
+			headEnd := strings.Index(body, "</head>")
+			styleStart := strings.Index(body, "<style>")
+			earlyScriptIdx := strings.Index(body, `localStorage.getItem("collie.theme")`)
+			if headEnd < 0 || styleStart < 0 || earlyScriptIdx < 0 || earlyScriptIdx > styleStart || earlyScriptIdx > headEnd {
+				t.Errorf("expected early theme initialization script in <head> before <style>")
+			}
+
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			var fnSources []string
+			for _, fnName := range []string{
+				"loadStoredTheme",
+				"saveStoredTheme",
+				"applyTheme",
+				"toggleTheme",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := `const THEME_STORAGE_KEY = "collie.theme";` + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const storage = new Map();
+const localStorage = {
+  getItem(k) { return storage.has(k) ? storage.get(k) : null; },
+  setItem(k, v) { storage.set(k, String(v)); }
+};
+
+const docAttrs = new Map([["data-theme", "dark"]]);
+const metaAttrs = new Map([["content", "dark"]]);
+const btnAttrs = new Map();
+const btn = {
+  title: "",
+  setAttribute(k, v) { btnAttrs.set(k, String(v)); },
+  getAttribute(k) { return btnAttrs.get(k) || null; }
+};
+const textEl = { textContent: "" };
+const sunEl = { hidden: false };
+const moonEl = { hidden: true };
+
+const document = {
+  documentElement: {
+    setAttribute(k, v) { docAttrs.set(k, String(v)); },
+    getAttribute(k) { return docAttrs.get(k) || null; }
+  },
+  querySelector(sel) {
+    if (sel === 'meta[name="color-scheme"]') {
+      return {
+        setAttribute(k, v) { metaAttrs.set(k, String(v)); },
+        getAttribute(k) { return metaAttrs.get(k) || null; }
+      };
+    }
+    return null;
+  },
+  getElementById(id) {
+    if (id === "theme-toggle-btn") return btn;
+    if (id === "theme-toggle-text") return textEl;
+    if (id === "theme-icon-sun") return sunEl;
+    if (id === "theme-icon-moon") return moonEl;
+    return null;
+  }
+};
+
+const state = { theme: loadStoredTheme() };
+assert(state.theme === "dark", "default theme should be dark, got " + state.theme);
+applyTheme(state.theme);
+assert(docAttrs.get("data-theme") === "dark", "data-theme should be dark");
+assert(metaAttrs.get("content") === "dark", "color-scheme meta should be dark");
+assert(textEl.textContent === "Light", "button label in dark mode should offer Light");
+assert(sunEl.hidden === false && moonEl.hidden === true, "sun icon visible in dark mode");
+
+// Toggle to light
+toggleTheme();
+assert(state.theme === "light", "toggled theme should be light");
+assert(localStorage.getItem("collie.theme") === "light", "localStorage should persist light");
+assert(docAttrs.get("data-theme") === "light", "data-theme should update to light");
+assert(metaAttrs.get("content") === "light", "color-scheme meta should update to light");
+assert(btn.getAttribute("aria-pressed") === "true", "aria-pressed should be true in light theme");
+assert(textEl.textContent === "Dark", "button label in light mode should offer Dark");
+assert(sunEl.hidden === true && moonEl.hidden === false, "moon icon visible in light mode");
+
+// Reloading from localStorage preserves light
+assert(loadStoredTheme() === "light", "loadStoredTheme should read persisted light theme");
+
+// Toggle back to dark
+toggleTheme();
+assert(state.theme === "dark", "second toggle should return to dark");
+assert(localStorage.getItem("collie.theme") === "dark", "localStorage should persist dark");
+assert(docAttrs.get("data-theme") === "dark", "data-theme should return to dark");
+assert(metaAttrs.get("content") === "dark", "color-scheme meta should return to dark");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("theme toggle JS check failed: %v\n%s", err, string(out))
 			}
 		})
 

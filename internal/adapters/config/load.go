@@ -25,6 +25,7 @@ type fileDefaults struct {
 	Harness        string                   `yaml:"harness"`
 	Executor       string                   `yaml:"executor"`
 	Model          string                   `yaml:"model"`
+	Thinking       string                   `yaml:"thinking"`
 	SetupScript    string                   `yaml:"setup_script"`
 	HarnessScript  string                   `yaml:"harness_script"`
 	TeardownScript string                   `yaml:"teardown_script"`
@@ -76,6 +77,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 
 	coordinatorDefaults := domain.CoordinatorDefaults{
 		Harness:   domain.DefaultHarness,
+		Thinking:  raw.Defaults.Thinking,
 		MaxDeaths: domain.DefaultMaxCoordinatorDeaths,
 	}
 	if raw.Defaults.Coordinator != nil {
@@ -83,7 +85,9 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 			coordinatorDefaults.Harness = raw.Defaults.Coordinator.Harness
 		}
 		coordinatorDefaults.Model = raw.Defaults.Coordinator.Model
-		coordinatorDefaults.Thinking = raw.Defaults.Coordinator.Thinking
+		if raw.Defaults.Coordinator.Thinking != "" {
+			coordinatorDefaults.Thinking = raw.Defaults.Coordinator.Thinking
+		}
 		if raw.Defaults.Coordinator.MaxDeaths != nil {
 			coordinatorDefaults.MaxDeaths = *raw.Defaults.Coordinator.MaxDeaths
 		}
@@ -158,6 +162,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 			Harness:        harness,
 			Executor:       executor,
 			Model:          raw.Defaults.Model,
+			Thinking:       raw.Defaults.Thinking,
 			SetupScript:    defaultSetupScript,
 			HarnessScript:  defaultHarnessScript,
 			TeardownScript: defaultTeardownScript,

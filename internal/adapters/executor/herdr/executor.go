@@ -240,13 +240,17 @@ func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.Workf
 }
 
 // stepSettings resolves a step's harness settings: the step's own values,
-// with the configured default model as fallback. Thinking has no default.
+// with the configured default model and thinking level as fallbacks.
 func (e Executor) stepSettings(definition domain.WorkflowStep) (string, string) {
 	model := definition.Model
 	if model == "" {
 		model = e.projects.Defaults.Model
 	}
-	return model, definition.Thinking
+	thinking := definition.Thinking
+	if thinking == "" {
+		thinking = e.projects.Defaults.Thinking
+	}
+	return model, thinking
 }
 
 func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
@@ -902,8 +906,14 @@ func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
 	model, thinking := e.projects.Defaults.Coordinator.Model, e.projects.Defaults.Coordinator.Thinking
 	if project, ok := e.projects.Projects[run.Project]; ok && project.Coordinator != "" {
 		if coordinator, ok := e.projects.Coordinators[project.Coordinator]; ok {
-			model, thinking = coordinator.Model, coordinator.Thinking
+			model = coordinator.Model
+			if coordinator.Thinking != "" {
+				thinking = coordinator.Thinking
+			}
 		}
+	}
+	if thinking == "" {
+		thinking = e.projects.Defaults.Thinking
 	}
 	return HarnessLaunchArgs("pi", model, thinking)
 }
