@@ -1338,6 +1338,7 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 				"renderStepProgressHTML",
 				"renderRunCardHTML",
 				"isTypingElement",
+				"isSettingsMenuOpen",
 				"isNewRunModalOpen",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -1404,6 +1405,7 @@ const errEl = newRunError;
 const newRunProject = makeFocusable("SELECT", { id: "new-run-project" });
 const newRunInput = makeFocusable("TEXTAREA", { id: "new-run-input" });
 const headerBtn = makeFocusable("BUTTON", { id: "theme-toggle-btn" });
+const settingsDropdown = { id: "settings-dropdown", hidden: true };
 
 let cardNodesByCol = {};
 let allCardNodes = [];
@@ -1461,7 +1463,8 @@ const elements = {
   "new-run-modal": newRunModal,
   "new-run-error": newRunError,
   "new-run-project": newRunProject,
-  "new-run-input": newRunInput
+  "new-run-input": newRunInput,
+  "settings-dropdown": settingsDropdown
 };
 
 const selectedRunCalls = [];
@@ -1541,6 +1544,15 @@ assert(!altJ.defaultPrevented, "Alt+j must be ignored");
 const composingN = makeKeyEvent("n", { isComposing: true });
 handleBoardKeydown(composingN);
 assert(!composingN.defaultPrevented && newRunModal.hidden === true, "composing event must be ignored");
+
+// 6b. While the settings menu is open, board navigation is suppressed (the menu owns ArrowUp/ArrowDown)
+settingsDropdown.hidden = false;
+assert(isSettingsMenuOpen(), "harness: settings menu should read as open");
+const jWhileSettings = makeKeyEvent("j", { target: headerBtn });
+handleBoardKeydown(jWhileSettings);
+assert(!jWhileSettings.defaultPrevented && state.focusedRunId === null,
+  "board navigation must be suppressed while the settings menu is open");
+settingsDropdown.hidden = true;
 
 // 7. Navigation with no visible cards is a no-op
 renderBoardView([]);

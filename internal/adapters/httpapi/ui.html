@@ -2688,7 +2688,7 @@ main {
     }
 
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (isNewRunModalOpen() || state.selectedRunId) return;
+    if (isSettingsMenuOpen() || isNewRunModalOpen() || state.selectedRunId) return;
     if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
 
     if (e.key === "/") {

@@ -125,13 +125,13 @@ Registered workflow names.
 
 ### `GET /`
 
-Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live 5-column Kanban board (`Queued`, `Running`, `Waiting for user`, `Succeeded`, and `Failed / Cancelled` grouping both `failed` and `cancelled` runs), a dark/light theme switch in the header persisted in `localStorage` (defaulting to dark), new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, cancelling active runs and deleting settled runs, plus an events log timeline. Served automatically by the running service on `http://0.0.0.0:8765` when started via `collie up`.
+Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live 5-column Kanban board (`Queued`, `Running`, `Waiting for user`, `Succeeded`, and `Failed / Cancelled` grouping both `failed` and `cancelled` runs), a gear settings menu in the header containing the desktop alerts toggle and a dark/light theme switch persisted in `localStorage` (defaulting to dark), new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, cancelling active runs and deleting settled runs, plus an events log timeline. Served automatically by the running service on `http://0.0.0.0:8765` when started via `collie up`.
 
-Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/`Meta`/`Alt` are held except for `Escape`, while typing in inputs, or when the new-run or run-detail modal is open):
+Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/`Meta`/`Alt` are held except for `Escape`, while typing in inputs, or while the settings menu, new-run modal, or run-detail modal is open):
 
 - `/` — focus the search input.
 - `n` — open the new-run modal (`Ctrl+Enter` / `Cmd+Enter` submits).
 - `j` / `ArrowDown`, `k` / `ArrowUp` — move card focus down or up within the current column, clamped at the top and bottom edges (starts at row 0 of the first non-empty column when no card is focused).
 - `h` / `ArrowLeft`, `l` / `ArrowRight` — move card focus to the previous or next non-empty column (skipping empty columns), clamping the target row to `min(currentRow, targetCol.length - 1)` and clamping at the first and last non-empty columns.
 - `Space` / `Enter` — open the focused run's detail modal.
-- `Escape` — in order: close the new-run modal; close the run detail modal and restore focus to the focused card if still visible; blur the active search/form input; blur the focused card and clear card focus.
+- `Escape` — in order: close the settings menu; close the new-run modal; close the run detail modal and restore focus to the focused card if still visible; blur the active search/form input; blur the focused card and clear card focus.
