@@ -547,6 +547,10 @@ main {
 .kcard.sel {
   box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent), var(--shadow-lg);
 }
+.kcard:focus, .kcard:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent), var(--shadow-lg);
+}
 .cid {
   font: 600 11.5px/1.2 var(--mono);
   color: var(--muted);
@@ -1449,6 +1453,7 @@ main {
     theme: loadStoredTheme(),
     desktopNotifEnabled: loadDesktopNotifPref(),
     selectedRunId: null,
+    focusedRunId: null,
     projectFilter: loadStoredProjectFilter(),
     waitingOnlyFilter: false,
     searchQuery: "",
@@ -1778,8 +1783,9 @@ main {
   function renderRunCardHTML(run) {
     const isSel = state.selectedRunId === run.id;
     const taskTitle = displayTaskTitle(run.task);
+    const ariaLabel = `${taskTitle} (${run.status || "queued"}, ${run.project || ""})`;
     return `
-      <article class="kcard s-${escapeHTML(run.status)}${isSel ? " sel" : ""}" data-run-id="${escapeHTML(run.id)}">
+      <article class="kcard s-${escapeHTML(run.status)}${isSel ? " sel" : ""}" data-run-id="${escapeHTML(run.id)}" tabindex="-1" role="button" aria-label="${escapeHTML(ariaLabel)}">
         <div class="card-title" title="${escapeHTML(taskTitle)}">${escapeHTML(taskTitle)}</div>
         <div class="card-badges">
           <span class="chip">${escapeHTML(run.project)}</span>
@@ -1793,6 +1799,25 @@ main {
     `;
   }
 
+  function isTypingElement(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
+  }
+
+  function isNewRunModalOpen() {
+    const modal = document.getElementById("new-run-modal");
+    return Boolean(modal && !modal.hidden);
+  }
+
+  function findCardElementByRunId(runId) {
+    if (!runId) return null;
+    const boardEl = document.getElementById("board-view");
+    if (!boardEl || typeof boardEl.querySelectorAll !== "function") return null;
+    const cards = Array.from(boardEl.querySelectorAll(".kcard[data-run-id]"));
+    return cards.find(c => (c.dataset && c.dataset.runId) === runId) || null;
+  }
+
   function renderBoardView(runs) {
     const boardEl = document.getElementById("board-view");
     const sig = JSON.stringify({
@@ -1802,6 +1827,13 @@ main {
     });
     if (sig === state.lastBoardSig) return;
     state.lastBoardSig = sig;
+
+    const activeEl = document.activeElement;
+    const activeCardId = activeEl && activeEl.dataset && activeEl.dataset.runId ? activeEl.dataset.runId : null;
+    if (activeCardId) {
+      state.focusedRunId = activeCardId;
+    }
+    const shouldRestoreCardFocus = Boolean(activeCardId);
 
     // Preserve vertical scroll per column
     const colScrolls = {};
@@ -1843,6 +1875,15 @@ main {
         el.scrollTop = colScrolls[el.dataset.col];
       }
     });
+
+    if (state.focusedRunId) {
+      const cardEl = findCardElementByRunId(state.focusedRunId);
+      if (!cardEl) {
+        state.focusedRunId = null;
+      } else if (shouldRestoreCardFocus && typeof cardEl.focus === "function") {
+        cardEl.focus({ preventScroll: true });
+      }
+    }
   }
 
   function renderDAGRowHTML(run) {
@@ -2334,7 +2375,15 @@ main {
     }
     const card = e.target.closest("[data-run-id]");
     if (card) {
+      state.focusedRunId = card.dataset.runId;
       selectRun(card.dataset.runId);
+    }
+  });
+
+  document.addEventListener("focusin", (e) => {
+    const t = e.target;
+    if (t && t.dataset && t.dataset.runId) {
+      state.focusedRunId = t.dataset.runId;
     }
   });
 
@@ -2436,6 +2485,9 @@ main {
         state.openDetailsKeys.delete(`${runId}:prompt`);
         state.openDetailsKeys.delete(`${runId}:ledger`);
         state.runStatuses.delete(runId);
+        if (state.focusedRunId === runId) {
+          state.focusedRunId = null;
+        }
         selectRun(null);
         showToast(`Run ${shortID(runId)} deleted`);
         await pollAll();
@@ -2524,31 +2576,163 @@ main {
     }
   });
 
-  // Keyboard shortcuts: "/" focuses search, "Escape" closes modal or drawer
-  document.addEventListener("keydown", (e) => {
-    const tag = (e.target && e.target.tagName) || "";
-    const isInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable);
-
-    if (e.key === "/" && !isInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      e.preventDefault();
-      document.getElementById("search-input").focus();
-      return;
+  function getNonEmptyCardColumns() {
+    const boardEl = document.getElementById("board-view");
+    if (!boardEl || typeof boardEl.querySelectorAll !== "function") return [];
+    const colBodies = Array.from(boardEl.querySelectorAll(".col-body[data-col]"));
+    const cols = [];
+    for (let i = 0; i < colBodies.length; i++) {
+      const cards = Array.from(colBodies[i].querySelectorAll(".kcard[data-run-id]"));
+      if (cards.length > 0) {
+        cols.push(cards);
+      }
     }
+    return cols;
+  }
+
+  function navigateBoardCards(dir) {
+    const cols = getNonEmptyCardColumns();
+    if (cols.length === 0) return null;
+
+    const activeEl = document.activeElement;
+    const activeRunId = (activeEl && activeEl.dataset && activeEl.dataset.runId) || state.focusedRunId || null;
+
+    let colIdx = -1;
+    let rowIdx = -1;
+    if (activeRunId) {
+      for (let c = 0; c < cols.length; c++) {
+        for (let r = 0; r < cols[c].length; r++) {
+          if (cols[c][r].dataset && cols[c][r].dataset.runId === activeRunId) {
+            colIdx = c;
+            rowIdx = r;
+            break;
+          }
+        }
+        if (colIdx !== -1) break;
+      }
+    }
+
+    let targetCard = null;
+    if (colIdx === -1) {
+      targetCard = cols[0][0];
+    } else if (dir === "down") {
+      const nextRow = Math.min(rowIdx + 1, cols[colIdx].length - 1);
+      targetCard = cols[colIdx][nextRow];
+    } else if (dir === "up") {
+      const nextRow = Math.max(rowIdx - 1, 0);
+      targetCard = cols[colIdx][nextRow];
+    } else if (dir === "right") {
+      const nextCol = Math.min(colIdx + 1, cols.length - 1);
+      const nextRow = Math.min(rowIdx, cols[nextCol].length - 1);
+      targetCard = cols[nextCol][nextRow];
+    } else if (dir === "left") {
+      const nextCol = Math.max(colIdx - 1, 0);
+      const nextRow = Math.min(rowIdx, cols[nextCol].length - 1);
+      targetCard = cols[nextCol][nextRow];
+    }
+
+    if (targetCard) {
+      state.focusedRunId = (targetCard.dataset && targetCard.dataset.runId) || null;
+      if (typeof targetCard.focus === "function") {
+        targetCard.focus();
+      }
+      if (typeof targetCard.scrollIntoView === "function") {
+        targetCard.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
+    return targetCard;
+  }
+
+  function handleBoardKeydown(e) {
+    if (e.isComposing) return;
+
     if (e.key === "Escape") {
       if (isSettingsMenuOpen()) {
         e.preventDefault();
         closeSettingsMenu({ returnFocus: true });
         return;
       }
-      if (!modalEl.hidden) {
+      if (isNewRunModalOpen()) {
         closeNewRunModal();
         return;
       }
       if (state.selectedRunId) {
+        const prevFocusedId = state.focusedRunId;
         selectRun(null);
+        if (prevFocusedId) {
+          const cardEl = findCardElementByRunId(prevFocusedId);
+          if (cardEl && typeof cardEl.focus === "function") {
+            cardEl.focus({ preventScroll: true });
+          }
+        }
+        return;
+      }
+      const activeEl = document.activeElement;
+      const targetEl = isTypingElement(activeEl) ? activeEl : (isTypingElement(e.target) ? e.target : null);
+      if (targetEl) {
+        if (typeof targetEl.blur === "function") targetEl.blur();
+        return;
+      }
+      const focusedCard = (activeEl && activeEl.dataset && activeEl.dataset.runId)
+        ? activeEl
+        : (e.target && e.target.dataset && e.target.dataset.runId ? e.target : null);
+      if (focusedCard) {
+        if (typeof focusedCard.blur === "function") focusedCard.blur();
+        state.focusedRunId = null;
+        return;
+      }
+      if (state.focusedRunId) {
+        state.focusedRunId = null;
+      }
+      return;
+    }
+
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isSettingsMenuOpen() || isNewRunModalOpen() || state.selectedRunId) return;
+    if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
+
+    if (e.key === "/") {
+      e.preventDefault();
+      const searchEl = document.getElementById("search-input");
+      if (searchEl && typeof searchEl.focus === "function") searchEl.focus();
+      return;
+    }
+    if (e.key === "n") {
+      e.preventDefault();
+      openNewRunModal();
+      return;
+    }
+    if (e.key === "j" || e.key === "ArrowDown") {
+      e.preventDefault();
+      navigateBoardCards("down");
+      return;
+    }
+    if (e.key === "k" || e.key === "ArrowUp") {
+      e.preventDefault();
+      navigateBoardCards("up");
+      return;
+    }
+    if (e.key === "l" || e.key === "ArrowRight") {
+      e.preventDefault();
+      navigateBoardCards("right");
+      return;
+    }
+    if (e.key === "h" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      navigateBoardCards("left");
+      return;
+    }
+    if (e.key === " " || e.key === "Enter") {
+      const activeEl = document.activeElement;
+      const activeCardId = (activeEl && activeEl.dataset && activeEl.dataset.runId) || null;
+      if (activeCardId) {
+        e.preventDefault();
+        state.focusedRunId = activeCardId;
+        selectRun(activeCardId);
       }
     }
-  });
+  }
+  document.addEventListener("keydown", handleBoardKeydown);
 
   // Start initial fetch + 2-second polling loop
   applyTheme(state.theme);
