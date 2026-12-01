@@ -2062,6 +2062,7 @@ const deleteModalMessage = { id: "delete-modal-message", textContent: "" };
 const deleteModalCancelBtn = makeFocusable("BUTTON", { id: "delete-modal-cancel-btn", disabled: false, textContent: "NO" });
 const deleteModalConfirmBtn = makeFocusable("BUTTON", { id: "delete-modal-confirm-btn", disabled: false, textContent: "YES" });
 const deleteModalCloseBtn = makeFocusable("BUTTON", { id: "delete-modal-close-btn", disabled: false, textContent: "✕" });
+const drawerDeleteBtn = makeFocusable("BUTTON", { id: "drawer-delete-btn", hidden: false, disabled: false });
 
 let cardNodesByCol = {};
 let allCardNodes = [];
@@ -2135,7 +2136,8 @@ const elements = {
   "delete-modal-message": deleteModalMessage,
   "delete-modal-cancel-btn": deleteModalCancelBtn,
   "delete-modal-confirm-btn": deleteModalConfirmBtn,
-  "delete-modal-close-btn": deleteModalCloseBtn
+  "delete-modal-close-btn": deleteModalCloseBtn,
+  "drawer-delete-btn": drawerDeleteBtn
 };
 
 const selectedRunCalls = [];
@@ -2435,7 +2437,7 @@ for (const nonSettledId of ["q1", "r1", "w1"]) {
     "'d' on non-settled run " + nonSettledId + " must not preventDefault or open modal");
 }
 
-// 15c. No-op when typing, modifiers held, IME composing, settings menu open, new-run modal open, or drawer open
+// 15c. No-op when typing, modifiers held, IME composing, settings menu open, keybindings modal open, new-run modal open, or non-settled drawer open
 findCardElementByRunId("s1").focus();
 state.focusedRunId = "s1";
 
@@ -2467,10 +2469,53 @@ handleBoardKeydown(dNewRunOpen);
 assert(!dNewRunOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' while new-run modal is open must be ignored");
 newRunModal.hidden = true;
 
+for (const nonSettledId of ["q1", "r1", "w1"]) {
+  state.selectedRunId = nonSettledId;
+  document.activeElement = null;
+  cancelRunModal.hidden = true;
+  state.cancelTargetRunId = null;
+  const dNonSettledDrawer = makeKeyEvent("d");
+  handleBoardKeydown(dNonSettledDrawer);
+  assert(dNonSettledDrawer.defaultPrevented && deleteRunModal.hidden === true && state.deleteTargetRunId === null &&
+    cancelRunModal.hidden === false && state.cancelTargetRunId === nonSettledId,
+    "'d' while non-settled drawer " + nonSettledId + " is open must open the cancel modal, not the delete modal");
+  closeCancelRunModal();
+}
+
+// Typing in #waiting-answer-input, modifiers, IME, or overlay modals open suppress 'd' even when a settled drawer is open
 state.selectedRunId = "s1";
-const dDrawerOpen = makeKeyEvent("d");
-handleBoardKeydown(dDrawerOpen);
-assert(!dDrawerOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' while run drawer is open must be ignored");
+waitingAnswerInput.focus();
+const dInWaitingInput = makeKeyEvent("d", { target: waitingAnswerInput });
+handleBoardKeydown(dInWaitingInput);
+assert(!dInWaitingInput.defaultPrevented && deleteRunModal.hidden === true && state.deleteTargetRunId === null,
+  "'d' while typing in #waiting-answer-input must be ignored");
+waitingAnswerInput.blur();
+
+for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }]) {
+  const dDrawerMod = makeKeyEvent("d", mod);
+  handleBoardKeydown(dDrawerMod);
+  assert(!dDrawerMod.defaultPrevented && deleteRunModal.hidden === true && state.deleteTargetRunId === null,
+    "'d' in drawer with modifier/IME " + JSON.stringify(mod) + " must be ignored");
+}
+
+settingsDropdown.hidden = false;
+const dDrawerSettingsOpen = makeKeyEvent("d");
+handleBoardKeydown(dDrawerSettingsOpen);
+assert(!dDrawerSettingsOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' in drawer while settings menu is open must be ignored");
+settingsDropdown.hidden = true;
+
+keybindingsModal.hidden = false;
+const dDrawerKeybindingsOpen = makeKeyEvent("d");
+handleBoardKeydown(dDrawerKeybindingsOpen);
+assert(!dDrawerKeybindingsOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' in drawer while keybindings modal is open must be ignored");
+keybindingsModal.hidden = true;
+
+newRunModal.hidden = false;
+const dDrawerNewRunOpen = makeKeyEvent("d");
+handleBoardKeydown(dDrawerNewRunOpen);
+assert(!dDrawerNewRunOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' in drawer while new-run modal is open must be ignored");
+newRunModal.hidden = true;
+
 state.selectedRunId = null;
 
 // 15d. 'd' on focused settled cards (succeeded, failed, cancelled) opens delete modal, leaves drawer closed, focuses NO, and 'n' / Escape cancel and restore card focus
@@ -2512,6 +2557,40 @@ handleBoardKeydown(yEv);
 assert(yEv.defaultPrevented && confirmDeleteCalls === 1, "'y' in delete modal should call preventDefault and confirmDeleteRun()");
 closeDeleteRunModal();
 
+// 15f. 'd' while a settled run drawer (s1, f1, f2) is open opens delete modal, keeps drawer open, focuses NO; 'n' / Escape cancel and restore focus to #drawer-delete-btn with { preventScroll: true }; 'd' then 'y' confirms
+for (const settledId of ["s1", "f1", "f2"]) {
+  state.selectedRunId = settledId;
+  document.activeElement = null;
+  drawerDeleteBtn.hidden = false;
+  const focusCallsBefore = drawerDeleteBtn.focusCalls.length;
+  const dDrawerSettled = makeKeyEvent("d");
+  handleBoardKeydown(dDrawerSettled);
+  assert(dDrawerSettled.defaultPrevented, "'d' with settled drawer " + settledId + " open should call preventDefault");
+  assert(deleteRunModal.hidden === false, "'d' with settled drawer " + settledId + " open should open #delete-run-modal");
+  assert(state.deleteTargetRunId === settledId, "state.deleteTargetRunId should be " + settledId + ", got " + state.deleteTargetRunId);
+  assert(state.selectedRunId === settledId, "drawer must stay open while delete confirmation modal is open");
+  assert(document.activeElement === deleteModalCancelBtn, "opening delete modal from drawer should focus NO (#delete-modal-cancel-btn)");
+
+  const dismissKey = settledId === "f2" ? "Escape" : "n";
+  const dismissEv = makeKeyEvent(dismissKey);
+  handleBoardKeydown(dismissEv);
+  assert(dismissEv.defaultPrevented, dismissKey + " in delete modal from drawer should call preventDefault");
+  assert(deleteRunModal.hidden === true && state.deleteTargetRunId === null, dismissKey + " should close delete modal and clear deleteTargetRunId");
+  assert(state.selectedRunId === settledId, dismissKey + " on delete modal must leave drawer open");
+  assert(document.activeElement === drawerDeleteBtn, dismissKey + " should restore focus to #drawer-delete-btn");
+  const restoredOpts = drawerDeleteBtn.focusCalls[drawerDeleteBtn.focusCalls.length - 1];
+  assert(drawerDeleteBtn.focusCalls.length === focusCallsBefore + 1 && restoredOpts && restoredOpts.preventScroll === true,
+    "closing delete modal with drawer open should restore #drawer-delete-btn focus with { preventScroll: true }");
+}
+
+state.selectedRunId = "s1";
+document.activeElement = null;
+handleBoardKeydown(makeKeyEvent("d"));
+assert(deleteRunModal.hidden === false && state.deleteTargetRunId === "s1", "delete modal should open from drawer for 'd' then 'y' test");
+const yFromDrawerEv = makeKeyEvent("y");
+handleBoardKeydown(yFromDrawerEv);
+assert(yFromDrawerEv.defaultPrevented && confirmDeleteCalls === 2, "'d' then 'y' from drawer should call preventDefault and confirmDeleteRun()");
+closeDeleteRunModal();
 // 16. Board 'c' is always a no-op when the detail modal is closed; board 'd' stays delete-only
 for (const anyRunId of ["q1", "r1", "w1", "s1", "f1", "f2"]) {
   findCardElementByRunId(anyRunId).focus();
@@ -2550,16 +2629,14 @@ for (const cancellableId of ["q1", "r1", "w1"]) {
   }
 }
 
-// 17b. 'c' and 'd' are no-ops (no preventDefault, neither cancel nor delete modal opens) when drawer is open on a settled run
+// 17b. 'c' is a no-op when the drawer is open on a settled run ('d' opens the delete modal instead)
 for (const settledId of ["s1", "f1", "f2"]) {
-  for (const key of ["c", "d"]) {
-    state.selectedRunId = settledId;
-    document.activeElement = null;
-    const ev = makeKeyEvent(key);
-    handleBoardKeydown(ev);
-    assert(!ev.defaultPrevented && cancelRunModal.hidden === true && deleteRunModal.hidden === true && state.cancelTargetRunId === null,
-      "'" + key + "' with drawer open on settled run " + settledId + " must be a no-op");
-  }
+  const cSettledEv = makeKeyEvent("c");
+  state.selectedRunId = settledId;
+  document.activeElement = null;
+  handleBoardKeydown(cSettledEv);
+  assert(!cSettledEv.defaultPrevented && cancelRunModal.hidden === true && state.cancelTargetRunId === null,
+    "'c' with drawer open on settled run " + settledId + " must be a no-op");
 }
 
 // 17c. 'c' and 'd' with drawer open are ignored while typing in #waiting-answer-input, with modifiers, or during IME composition
@@ -3094,17 +3171,22 @@ state.selectedRunId = null;
   assert(focusedId === "delete-modal-cancel-btn", "NO button should be focused on open, got: " + focusedId);
   assert(fetchCalls.length === 0, "opening modal must not trigger fetch");
 
-  // 2. Cancel closes the modal without clearing selectedRunId and without fetch, restoring focus to drawer delete button
+  // 2. Cancel closes the modal without clearing selectedRunId and without fetch, restoring focus to drawer delete button with { preventScroll: true }
   closeDeleteRunModal();
   assert(elements["delete-run-modal"].hidden === true, "modal should close on cancel");
   assert(state.deleteTargetRunId === null, "deleteTargetRunId should be cleared on cancel");
   assert(state.selectedRunId === runId, "selectedRunId should remain set after cancel");
   assert(fetchCalls.length === 0, "cancel must not trigger fetch");
   assert(focusedId === "drawer-delete-btn", "focus should restore to drawer-delete-btn on dismiss");
+  assert(elements["drawer-delete-btn"].focusCalls[elements["drawer-delete-btn"].focusCalls.length - 1] &&
+    elements["drawer-delete-btn"].focusCalls[elements["drawer-delete-btn"].focusCalls.length - 1].preventScroll === true,
+    "restoring focus to drawer-delete-btn should pass { preventScroll: true }");
 
-  // 3. Escape and 'n' close the delete modal first and leave the run drawer open (selectedRunId intact)
-  openDeleteRunModal();
-  assert(elements["delete-run-modal"].hidden === false, "modal should reopen");
+  // 3. Pressing 'd' with drawer open opens modal; Escape and 'n' close the delete modal first and leave the run drawer open (selectedRunId intact)
+  const dInDrawer = makeKeyEvent("d");
+  handleBoardKeydown(dInDrawer);
+  assert(dInDrawer.defaultPrevented && elements["delete-run-modal"].hidden === false && state.deleteTargetRunId === runId,
+    "'d' with settled drawer open should open delete modal for selectedRunId");
   const escEv = makeKeyEvent("Escape");
   handleBoardKeydown(escEv);
   assert(escEv.defaultPrevented, "Escape on delete modal should call preventDefault");
@@ -3113,8 +3195,11 @@ state.selectedRunId = null;
   assert(selectRunCalls.length === 0, "Escape on delete modal must not call selectRun(null)");
   assert(fetchCalls.length === 0, "Escape must not trigger fetch");
   assert(focusedId === "drawer-delete-btn", "Escape should restore focus to drawer-delete-btn when drawer is open");
+  assert(elements["drawer-delete-btn"].focusCalls[elements["drawer-delete-btn"].focusCalls.length - 1] &&
+    elements["drawer-delete-btn"].focusCalls[elements["drawer-delete-btn"].focusCalls.length - 1].preventScroll === true,
+    "Escape restoring focus to drawer-delete-btn should pass { preventScroll: true }");
 
-  openDeleteRunModal();
+  handleBoardKeydown(makeKeyEvent("d"));
   const nEv = makeKeyEvent("n");
   handleBoardKeydown(nEv);
   assert(nEv.defaultPrevented, "'n' on delete modal should call preventDefault");
@@ -3122,6 +3207,9 @@ state.selectedRunId = null;
   assert(state.selectedRunId === runId, "'n' with delete modal open must leave drawer open");
   assert(fetchCalls.length === 0, "'n' must not trigger fetch");
   assert(focusedId === "drawer-delete-btn", "'n' should restore focus to drawer-delete-btn when drawer is open");
+  assert(elements["drawer-delete-btn"].focusCalls[elements["drawer-delete-btn"].focusCalls.length - 1] &&
+    elements["drawer-delete-btn"].focusCalls[elements["drawer-delete-btn"].focusCalls.length - 1].preventScroll === true,
+    "'n' restoring focus to drawer-delete-btn should pass { preventScroll: true }");
 
   // 3b. Modifiers (Ctrl/Meta/Alt) with 'y' or 'n' are ignored while modal is open
   openDeleteRunModal();
@@ -3199,16 +3287,20 @@ state.selectedRunId = null;
   assert(toasts[toasts.length - 1] === "Network error deleting run",
     "expected network error toast, got: " + toasts[toasts.length - 1]);
 
-  // 6. Success closes modal, cleans run state, calls selectRun(null), shows deleted toast, and awaits pollAll()
-  openDeleteRunModal();
-  const successPromise = confirmDeleteRun();
-  assert(fetchCalls.length === 3, "third confirm should trigger third fetch");
+  // 6. Success (opened via 'd' in drawer and confirmed via 'y') closes modal, cleans run state, calls selectRun(null), shows deleted toast, and awaits pollAll()
+  const dConfirmFromDrawer = makeKeyEvent("d");
+  handleBoardKeydown(dConfirmFromDrawer);
+  assert(dConfirmFromDrawer.defaultPrevented && elements["delete-run-modal"].hidden === false && state.deleteTargetRunId === runId,
+    "'d' in drawer should open delete confirmation modal before 'y' confirm");
+  const yConfirmFromDrawer = makeKeyEvent("y");
+  handleBoardKeydown(yConfirmFromDrawer);
+  assert(yConfirmFromDrawer.defaultPrevented && fetchCalls.length === 3, "third confirm via 'y' should trigger third fetch");
   pendingFetchResolve({
     ok: true,
     status: 200,
     async json() { return { status: "deleted" }; }
   });
-  await successPromise;
+  await new Promise(r => setTimeout(r, 0));
   assert(elements["delete-run-modal"].hidden === true, "modal should close on success");
   assert(state.deleteTargetRunId === null, "deleteTargetRunId should be cleared on success");
   assert(!(runId in state.eventsByRun), "eventsByRun entry should be deleted");
@@ -3285,6 +3377,7 @@ state.selectedRunId = null;
 				`<kbd>/</kbd>`,
 				`<kbd>n</kbd>`,
 				`<kbd>Space</kbd><kbd>Enter</kbd>`,
+				`<span class="kb-desc">Delete focused or open settled run</span>`,
 				`<kbd>d</kbd>`,
 				`Cancel run from details`,
 				`<kbd>c</kbd><kbd>d</kbd>`,

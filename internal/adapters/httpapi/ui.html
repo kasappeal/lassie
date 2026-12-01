@@ -1492,7 +1492,7 @@ main {
           <span class="kb-keys"><kbd>Space</kbd><kbd>Enter</kbd></span>
         </div>
         <div class="kb-row">
-          <span class="kb-desc">Delete focused settled run</span>
+          <span class="kb-desc">Delete focused or open settled run</span>
           <span class="kb-keys"><kbd>d</kbd></span>
         </div>
         <div class="kb-row">
@@ -3146,7 +3146,7 @@ main {
     if (state.selectedRunId) {
       const deleteBtn = document.getElementById("drawer-delete-btn");
       if (deleteBtn && !deleteBtn.hidden && typeof deleteBtn.focus === "function") {
-        deleteBtn.focus();
+        deleteBtn.focus({ preventScroll: true });
       }
     } else if (state.focusedRunId) {
       const cardEl = findCardElementByRunId(state.focusedRunId);
@@ -3514,8 +3514,11 @@ main {
     if (isSettingsMenuOpen() || isKeybindingsModalOpen() || isNewRunModalOpen()) return;
     if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
     if (state.selectedRunId) {
-      if (e.key === "c" || e.key === "d") {
-        const run = Array.isArray(state.runs) ? state.runs.find(r => r && r.id === state.selectedRunId) : null;
+      const run = Array.isArray(state.runs) ? state.runs.find(r => r && r.id === state.selectedRunId) : null;
+      if (e.key === "d" && isDeletableRun(run)) {
+        e.preventDefault();
+        openDeleteRunModal(state.selectedRunId);
+      } else if (e.key === "c" || e.key === "d") {
         if (isCancellableRun(run)) {
           e.preventDefault();
           openCancelRunModal(state.selectedRunId);
