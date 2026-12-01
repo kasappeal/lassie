@@ -1148,6 +1148,37 @@ main {
   overflow: hidden;
 }
 .modal.confirm-modal { max-width: 440px; }
+.modal.keybindings-modal { max-width: 520px; }
+.kb-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kb-group-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.kb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  font-size: 13px;
+}
+.kb-row:last-child { border-bottom: 0; }
+.kb-desc { color: var(--text); }
+.kb-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
 #new-run-form {
   display: flex;
   flex-direction: column;
@@ -1306,6 +1337,15 @@ main {
           </span>
           <span id="theme-toggle-text" class="settings-item-value">Dark</span>
         </button>
+        <button type="button" id="keybindings-btn" class="settings-item" role="menuitem" aria-label="Keybindings" title="Keybindings">
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="2"/>
+              <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>
+            </svg>
+            <span>Keybindings</span>
+          </span>
+        </button>
       </div>
     </div>
 
@@ -1390,6 +1430,70 @@ main {
   </div>
 </div>
 
+<div id="keybindings-modal" class="modal-backdrop" hidden>
+  <div class="modal keybindings-modal" role="dialog" aria-modal="true" aria-labelledby="keybindings-modal-title">
+    <div class="modal-head">
+      <span id="keybindings-modal-title">Keybindings</span>
+      <button type="button" id="keybindings-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="kb-group">
+        <div class="kb-group-title">Navigation</div>
+        <div class="kb-row">
+          <span class="kb-desc">Move card focus down</span>
+          <span class="kb-keys"><kbd>j</kbd><kbd>ArrowDown</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Move card focus up</span>
+          <span class="kb-keys"><kbd>k</kbd><kbd>ArrowUp</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Move card focus left</span>
+          <span class="kb-keys"><kbd>h</kbd><kbd>ArrowLeft</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Move card focus right</span>
+          <span class="kb-keys"><kbd>l</kbd><kbd>ArrowRight</kbd></span>
+        </div>
+      </div>
+      <div class="kb-group">
+        <div class="kb-group-title">Actions</div>
+        <div class="kb-row">
+          <span class="kb-desc">Focus search input</span>
+          <span class="kb-keys"><kbd>/</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Open New Run modal</span>
+          <span class="kb-keys"><kbd>n</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Open focused run details</span>
+          <span class="kb-keys"><kbd>Space</kbd><kbd>Enter</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Delete focused settled run</span>
+          <span class="kb-keys"><kbd>d</kbd></span>
+        </div>
+      </div>
+      <div class="kb-group">
+        <div class="kb-group-title">Overlays</div>
+        <div class="kb-row">
+          <span class="kb-desc">Close menu or modal, blur input, or clear card focus</span>
+          <span class="kb-keys"><kbd>Esc</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Confirm or cancel run deletion</span>
+          <span class="kb-keys"><kbd>y</kbd><kbd>n</kbd><kbd>Esc</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Submit prompt or answer composer</span>
+          <span class="kb-keys"><kbd>Ctrl+Enter</kbd><kbd>⌘+Enter</kbd></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toast" hidden></div>
 
 <script>
@@ -1453,7 +1557,7 @@ main {
 
   function getEnabledSettingsItems() {
     const items = [];
-    for (const id of ["desktop-notif-btn", "theme-toggle-btn"]) {
+    for (const id of ["desktop-notif-btn", "theme-toggle-btn", "keybindings-btn"]) {
       const el = document.getElementById(id);
       if (el && !el.hidden && !el.disabled) {
         items.push(el);
@@ -2215,6 +2319,11 @@ main {
 
   function isDeleteRunModalOpen() {
     const modal = document.getElementById("delete-run-modal");
+    return Boolean(modal && !modal.hidden);
+  }
+
+  function isKeybindingsModalOpen() {
+    const modal = document.getElementById("keybindings-modal");
     return Boolean(modal && !modal.hidden);
   }
 
@@ -3004,6 +3113,28 @@ main {
     if (e.target === deleteModalEl) closeDeleteRunModal();
   });
 
+  // Keybindings Modal
+  const keybindingsModalEl = document.getElementById("keybindings-modal");
+  function openKeybindingsModal() {
+    closeSettingsMenu({ returnFocus: false });
+    const modal = document.getElementById("keybindings-modal");
+    if (modal) modal.hidden = false;
+    const closeBtn = document.getElementById("keybindings-modal-close-btn");
+    if (closeBtn && typeof closeBtn.focus === "function") closeBtn.focus();
+  }
+  function closeKeybindingsModal() {
+    const modal = document.getElementById("keybindings-modal");
+    if (modal) modal.hidden = true;
+    const settingsBtn = document.getElementById("settings-btn");
+    if (settingsBtn && typeof settingsBtn.focus === "function") settingsBtn.focus();
+  }
+
+  document.getElementById("keybindings-btn").addEventListener("click", openKeybindingsModal);
+  document.getElementById("keybindings-modal-close-btn").addEventListener("click", closeKeybindingsModal);
+  keybindingsModalEl.addEventListener("click", (e) => {
+    if (e.target === keybindingsModalEl) closeKeybindingsModal();
+  });
+
   // New Run Modal
   const modalEl = document.getElementById("new-run-modal");
   const errEl = document.getElementById("new-run-error");
@@ -3200,6 +3331,11 @@ main {
         closeDeleteRunModal();
         return;
       }
+      if (isKeybindingsModalOpen()) {
+        e.preventDefault();
+        closeKeybindingsModal();
+        return;
+      }
       if (isNewRunModalOpen()) {
         closeNewRunModal();
         return;
@@ -3246,7 +3382,7 @@ main {
       }
       return;
     }
-    if (isSettingsMenuOpen() || isNewRunModalOpen() || state.selectedRunId) return;
+    if (isSettingsMenuOpen() || isKeybindingsModalOpen() || isNewRunModalOpen() || state.selectedRunId) return;
     if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
 
     if (e.key === "/") {
