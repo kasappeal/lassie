@@ -1380,12 +1380,12 @@ main {
   <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" aria-describedby="delete-modal-message">
     <div class="modal-head">
       <span id="delete-modal-title">Delete Run</span>
-      <button type="button" id="delete-modal-close-btn" class="ghost">✕</button>
+      <button type="button" id="delete-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
     </div>
     <div id="delete-modal-message" class="modal-body"></div>
     <div class="modal-foot">
-      <button type="button" id="delete-modal-cancel-btn">Cancel</button>
-      <button type="button" id="delete-modal-confirm-btn" class="danger">Delete Run</button>
+      <button type="button" id="delete-modal-cancel-btn" aria-label="No, cancel deletion" title="Cancel (n / Esc)">NO</button>
+      <button type="button" id="delete-modal-confirm-btn" class="danger" aria-label="Yes, delete run" title="Confirm delete (y)">YES</button>
     </div>
   </div>
 </div>
@@ -1570,6 +1570,7 @@ main {
     desktopNotifEnabled: loadDesktopNotifPref(),
     selectedRunId: null,
     focusedRunId: null,
+    deleteTargetRunId: null,
     projectFilter: loadStoredProjectFilter(),
     waitingOnlyFilter: false,
     searchQuery: "",
@@ -2204,6 +2205,16 @@ main {
 
   function isNewRunModalOpen() {
     const modal = document.getElementById("new-run-modal");
+    return Boolean(modal && !modal.hidden);
+  }
+
+  function isDeletableRun(run) {
+    if (!run) return false;
+    return run.status === "succeeded" || run.status === "failed" || run.status === "cancelled";
+  }
+
+  function isDeleteRunModalOpen() {
+    const modal = document.getElementById("delete-run-modal");
     return Boolean(modal && !modal.hidden);
   }
 
@@ -2882,9 +2893,10 @@ main {
 
   // Delete Run Confirmation Modal
   const deleteModalEl = document.getElementById("delete-run-modal");
-  function openDeleteRunModal() {
-    const runId = state.selectedRunId;
+  function openDeleteRunModal(targetRunId) {
+    const runId = (typeof targetRunId === "string" && targetRunId) ? targetRunId : state.selectedRunId;
     if (!runId) return;
+    state.deleteTargetRunId = runId;
     const modal = document.getElementById("delete-run-modal");
     const msgEl = document.getElementById("delete-modal-message");
     const confirmBtn = document.getElementById("delete-modal-confirm-btn");
@@ -2895,7 +2907,7 @@ main {
     }
     if (confirmBtn) {
       confirmBtn.disabled = false;
-      confirmBtn.textContent = "Delete Run";
+      confirmBtn.textContent = "YES";
     }
     if (cancelBtn) cancelBtn.disabled = false;
     if (closeBtn) closeBtn.disabled = false;
@@ -2907,15 +2919,21 @@ main {
     if (confirmBtn && confirmBtn.disabled) return;
     const modal = document.getElementById("delete-run-modal");
     if (modal) modal.hidden = true;
+    state.deleteTargetRunId = null;
     if (state.selectedRunId) {
       const deleteBtn = document.getElementById("drawer-delete-btn");
       if (deleteBtn && !deleteBtn.hidden && typeof deleteBtn.focus === "function") {
         deleteBtn.focus();
       }
+    } else if (state.focusedRunId) {
+      const cardEl = findCardElementByRunId(state.focusedRunId);
+      if (cardEl && typeof cardEl.focus === "function") {
+        cardEl.focus({ preventScroll: true });
+      }
     }
   }
   async function confirmDeleteRun() {
-    const runId = state.selectedRunId;
+    const runId = state.deleteTargetRunId || state.selectedRunId;
     if (!runId) return;
     const modal = document.getElementById("delete-run-modal");
     const confirmBtn = document.getElementById("delete-modal-confirm-btn");
@@ -2936,7 +2954,7 @@ main {
       if (!res.ok) {
         if (confirmBtn) {
           confirmBtn.disabled = false;
-          confirmBtn.textContent = "Delete Run";
+          confirmBtn.textContent = "YES";
         }
         if (cancelBtn) cancelBtn.disabled = false;
         if (closeBtn) closeBtn.disabled = false;
@@ -2946,12 +2964,13 @@ main {
       } else {
         if (confirmBtn) {
           confirmBtn.disabled = false;
-          confirmBtn.textContent = "Delete Run";
+          confirmBtn.textContent = "YES";
         }
         if (cancelBtn) cancelBtn.disabled = false;
         if (closeBtn) closeBtn.disabled = false;
         if (drawerDeleteBtn) drawerDeleteBtn.disabled = false;
         if (modal) modal.hidden = true;
+        state.deleteTargetRunId = null;
         delete state.eventsByRun[runId];
         delete state.selectedStepByRun[runId];
         state.openDetailsKeys.delete(`${runId}:prompt`);
@@ -2967,7 +2986,7 @@ main {
     } catch (_) {
       if (confirmBtn) {
         confirmBtn.disabled = false;
-        confirmBtn.textContent = "Delete Run";
+        confirmBtn.textContent = "YES";
       }
       if (cancelBtn) cancelBtn.disabled = false;
       if (closeBtn) closeBtn.disabled = false;
@@ -3176,8 +3195,8 @@ main {
         closeSettingsMenu({ returnFocus: true });
         return;
       }
-      const delModal = document.getElementById("delete-run-modal");
-      if (delModal && !delModal.hidden) {
+      if (isDeleteRunModalOpen()) {
+        e.preventDefault();
         closeDeleteRunModal();
         return;
       }
@@ -3217,6 +3236,16 @@ main {
     }
 
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isDeleteRunModalOpen()) {
+      if (e.key === "y") {
+        e.preventDefault();
+        confirmDeleteRun();
+      } else if (e.key === "n") {
+        e.preventDefault();
+        closeDeleteRunModal();
+      }
+      return;
+    }
     if (isSettingsMenuOpen() || isNewRunModalOpen() || state.selectedRunId) return;
     if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
 
@@ -3249,6 +3278,19 @@ main {
     if (e.key === "h" || e.key === "ArrowLeft") {
       e.preventDefault();
       navigateBoardCards("left");
+      return;
+    }
+    if (e.key === "d") {
+      const activeEl = document.activeElement;
+      const activeCardId = (activeEl && activeEl.dataset && activeEl.dataset.runId) || null;
+      if (activeCardId) {
+        const run = Array.isArray(state.runs) ? state.runs.find(r => r && r.id === activeCardId) : null;
+        if (isDeletableRun(run)) {
+          e.preventDefault();
+          state.focusedRunId = activeCardId;
+          openDeleteRunModal(activeCardId);
+        }
+      }
       return;
     }
     if (e.key === " " || e.key === "Enter") {
