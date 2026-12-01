@@ -378,8 +378,8 @@ func TestServerRoutes(t *testing.T) {
 			"Resume Run",
 			`id="waiting-resume-btn"`,
 			"max-width: 960px;",
-			"max-height: 40vh;",
-			"min-height: 54px;",
+			"max-height: max(120px, 40vh);",
+			"min-height: max(120px, 40vh);",
 			`<span id="modal-title">New Run</span>`,
 			`<div class="field-row">`,
 			"grid-template-columns: 1fr 1fr;",
@@ -732,7 +732,7 @@ assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
 			}
 		})
 
-		t.Run("handleNewRunInputKeydown and handleWaitingAnswerKeydown follow Slack Enter/Shift+Enter/Ctrl+Enter semantics", func(t *testing.T) {
+		t.Run("handleNewRunInputKeydown and handleWaitingAnswerKeydown use Enter for newline and Ctrl+Enter/Cmd+Enter to submit", func(t *testing.T) {
 			var fnSources []string
 			for _, fnName := range []string{
 				"handleComposerKeydown",
@@ -793,81 +793,97 @@ function makeEvent(overrides) {
   }, overrides);
 }
 
-// 1. Plain Enter submits (Slack semantics)
+// 1. Plain Enter inserts newline (does not submit and does not prevent default)
 const plainEnter = makeEvent({});
 handleNewRunInputKeydown(plainEnter);
-assert(newRunSubmitCount === 1 && plainEnter.defaultPrevented, "plain Enter should submit new run");
+assert(newRunSubmitCount === 0 && !plainEnter.defaultPrevented, "plain Enter should allow native newline in new run");
 
 const plainAnswerEnter = makeEvent({});
 handleWaitingAnswerKeydown(plainAnswerEnter);
-assert(answerSubmitCount === 1 && plainAnswerEnter.defaultPrevented, "plain Enter should submit waiting answer");
+assert(answerSubmitCount === 0 && !plainAnswerEnter.defaultPrevented, "plain Enter should allow native newline in waiting answer");
 
 // 2. Shift+Enter, Ctrl+Shift+Enter, Cmd+Shift+Enter, and Alt+Enter do not submit and do not prevent default (insert newline)
 const shiftEnter = makeEvent({ shiftKey: true });
 handleNewRunInputKeydown(shiftEnter);
-assert(newRunSubmitCount === 1 && !shiftEnter.defaultPrevented, "Shift+Enter should allow native newline in new run");
+assert(newRunSubmitCount === 0 && !shiftEnter.defaultPrevented, "Shift+Enter should allow native newline in new run");
 
 const shiftAnswerEnter = makeEvent({ shiftKey: true });
 handleWaitingAnswerKeydown(shiftAnswerEnter);
-assert(answerSubmitCount === 1 && !shiftAnswerEnter.defaultPrevented, "Shift+Enter should allow native newline in waiting answer");
+assert(answerSubmitCount === 0 && !shiftAnswerEnter.defaultPrevented, "Shift+Enter should allow native newline in waiting answer");
 
 const ctrlShiftEnter = makeEvent({ ctrlKey: true, shiftKey: true });
 handleNewRunInputKeydown(ctrlShiftEnter);
-assert(newRunSubmitCount === 1 && !ctrlShiftEnter.defaultPrevented, "Ctrl+Shift+Enter should allow newline without submitting");
+assert(newRunSubmitCount === 0 && !ctrlShiftEnter.defaultPrevented, "Ctrl+Shift+Enter should allow newline without submitting");
 
 const cmdShiftEnter = makeEvent({ metaKey: true, shiftKey: true });
 handleWaitingAnswerKeydown(cmdShiftEnter);
-assert(answerSubmitCount === 1 && !cmdShiftEnter.defaultPrevented, "Cmd+Shift+Enter should allow newline without submitting");
+assert(answerSubmitCount === 0 && !cmdShiftEnter.defaultPrevented, "Cmd+Shift+Enter should allow newline without submitting");
 
 const altEnter = makeEvent({ altKey: true });
 handleNewRunInputKeydown(altEnter);
-assert(newRunSubmitCount === 1 && !altEnter.defaultPrevented, "Alt+Enter should allow newline without submitting");
+assert(newRunSubmitCount === 0 && !altEnter.defaultPrevented, "Alt+Enter should allow newline without submitting");
 
 const altAnswerEnter = makeEvent({ altKey: true });
 handleWaitingAnswerKeydown(altAnswerEnter);
-assert(answerSubmitCount === 1 && !altAnswerEnter.defaultPrevented, "Alt+Enter in waiting composer should allow newline without submitting");
+assert(answerSubmitCount === 0 && !altAnswerEnter.defaultPrevented, "Alt+Enter in waiting composer should allow newline without submitting");
 
 // 3. Ctrl+Enter submits
 const ctrlEnter = makeEvent({ ctrlKey: true });
 handleNewRunInputKeydown(ctrlEnter);
-assert(newRunSubmitCount === 2 && ctrlEnter.defaultPrevented, "Ctrl+Enter should submit new run");
+assert(newRunSubmitCount === 1 && ctrlEnter.defaultPrevented, "Ctrl+Enter should submit new run");
 
 const ctrlAnswerEnter = makeEvent({ ctrlKey: true });
 handleWaitingAnswerKeydown(ctrlAnswerEnter);
-assert(answerSubmitCount === 2 && ctrlAnswerEnter.defaultPrevented, "Ctrl+Enter should submit waiting answer");
+assert(answerSubmitCount === 1 && ctrlAnswerEnter.defaultPrevented, "Ctrl+Enter should submit waiting answer");
 
 // 4. Cmd+Enter (metaKey) submits
 const cmdEnter = makeEvent({ metaKey: true });
 handleNewRunInputKeydown(cmdEnter);
-assert(newRunSubmitCount === 3 && cmdEnter.defaultPrevented, "Cmd+Enter should submit new run");
+assert(newRunSubmitCount === 2 && cmdEnter.defaultPrevented, "Cmd+Enter should submit new run");
 
 const cmdAnswerEnter = makeEvent({ metaKey: true });
 handleWaitingAnswerKeydown(cmdAnswerEnter);
-assert(answerSubmitCount === 3 && cmdAnswerEnter.defaultPrevented, "Cmd+Enter should submit waiting answer");
+assert(answerSubmitCount === 2 && cmdAnswerEnter.defaultPrevented, "Cmd+Enter should submit waiting answer");
 
-// 5. IME composition (isComposing or keyCode === 229) never submits
+// 5. IME composition (isComposing or keyCode === 229) never submits and does not prevent default
 const composingEnter = makeEvent({ isComposing: true });
 handleNewRunInputKeydown(composingEnter);
-assert(newRunSubmitCount === 3 && !composingEnter.defaultPrevented, "composing plain Enter should not submit");
+assert(newRunSubmitCount === 2 && !composingEnter.defaultPrevented, "composing plain Enter should not submit");
 
 const composingCtrlEnter = makeEvent({ ctrlKey: true, isComposing: true });
 handleWaitingAnswerKeydown(composingCtrlEnter);
-assert(answerSubmitCount === 3 && !composingCtrlEnter.defaultPrevented, "composing Ctrl+Enter should not submit");
+assert(answerSubmitCount === 2 && !composingCtrlEnter.defaultPrevented, "composing Ctrl+Enter should not submit");
+
+const composingCmdEnter = makeEvent({ metaKey: true, isComposing: true });
+handleNewRunInputKeydown(composingCmdEnter);
+assert(newRunSubmitCount === 2 && !composingCmdEnter.defaultPrevented, "composing Cmd+Enter should not submit");
 
 const ime229Enter = makeEvent({ keyCode: 229 });
 handleNewRunInputKeydown(ime229Enter);
-assert(newRunSubmitCount === 3 && !ime229Enter.defaultPrevented, "IME keyCode 229 Enter should not submit");
+assert(newRunSubmitCount === 2 && !ime229Enter.defaultPrevented, "IME keyCode 229 Enter should not submit");
 
-// 6. Disabled submit button refuses Enter-submit (prevents default newline and does not submit)
+const ime229CtrlEnter = makeEvent({ ctrlKey: true, keyCode: 229 });
+handleWaitingAnswerKeydown(ime229CtrlEnter);
+assert(answerSubmitCount === 2 && !ime229CtrlEnter.defaultPrevented, "IME keyCode 229 Ctrl+Enter should not submit");
+
+// 6. Disabled submit button refuses Ctrl/Cmd+Enter-submit (prevents default newline and does not submit)
 submitBtn.disabled = true;
-const disabledEnter = makeEvent({});
-handleNewRunInputKeydown(disabledEnter);
-assert(newRunSubmitCount === 3 && disabledEnter.defaultPrevented, "disabled submit button should refuse Enter submit and prevent default");
+const disabledCtrlEnter = makeEvent({ ctrlKey: true });
+handleNewRunInputKeydown(disabledCtrlEnter);
+assert(newRunSubmitCount === 2 && disabledCtrlEnter.defaultPrevented, "disabled submit button should refuse Ctrl+Enter submit and prevent default");
+
+const disabledCmdEnter = makeEvent({ metaKey: true });
+handleNewRunInputKeydown(disabledCmdEnter);
+assert(newRunSubmitCount === 2 && disabledCmdEnter.defaultPrevented, "disabled submit button should refuse Cmd+Enter submit and prevent default");
 
 sendBtn.disabled = true;
-const disabledAnswerEnter = makeEvent({});
-handleWaitingAnswerKeydown(disabledAnswerEnter);
-assert(answerSubmitCount === 3 && disabledAnswerEnter.defaultPrevented, "disabled send button should refuse Enter submit and prevent default");
+const disabledAnswerCtrlEnter = makeEvent({ ctrlKey: true });
+handleWaitingAnswerKeydown(disabledAnswerCtrlEnter);
+assert(answerSubmitCount === 2 && disabledAnswerCtrlEnter.defaultPrevented, "disabled send button should refuse Ctrl+Enter submit and prevent default");
+
+const disabledAnswerCmdEnter = makeEvent({ metaKey: true });
+handleWaitingAnswerKeydown(disabledAnswerCmdEnter);
+assert(answerSubmitCount === 2 && disabledAnswerCmdEnter.defaultPrevented, "disabled send button should refuse Cmd+Enter submit and prevent default");
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
@@ -1114,24 +1130,24 @@ const document = {
   }
 };
 
-// Empty -> disabled
+// Empty -> disabled, defaults to max height 40vh (320px)
 syncNewRunComposer();
 assert(heightAtScrollHeightRead === "auto", "autoGrowComposer must set ta.style.height = 'auto' before reading scrollHeight");
 assert(modalSubmitBtn.disabled === true && modalSubmitBtn.getAttribute("aria-disabled") === "true",
   "new-run submit should be disabled when empty");
-assert(newRunTa.style.height === "54px" && newRunTa.style.overflowY === "hidden" && newRunHl.style.paddingRight === "10px",
-  "compact composer should clamp to min 54px with overflowY hidden and 10px paddingRight, got " + JSON.stringify(newRunTa.style));
+assert(newRunTa.style.height === "320px" && newRunHl.style.height === "320px" && newRunTa.style.overflowY === "hidden" && newRunHl.style.paddingRight === "10px",
+  "empty composer should start at max 40vh (320px) with overflowY hidden and 10px paddingRight, got " + JSON.stringify(newRunTa.style));
 
-// Whitespace-only -> disabled
+// Whitespace-only -> disabled, stays at 40vh (320px)
 newRunTa.value = "   \n\t  ";
 newRunTa.scrollHeight = 76;
 syncNewRunComposer();
 assert(modalSubmitBtn.disabled === true && modalSubmitBtn.getAttribute("aria-disabled") === "true",
   "new-run submit should stay disabled when whitespace-only");
-assert(newRunTa.style.height === "76px" && newRunTa.style.overflowY === "hidden" && newRunHl.style.height === "76px",
-  "composer should grow to scrollHeight (76px) below max");
+assert(newRunTa.style.height === "320px" && newRunTa.style.overflowY === "hidden" && newRunHl.style.height === "320px" && newRunHl.style.paddingRight === "10px",
+  "whitespace composer below max should remain at 320px with overflowY hidden");
 
-// Non-empty -> enabled, grows up to 40vh (320px) then scrolls, preserves scrollTop, and compensates scrollbar gutter width
+// Non-empty -> enabled, stays at 40vh (320px) and scrolls once exceeding max, preserves scrollTop, and compensates scrollbar gutter width
 newRunTa.value = "Implement **feature**\n" + "line\n".repeat(30);
 newRunTa.scrollHeight = 520;
 newRunTa.scrollTop = 95;
@@ -1156,14 +1172,14 @@ assert(newRunTa.style.height === "200px" && newRunHl.style.height === "200px" &&
   "window resize should re-clamp open composer to updated 40vh (200px)");
 window.innerHeight = 800;
 
-// Shrink back below 40vh -> overflowY returns to hidden and highlight height shrinks
+// Short content below 40vh -> overflowY returns to hidden and height stays at 40vh (320px)
 newRunTa.value = "Short prompt";
 newRunTa.scrollHeight = 64;
 newRunTa.scrollTop = 0;
 newRunTa.clientWidth = 400;
 syncNewRunComposer();
-assert(newRunTa.style.height === "64px" && newRunTa.style.overflowY === "hidden" && newRunHl.style.height === "64px" && newRunHl.style.paddingRight === "10px",
-  "shrinking below 40vh should return overflowY to hidden and shrink highlight height to 64px");
+assert(newRunTa.style.height === "320px" && newRunTa.style.overflowY === "hidden" && newRunHl.style.height === "320px" && newRunHl.style.paddingRight === "10px",
+  "short content below 40vh should keep height at 320px with overflowY hidden and 10px paddingRight");
 
 // In-flight -> disabled
 state.newRunSubmitting = true;
@@ -1174,9 +1190,11 @@ state.newRunSubmitting = false;
 syncNewRunComposer();
 assert(modalSubmitBtn.disabled === false, "new-run submit should re-enable after in-flight finishes");
 
-// Waiting composer: empty, whitespace, non-empty, in-flight (including Resume Run button)
+// Waiting composer: starts at 320px, empty, whitespace, non-empty, in-flight (including Resume Run button)
 waitingTa.value = "   ";
 syncWaitingAnswerComposer();
+assert(waitingTa.style.height === "320px" && waitingHl.style.height === "320px" && waitingTa.style.overflowY === "hidden" && waitingHl.style.paddingRight === "10px",
+  "#waiting-answer-input should start at 40vh (320px) with overflowY hidden");
 assert(waitingSendBtn.disabled === true && waitingSendBtn.getAttribute("aria-disabled") === "true",
   "waiting send button should be disabled on whitespace-only");
 assert(waitingResumeBtn.disabled === false && waitingResumeBtn.getAttribute("aria-disabled") === "false",

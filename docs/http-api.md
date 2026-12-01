@@ -145,7 +145,7 @@ Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live 5-colu
 Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/`Meta`/`Alt` are held except for `Escape`, while typing in inputs, or while the settings menu, delete-run confirmation modal, new-run modal, or run-detail modal is open):
 
 - `/` — focus the search input.
-- `n` — open the new-run modal (`Enter` or `Ctrl+Enter` / `Cmd+Enter` submits).
+- `n` — open the new-run modal (`Ctrl+Enter` / `Cmd+Enter` submits).
 - `j` / `ArrowDown`, `k` / `ArrowUp` — move card focus down or up within the current column, clamped at the top and bottom edges (starts at row 0 of the first non-empty column when no card is focused).
 - `h` / `ArrowLeft`, `l` / `ArrowRight` — move card focus to the previous or next non-empty column (skipping empty columns), clamping the target row to `min(currentRow, targetCol.length - 1)` and clamping at the first and last non-empty columns.
 - `d` — open the delete-run confirmation modal (`YES` / `NO`) for the focused card when its run is settled (`succeeded`, `failed`, or `cancelled`); inside the modal, `y` confirms deletion and `n` or `Escape` cancels and restores focus.
