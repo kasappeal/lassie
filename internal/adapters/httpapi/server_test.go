@@ -393,6 +393,23 @@ func TestServerRoutes(t *testing.T) {
 			"syncWaitingAnswerComposer",
 			"handleNewRunInputKeydown",
 			"handleWaitingAnswerKeydown",
+			`aria-label="Cancel Run"`,
+			`id="drawer-cancel-btn"`,
+			`class="danger drawer-cancel-btn"`,
+			`id="cancel-run-modal"`,
+			`id="cancel-modal-title"`,
+			`id="cancel-modal-message"`,
+			`id="cancel-modal-cancel-btn"`,
+			`id="cancel-modal-confirm-btn"`,
+			`id="cancel-modal-close-btn"`,
+			`aria-label="No, keep run active"`,
+			`aria-label="Yes, cancel run"`,
+			`title="Confirm cancel (y)">YES</button>`,
+			"isCancellableRun",
+			"isCancelRunModalOpen",
+			"openCancelRunModal",
+			"closeCancelRunModal",
+			"confirmCancelRun",
 			`aria-label="Delete Run"`,
 			`id="drawer-delete-btn"`,
 			`id="delete-run-modal"`,
@@ -461,6 +478,7 @@ func TestServerRoutes(t *testing.T) {
 			`id="theme-icon-sun"`,
 			`id="theme-icon-moon"`,
 			"window.confirm",
+			`>Cancel Run</button>`,
 		} {
 			if strings.Contains(body, unwanted) {
 				t.Errorf("GET / body unexpectedly contains %q", unwanted)
@@ -1330,6 +1348,29 @@ assert(typeof submitHandler === "function", "renderDrawer should bind submit han
 			}
 
 			// Verify static HTML/CSS contracts in body
+			if !strings.Contains(body, `id="drawer-cancel-btn" class="danger drawer-cancel-btn" aria-label="Cancel Run" title="Cancel Run" hidden`) {
+				t.Errorf("expected #drawer-cancel-btn to carry class=\"danger drawer-cancel-btn\" aria-label=\"Cancel Run\" title=\"Cancel Run\" hidden")
+			}
+			cancelBtnIdx := strings.Index(body, `id="drawer-cancel-btn"`)
+			if cancelBtnIdx < 0 {
+				t.Fatalf("expected #drawer-cancel-btn in ui.html")
+			}
+			cancelBtnEndRel := strings.Index(body[cancelBtnIdx:], "</button>")
+			if cancelBtnEndRel < 0 {
+				t.Fatalf("expected closing </button> for #drawer-cancel-btn in ui.html")
+			}
+			cancelBtnSlice := body[cancelBtnIdx : cancelBtnIdx+cancelBtnEndRel+len("</button>")]
+			if !strings.Contains(cancelBtnSlice, "<svg") || !strings.Contains(cancelBtnSlice, `r="6.5"`) || !strings.Contains(cancelBtnSlice, `M5.5 5.5l5 5M10.5 5.5l-5 5`) {
+				t.Errorf("expected #drawer-cancel-btn to contain failed cross-in-circle <svg icon, got %q", cancelBtnSlice)
+			}
+			cancelBtnOpenCloseRel := strings.Index(cancelBtnSlice, ">")
+			if cancelBtnOpenCloseRel < 0 {
+				t.Fatalf("expected closing '>' on #drawer-cancel-btn opening tag, got %q", cancelBtnSlice)
+			}
+			cancelBtnInner := cancelBtnSlice[cancelBtnOpenCloseRel+1 : len(cancelBtnSlice)-len("</button>")]
+			if strings.Contains(cancelBtnInner, "Cancel Run") {
+				t.Errorf("expected #drawer-cancel-btn inner HTML not to contain 'Cancel Run' button text, got %q", cancelBtnInner)
+			}
 			if !strings.Contains(body, `id="drawer-delete-btn" class="danger drawer-delete-btn" aria-label="Delete Run"`) {
 				t.Errorf("expected #drawer-delete-btn to carry aria-label=\"Delete Run\"")
 			}
@@ -1925,6 +1966,8 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 				"isSettingsMenuOpen",
 				"isKeybindingsModalOpen",
 				"isNewRunModalOpen",
+				"isCancellableRun",
+				"isCancelRunModalOpen",
 				"isDeletableRun",
 				"isDeleteRunModalOpen",
 				"findCardElementByRunId",
@@ -1932,6 +1975,8 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 				"closeSettingsMenu",
 				"openKeybindingsModal",
 				"closeKeybindingsModal",
+				"openCancelRunModal",
+				"closeCancelRunModal",
 				"openDeleteRunModal",
 				"closeDeleteRunModal",
 				"openNewRunModal",
@@ -1954,6 +1999,7 @@ const state = {
   runs: [],
   selectedRunId: null,
   focusedRunId: null,
+  cancelTargetRunId: null,
   deleteTargetRunId: null,
   projectFilter: "",
   lastBoardSig: ""
@@ -2004,13 +2050,19 @@ const settingsBtn = makeFocusable("BUTTON", { id: "settings-btn", setAttribute()
 const settingsDropdown = { id: "settings-dropdown", hidden: true };
 const keybindingsModal = { id: "keybindings-modal", hidden: true };
 const keybindingsModalCloseBtn = makeFocusable("BUTTON", { id: "keybindings-modal-close-btn", textContent: "✕" });
+const cancelRunModal = { id: "cancel-run-modal", hidden: true };
+const cancelModalMessage = { id: "cancel-modal-message", textContent: "" };
+const cancelModalCancelBtn = makeFocusable("BUTTON", { id: "cancel-modal-cancel-btn", disabled: false, textContent: "NO" });
+const cancelModalConfirmBtn = makeFocusable("BUTTON", { id: "cancel-modal-confirm-btn", disabled: false, textContent: "YES" });
+const cancelModalCloseBtn = makeFocusable("BUTTON", { id: "cancel-modal-close-btn", disabled: false, textContent: "✕" });
+const drawerCancelBtn = makeFocusable("BUTTON", { id: "drawer-cancel-btn", disabled: false, hidden: false });
+const waitingAnswerInput = makeFocusable("TEXTAREA", { id: "waiting-answer-input" });
 const deleteRunModal = { id: "delete-run-modal", hidden: true };
 const deleteModalMessage = { id: "delete-modal-message", textContent: "" };
 const deleteModalCancelBtn = makeFocusable("BUTTON", { id: "delete-modal-cancel-btn", disabled: false, textContent: "NO" });
 const deleteModalConfirmBtn = makeFocusable("BUTTON", { id: "delete-modal-confirm-btn", disabled: false, textContent: "YES" });
 const deleteModalCloseBtn = makeFocusable("BUTTON", { id: "delete-modal-close-btn", disabled: false, textContent: "✕" });
 const drawerDeleteBtn = makeFocusable("BUTTON", { id: "drawer-delete-btn", hidden: false, disabled: false });
-const waitingAnswerInput = makeFocusable("TEXTAREA", { id: "waiting-answer-input" });
 
 let cardNodesByCol = {};
 let allCardNodes = [];
@@ -2073,19 +2125,29 @@ const elements = {
   "settings-dropdown": settingsDropdown,
   "keybindings-modal": keybindingsModal,
   "keybindings-modal-close-btn": keybindingsModalCloseBtn,
+  "cancel-run-modal": cancelRunModal,
+  "cancel-modal-message": cancelModalMessage,
+  "cancel-modal-cancel-btn": cancelModalCancelBtn,
+  "cancel-modal-confirm-btn": cancelModalConfirmBtn,
+  "cancel-modal-close-btn": cancelModalCloseBtn,
+  "drawer-cancel-btn": drawerCancelBtn,
+  "waiting-answer-input": waitingAnswerInput,
   "delete-run-modal": deleteRunModal,
   "delete-modal-message": deleteModalMessage,
   "delete-modal-cancel-btn": deleteModalCancelBtn,
   "delete-modal-confirm-btn": deleteModalConfirmBtn,
   "delete-modal-close-btn": deleteModalCloseBtn,
-  "drawer-delete-btn": drawerDeleteBtn,
-  "waiting-answer-input": waitingAnswerInput
+  "drawer-delete-btn": drawerDeleteBtn
 };
 
 const selectedRunCalls = [];
 function selectRun(runId) {
   selectedRunCalls.push(runId);
   state.selectedRunId = runId;
+}
+let confirmCancelCalls = 0;
+function confirmCancelRun() {
+  confirmCancelCalls++;
 }
 let confirmDeleteCalls = 0;
 function confirmDeleteRun() {
@@ -2410,10 +2472,14 @@ newRunModal.hidden = true;
 for (const nonSettledId of ["q1", "r1", "w1"]) {
   state.selectedRunId = nonSettledId;
   document.activeElement = null;
+  cancelRunModal.hidden = true;
+  state.cancelTargetRunId = null;
   const dNonSettledDrawer = makeKeyEvent("d");
   handleBoardKeydown(dNonSettledDrawer);
-  assert(!dNonSettledDrawer.defaultPrevented && deleteRunModal.hidden === true && state.deleteTargetRunId === null,
-    "'d' while non-settled drawer " + nonSettledId + " is open must be a no-op");
+  assert(dNonSettledDrawer.defaultPrevented && deleteRunModal.hidden === true && state.deleteTargetRunId === null &&
+    cancelRunModal.hidden === false && state.cancelTargetRunId === nonSettledId,
+    "'d' while non-settled drawer " + nonSettledId + " is open must open the cancel modal, not the delete modal");
+  closeCancelRunModal();
 }
 
 // Typing in #waiting-answer-input, modifiers, IME, or overlay modals open suppress 'd' even when a settled drawer is open
@@ -2525,12 +2591,398 @@ const yFromDrawerEv = makeKeyEvent("y");
 handleBoardKeydown(yFromDrawerEv);
 assert(yFromDrawerEv.defaultPrevented && confirmDeleteCalls === 2, "'d' then 'y' from drawer should call preventDefault and confirmDeleteRun()");
 closeDeleteRunModal();
+// 16. Board 'c' is always a no-op when the detail modal is closed; board 'd' stays delete-only
+for (const anyRunId of ["q1", "r1", "w1", "s1", "f1", "f2"]) {
+  findCardElementByRunId(anyRunId).focus();
+  state.focusedRunId = anyRunId;
+  const cBoard = makeKeyEvent("c");
+  handleBoardKeydown(cBoard);
+  assert(!cBoard.defaultPrevented && cancelRunModal.hidden === true && deleteRunModal.hidden === true && state.cancelTargetRunId === null,
+    "'c' on board card " + anyRunId + " with drawer closed must be a no-op");
+}
+
+// 17. With detail modal open (state.selectedRunId set), 'c' or 'd' open cancel modal and focus NO for cancellable runs (queued, running, waiting_for_user)
+drawerCancelBtn.hidden = false;
+for (const cancellableId of ["q1", "r1", "w1"]) {
+  for (const key of ["c", "d"]) {
+    state.selectedRunId = cancellableId;
+    document.activeElement = null;
+    const ev = makeKeyEvent(key);
+    handleBoardKeydown(ev);
+    assert(ev.defaultPrevented, "'" + key + "' with drawer open for cancellable run " + cancellableId + " should call preventDefault");
+    assert(cancelRunModal.hidden === false && state.cancelTargetRunId === cancellableId,
+      "'" + key + "' with drawer open for " + cancellableId + " should open #cancel-run-modal");
+    assert(deleteRunModal.hidden === true, "'" + key + "' in drawer for active run must not open delete modal");
+    assert(document.activeElement === cancelModalCancelBtn,
+      "opening cancel modal via '" + key + "' should focus NO (#cancel-modal-cancel-btn)");
+
+    // Dismiss via 'n' or 'Escape' restores focus to #drawer-cancel-btn and keeps drawer open
+    const dismissKey = key === "c" ? "n" : "Escape";
+    const dismissEv = makeKeyEvent(dismissKey);
+    handleBoardKeydown(dismissEv);
+    assert(dismissEv.defaultPrevented, dismissKey + " in cancel modal should call preventDefault");
+    assert(cancelRunModal.hidden === true && state.cancelTargetRunId === null,
+      dismissKey + " should close cancel modal and clear cancelTargetRunId");
+    assert(state.selectedRunId === cancellableId, dismissKey + " on cancel modal must leave drawer open");
+    assert(document.activeElement === drawerCancelBtn,
+      dismissKey + " on cancel modal should restore focus to #drawer-cancel-btn");
+  }
+}
+
+// 17b. 'c' is a no-op when the drawer is open on a settled run ('d' opens the delete modal instead)
+for (const settledId of ["s1", "f1", "f2"]) {
+  const cSettledEv = makeKeyEvent("c");
+  state.selectedRunId = settledId;
+  document.activeElement = null;
+  handleBoardKeydown(cSettledEv);
+  assert(!cSettledEv.defaultPrevented && cancelRunModal.hidden === true && state.cancelTargetRunId === null,
+    "'c' with drawer open on settled run " + settledId + " must be a no-op");
+}
+
+// 17c. 'c' and 'd' with drawer open are ignored while typing in #waiting-answer-input, with modifiers, or during IME composition
+state.selectedRunId = "w1";
+waitingAnswerInput.focus();
+for (const key of ["c", "d"]) {
+  const typingEv = makeKeyEvent(key, { target: waitingAnswerInput });
+  handleBoardKeydown(typingEv);
+  assert(!typingEv.defaultPrevented && cancelRunModal.hidden === true && state.cancelTargetRunId === null,
+    "'" + key + "' while typing in #waiting-answer-input must be ignored");
+}
+document.activeElement = null;
+for (const key of ["c", "d"]) {
+  for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }]) {
+    const modEv = makeKeyEvent(key, mod);
+    handleBoardKeydown(modEv);
+    assert(!modEv.defaultPrevented && cancelRunModal.hidden === true && state.cancelTargetRunId === null,
+      "'" + key + "' with modifier/IME " + JSON.stringify(mod) + " must be ignored");
+  }
+}
 state.selectedRunId = null;
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("keyboard navigation JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("cancel run confirmation modal handles open via click or c/d keys, dismiss, busy state, error, and success keeping drawer open", func(t *testing.T) {
+			for _, idWant := range []string{
+				`id="cancel-run-modal"`,
+				`id="cancel-modal-title"`,
+				`id="cancel-modal-message"`,
+				`id="cancel-modal-cancel-btn"`,
+				`id="cancel-modal-confirm-btn"`,
+				`id="cancel-modal-close-btn"`,
+				`aria-label="No, keep run active"`,
+				`title="Cancel (n / Esc)">NO</button>`,
+				`aria-label="Yes, cancel run"`,
+				`title="Confirm cancel (y)">YES</button>`,
+			} {
+				if !strings.Contains(body, idWant) {
+					t.Errorf("expected %q in ui.html", idWant)
+				}
+			}
+
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			var fnSources []string
+			for _, fnName := range []string{
+				"shortID",
+				"isTypingElement",
+				"isSettingsMenuOpen",
+				"isKeybindingsModalOpen",
+				"isNewRunModalOpen",
+				"isCancellableRun",
+				"isCancelRunModalOpen",
+				"isDeletableRun",
+				"isDeleteRunModalOpen",
+				"findCardElementByRunId",
+				"closeKeybindingsModal",
+				"openCancelRunModal",
+				"closeCancelRunModal",
+				"confirmCancelRun",
+				"openDeleteRunModal",
+				"closeDeleteRunModal",
+				"handleBoardKeydown",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := `
+(async () => {
+` + strings.Join(fnSources, "\n") + `
+  const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+  const runId = "01a21e0c-bd67-7551-929c-f9fdf386a9ed";
+  const expectedShort = "01a21e0c…a9ed";
+  const expectedMessage = "Cancel run " + expectedShort + "?";
+
+  const state = {
+    runs: [
+      { id: runId, status: "running" }
+    ],
+    selectedRunId: runId,
+    focusedRunId: null,
+    cancelTargetRunId: null,
+    deleteTargetRunId: null
+  };
+
+  let focusedId = null;
+  function makeBtn(id, text = "") {
+    const el = {
+      id,
+      tagName: "BUTTON",
+      hidden: false,
+      disabled: false,
+      textContent: text,
+      focusCalls: [],
+      focus(opts) {
+        focusedId = id;
+        this.focusCalls.push(opts || null);
+        document.activeElement = el;
+      }
+    };
+    return el;
+  }
+
+  const elements = {
+    "cancel-run-modal": { hidden: true },
+    "cancel-modal-message": { textContent: "" },
+    "cancel-modal-confirm-btn": makeBtn("cancel-modal-confirm-btn", "YES"),
+    "cancel-modal-cancel-btn": makeBtn("cancel-modal-cancel-btn", "NO"),
+    "cancel-modal-close-btn": makeBtn("cancel-modal-close-btn", "✕"),
+    "drawer-cancel-btn": makeBtn("drawer-cancel-btn", ""),
+    "delete-run-modal": { hidden: true },
+    "new-run-modal": { hidden: true },
+    "keybindings-modal": { hidden: true },
+    "settings-dropdown": { hidden: true },
+    "search-input": makeBtn("search-input", ""),
+    "board-view": { querySelectorAll() { return []; } }
+  };
+
+  const document = {
+    activeElement: null,
+    getElementById(id) {
+      return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
+    }
+  };
+
+  function makeKeyEvent(key, overrides) {
+    let prevented = false;
+    return Object.assign({
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      isComposing: false,
+      target: document.activeElement || { tagName: "BUTTON" },
+      preventDefault() { prevented = true; },
+      get defaultPrevented() { return prevented; }
+    }, overrides || {});
+  }
+
+  let fetchCalls = [];
+  let pendingFetchResolve = null;
+  let fetchImpl = async (url, opts) => {
+    fetchCalls.push({ url, opts });
+    return new Promise((resolve) => {
+      pendingFetchResolve = resolve;
+    });
+  };
+  globalThis.fetch = (url, opts) => fetchImpl(url, opts);
+
+  let toasts = [];
+  function showToast(msg) { toasts.push(msg); }
+
+  let pollCount = 0;
+  async function pollAll() { pollCount++; }
+
+  let selectRunCalls = [];
+  function selectRun(id) {
+    selectRunCalls.push(id);
+    state.selectedRunId = id;
+  }
+  function closeNewRunModal() {
+    elements["new-run-modal"].hidden = true;
+  }
+
+  // 1. Opening via click (MouseEvent) populates exact message, sets YES/NO, focuses NO button, and does not fetch
+  openCancelRunModal({ type: "click" });
+  assert(elements["cancel-run-modal"].hidden === false, "cancel modal should open");
+  assert(state.cancelTargetRunId === runId, "cancelTargetRunId should fall back to selectedRunId when given MouseEvent");
+  assert(elements["cancel-modal-message"].textContent === expectedMessage,
+    "unexpected cancel modal message: " + elements["cancel-modal-message"].textContent);
+  assert(elements["cancel-modal-confirm-btn"].textContent === "YES", "confirm button should read 'YES'");
+  assert(elements["cancel-modal-cancel-btn"].textContent === "NO", "cancel button should read 'NO'");
+  assert(focusedId === "cancel-modal-cancel-btn", "NO button should be focused on open, got: " + focusedId);
+  assert(fetchCalls.length === 0, "opening modal must not trigger fetch");
+
+  // 2. Dismiss via NO button / close button restores focus to #drawer-cancel-btn without clearing selectedRunId
+  closeCancelRunModal();
+  assert(elements["cancel-run-modal"].hidden === true, "modal should close on cancel");
+  assert(state.cancelTargetRunId === null, "cancelTargetRunId should be cleared on cancel");
+  assert(state.selectedRunId === runId, "selectedRunId should remain set after cancel");
+  assert(fetchCalls.length === 0, "cancel must not trigger fetch");
+  assert(focusedId === "drawer-cancel-btn", "focus should restore to drawer-cancel-btn on dismiss");
+
+  // 3. Open via 'c' and dismiss via Escape; open via 'd' and dismiss via 'n'; open and dismiss via backdrop click
+  const cOpenEv = makeKeyEvent("c");
+  handleBoardKeydown(cOpenEv);
+  assert(cOpenEv.defaultPrevented && elements["cancel-run-modal"].hidden === false, "'c' should open cancel modal");
+  assert(focusedId === "cancel-modal-cancel-btn", "'c' open should focus NO");
+
+  const escEv = makeKeyEvent("Escape");
+  handleBoardKeydown(escEv);
+  assert(escEv.defaultPrevented, "Escape on cancel modal should call preventDefault");
+  assert(elements["cancel-run-modal"].hidden === true, "Escape should close cancel modal");
+  assert(state.selectedRunId === runId && selectRunCalls.length === 0, "Escape with cancel modal open must leave drawer open");
+  assert(focusedId === "drawer-cancel-btn", "Escape should restore focus to drawer-cancel-btn");
+
+  const dOpenEv = makeKeyEvent("d");
+  handleBoardKeydown(dOpenEv);
+  assert(dOpenEv.defaultPrevented && elements["cancel-run-modal"].hidden === false, "'d' should open cancel modal");
+  const nEv = makeKeyEvent("n");
+  handleBoardKeydown(nEv);
+  assert(nEv.defaultPrevented && elements["cancel-run-modal"].hidden === true, "'n' should close cancel modal");
+  assert(state.selectedRunId === runId, "'n' with cancel modal open must leave drawer open");
+  assert(focusedId === "drawer-cancel-btn", "'n' should restore focus to drawer-cancel-btn");
+
+  openCancelRunModal();
+  const handleBackdropClick = (e) => {
+    if (e.target === elements["cancel-run-modal"]) closeCancelRunModal();
+  };
+  handleBackdropClick({ target: { id: "inner-dialog" } });
+  assert(elements["cancel-run-modal"].hidden === false, "clicking inner dialog must not close cancel modal");
+  handleBackdropClick({ target: elements["cancel-run-modal"] });
+  assert(elements["cancel-run-modal"].hidden === true && focusedId === "drawer-cancel-btn",
+    "backdrop click should close cancel modal and restore focus to drawer-cancel-btn");
+
+  // 3b. Escape precedence: cancel modal closes before delete modal if both were marked open
+  openCancelRunModal();
+  elements["delete-run-modal"].hidden = false;
+  const escPrecedenceEv = makeKeyEvent("Escape");
+  handleBoardKeydown(escPrecedenceEv);
+  assert(escPrecedenceEv.defaultPrevented && elements["cancel-run-modal"].hidden === true && elements["delete-run-modal"].hidden === false,
+    "Escape must close cancel-run-modal before delete-run-modal");
+  elements["delete-run-modal"].hidden = true;
+
+  // 3c. While cancel modal is open, all keys other than 'y', 'n', and 'Escape' (and modified y/n) are suppressed
+  openCancelRunModal();
+  for (const key of ["/", "j", "k", "h", "l", "c", "d", " ", "Enter"]) {
+    const suppressedEv = makeKeyEvent(key);
+    handleBoardKeydown(suppressedEv);
+    assert(!suppressedEv.defaultPrevented && elements["cancel-run-modal"].hidden === false && fetchCalls.length === 0,
+      "key " + JSON.stringify(key) + " must be suppressed while cancel modal is open");
+  }
+  for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+    const modY = makeKeyEvent("y", mod);
+    handleBoardKeydown(modY);
+    assert(!modY.defaultPrevented && fetchCalls.length === 0, "modified 'y' must be ignored");
+    const modN = makeKeyEvent("n", mod);
+    handleBoardKeydown(modN);
+    assert(!modN.defaultPrevented && elements["cancel-run-modal"].hidden === false, "modified 'n' must be ignored");
+  }
+  closeCancelRunModal();
+
+  // 4. Confirm ('y' or YES click) sends POST /v1/runs/<id>/cancel, disables buttons with 'Cancelling…', and guards double-submit / dismiss while in flight
+  openCancelRunModal();
+  const yConfirmEv = makeKeyEvent("y");
+  handleBoardKeydown(yConfirmEv);
+  assert(yConfirmEv.defaultPrevented, "'y' should call preventDefault");
+  assert(fetchCalls.length === 1, "'y' should trigger exactly one POST fetch");
+  assert(fetchCalls[0].url === "/v1/runs/" + encodeURIComponent(runId) + "/cancel" && fetchCalls[0].opts.method === "POST",
+    "unexpected fetch call: " + JSON.stringify(fetchCalls[0]));
+  assert(elements["cancel-modal-confirm-btn"].disabled === true, "confirm button should be disabled while pending");
+  assert(elements["cancel-modal-confirm-btn"].textContent === "Cancelling…", "confirm button should show 'Cancelling…'");
+  assert(elements["cancel-modal-cancel-btn"].disabled === true, "cancel button should be disabled while pending");
+  assert(elements["cancel-modal-close-btn"].disabled === true, "close button should be disabled while pending");
+  assert(elements["drawer-cancel-btn"].disabled === true, "drawer cancel button should be disabled while pending");
+
+  // Attempt y/n/Escape, confirmCancelRun, and closeCancelRunModal while in-flight -> neither refetch nor dismiss
+  closeCancelRunModal();
+  confirmCancelRun();
+  const yInFlight = makeKeyEvent("y");
+  handleBoardKeydown(yInFlight);
+  assert(yInFlight.defaultPrevented && fetchCalls.length === 1, "'y' while in-flight should preventDefault and not refetch");
+  const nInFlight = makeKeyEvent("n");
+  handleBoardKeydown(nInFlight);
+  assert(nInFlight.defaultPrevented && elements["cancel-run-modal"].hidden === false, "'n' while in-flight should preventDefault and not dismiss");
+  const escInFlight = makeKeyEvent("Escape");
+  handleBoardKeydown(escInFlight);
+  assert(escInFlight.defaultPrevented && elements["cancel-run-modal"].hidden === false, "Escape while in-flight should preventDefault and not dismiss");
+
+  // 5. Non-OK response restores buttons to 'YES', closes modal, keeps drawer open, and shows error toast
+  pendingFetchResolve({
+    ok: false,
+    status: 409,
+    async json() { return { error: "run already settled" }; }
+  });
+  await new Promise(r => setTimeout(r, 0));
+  assert(elements["cancel-run-modal"].hidden === true, "modal should close on error response");
+  assert(elements["cancel-modal-confirm-btn"].disabled === false, "confirm button re-enabled after error");
+  assert(elements["cancel-modal-confirm-btn"].textContent === "YES", "confirm button text restored to 'YES' after error");
+  assert(elements["cancel-modal-cancel-btn"].disabled === false, "cancel button re-enabled after error");
+  assert(elements["cancel-modal-close-btn"].disabled === false, "close button re-enabled after error");
+  assert(elements["drawer-cancel-btn"].disabled === false, "drawer cancel button re-enabled after error");
+  assert(state.selectedRunId === runId, "selectedRunId should remain unchanged after error");
+  assert(toasts[toasts.length - 1] === "run already settled", "expected error toast 'run already settled', got: " + toasts[toasts.length - 1]);
+
+  // 5b. Network failure (rejected fetch) restores buttons to 'YES', closes modal, keeps drawer open, and shows network error toast
+  openCancelRunModal();
+  const prevFetchImpl = fetchImpl;
+  fetchImpl = async (url, opts) => {
+    fetchCalls.push({ url, opts });
+    throw new Error("connection reset");
+  };
+  await confirmCancelRun();
+  fetchImpl = prevFetchImpl;
+  assert(fetchCalls.length === 2, "network failure confirm should trigger fetch");
+  assert(elements["cancel-run-modal"].hidden === true, "modal should close on network failure");
+  assert(elements["cancel-modal-confirm-btn"].disabled === false, "confirm button re-enabled after network failure");
+  assert(elements["cancel-modal-confirm-btn"].textContent === "YES", "confirm button text restored to 'YES' after network failure");
+  assert(elements["cancel-modal-cancel-btn"].disabled === false, "cancel button re-enabled after network failure");
+  assert(elements["cancel-modal-close-btn"].disabled === false, "close button re-enabled after network failure");
+  assert(elements["drawer-cancel-btn"].disabled === false, "drawer cancel button re-enabled after network failure");
+  assert(state.selectedRunId === runId, "selectedRunId should remain unchanged after network failure");
+  assert(toasts[toasts.length - 1] === "Network error cancelling run",
+    "expected network error toast, got: " + toasts[toasts.length - 1]);
+
+  // 6. Success re-enables buttons, closes modal, clears cancelTargetRunId, shows cancelled toast, awaits pollAll(), and keeps drawer open (selectedRunId intact)
+  openCancelRunModal();
+  const successPromise = confirmCancelRun();
+  assert(fetchCalls.length === 3, "third confirm should trigger third fetch");
+  pendingFetchResolve({
+    ok: true,
+    status: 200,
+    async json() { return { status: "cancelled" }; }
+  });
+  await successPromise;
+  assert(elements["cancel-run-modal"].hidden === true, "modal should close on success");
+  assert(state.cancelTargetRunId === null, "cancelTargetRunId should be cleared on success");
+  assert(elements["cancel-modal-confirm-btn"].disabled === false && elements["cancel-modal-confirm-btn"].textContent === "YES",
+    "confirm button should be re-enabled and reset to YES on success");
+  assert(elements["cancel-modal-cancel-btn"].disabled === false, "cancel button should be re-enabled on success");
+  assert(elements["cancel-modal-close-btn"].disabled === false, "close button should be re-enabled on success");
+  assert(elements["drawer-cancel-btn"].disabled === false, "drawer cancel button should be re-enabled on success");
+  assert(selectRunCalls.length === 0 && state.selectedRunId === runId,
+    "drawer must stay open on cancel success because the run still exists after cancellation");
+  assert(toasts[toasts.length - 1] === "Run " + expectedShort + " cancelled",
+    "expected cancelled toast, got: " + toasts[toasts.length - 1]);
+  assert(pollCount === 1, "pollAll should be awaited on success");
+})().catch(err => { console.error(err); process.exit(1); });
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("cancel confirmation modal JS check failed: %v\n%s", err, string(out))
 			}
 		})
 
@@ -2568,10 +3020,14 @@ state.selectedRunId = null;
 				"isSettingsMenuOpen",
 				"isKeybindingsModalOpen",
 				"isNewRunModalOpen",
+				"isCancellableRun",
+				"isCancelRunModalOpen",
 				"isDeletableRun",
 				"isDeleteRunModalOpen",
 				"findCardElementByRunId",
 				"closeKeybindingsModal",
+				"openCancelRunModal",
+				"closeCancelRunModal",
 				"openDeleteRunModal",
 				"closeDeleteRunModal",
 				"confirmDeleteRun",
@@ -2923,7 +3379,10 @@ state.selectedRunId = null;
 				`<kbd>Space</kbd><kbd>Enter</kbd>`,
 				`<span class="kb-desc">Delete focused or open settled run</span>`,
 				`<kbd>d</kbd>`,
+				`Cancel run from details`,
+				`<kbd>c</kbd><kbd>d</kbd>`,
 				`<kbd>Esc</kbd>`,
+				`Confirm or cancel run deletion or cancellation`,
 				`<kbd>y</kbd><kbd>n</kbd><kbd>Esc</kbd>`,
 				`<kbd>Ctrl+Enter</kbd><kbd>⌘+Enter</kbd>`,
 			} {
@@ -2947,6 +3406,8 @@ state.selectedRunId = null;
 				"isTypingElement",
 				"isKeybindingsModalOpen",
 				"isNewRunModalOpen",
+				"isCancellableRun",
+				"isCancelRunModalOpen",
 				"isDeletableRun",
 				"isDeleteRunModalOpen",
 				"findCardElementByRunId",
@@ -2954,6 +3415,8 @@ state.selectedRunId = null;
 				"closeKeybindingsModal",
 				"openNewRunModal",
 				"closeNewRunModal",
+				"openCancelRunModal",
+				"closeCancelRunModal",
 				"openDeleteRunModal",
 				"closeDeleteRunModal",
 				"getNonEmptyCardColumns",

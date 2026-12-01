@@ -729,9 +729,11 @@ main {
   white-space: nowrap;
   min-width: 0;
 }
+.drawer-cancel-btn,
 .drawer-delete-btn {
   padding: 5px 8px;
 }
+.drawer-cancel-btn svg,
 .drawer-delete-btn svg {
   width: 15px;
   height: 15px;
@@ -1364,7 +1366,12 @@ main {
     <div class="drawer-head">
       <span id="drawer-title" class="drawer-title"></span>
       <div class="spacer"></div>
-      <button type="button" id="drawer-cancel-btn" class="danger" hidden>Cancel Run</button>
+      <button type="button" id="drawer-cancel-btn" class="danger drawer-cancel-btn" aria-label="Cancel Run" title="Cancel Run" hidden>
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </button>
       <button type="button" id="drawer-delete-btn" class="danger drawer-delete-btn" aria-label="Delete Run" title="Delete Run" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 6h18"/>
@@ -1413,6 +1420,20 @@ main {
         <button type="submit" id="modal-submit-btn" class="primary" disabled aria-disabled="true" title="Submit run (Ctrl+Enter / ⌘+Enter; Enter for newline)">Submit Run</button>
       </div>
     </form>
+  </div>
+</div>
+
+<div id="cancel-run-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="cancel-modal-title" aria-describedby="cancel-modal-message">
+    <div class="modal-head">
+      <span id="cancel-modal-title">Cancel Run</span>
+      <button type="button" id="cancel-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <div id="cancel-modal-message" class="modal-body"></div>
+    <div class="modal-foot">
+      <button type="button" id="cancel-modal-cancel-btn" aria-label="No, keep run active" title="Cancel (n / Esc)">NO</button>
+      <button type="button" id="cancel-modal-confirm-btn" class="danger" aria-label="Yes, cancel run" title="Confirm cancel (y)">YES</button>
+    </div>
   </div>
 </div>
 
@@ -1474,6 +1495,10 @@ main {
           <span class="kb-desc">Delete focused or open settled run</span>
           <span class="kb-keys"><kbd>d</kbd></span>
         </div>
+        <div class="kb-row">
+          <span class="kb-desc">Cancel run from details</span>
+          <span class="kb-keys"><kbd>c</kbd><kbd>d</kbd></span>
+        </div>
       </div>
       <div class="kb-group">
         <div class="kb-group-title">Overlays</div>
@@ -1482,7 +1507,7 @@ main {
           <span class="kb-keys"><kbd>Esc</kbd></span>
         </div>
         <div class="kb-row">
-          <span class="kb-desc">Confirm or cancel run deletion</span>
+          <span class="kb-desc">Confirm or cancel run deletion or cancellation</span>
           <span class="kb-keys"><kbd>y</kbd><kbd>n</kbd><kbd>Esc</kbd></span>
         </div>
         <div class="kb-row">
@@ -1674,6 +1699,7 @@ main {
     desktopNotifEnabled: loadDesktopNotifPref(),
     selectedRunId: null,
     focusedRunId: null,
+    cancelTargetRunId: null,
     deleteTargetRunId: null,
     projectFilter: loadStoredProjectFilter(),
     waitingOnlyFilter: false,
@@ -2309,6 +2335,16 @@ main {
 
   function isNewRunModalOpen() {
     const modal = document.getElementById("new-run-modal");
+    return Boolean(modal && !modal.hidden);
+  }
+
+  function isCancellableRun(run) {
+    if (!run) return false;
+    return run.status === "queued" || run.status === "running" || run.status === "waiting_for_user";
+  }
+
+  function isCancelRunModalOpen() {
+    const modal = document.getElementById("cancel-run-modal");
     return Boolean(modal && !modal.hidden);
   }
 
@@ -2979,25 +3015,103 @@ main {
     selectRun(null);
   });
 
-  document.getElementById("drawer-cancel-btn").addEventListener("click", async () => {
-    const runId = state.selectedRunId;
+  // Cancel Run Confirmation Modal
+  const cancelModalEl = document.getElementById("cancel-run-modal");
+  function openCancelRunModal(targetRunId) {
+    const runId = (typeof targetRunId === "string" && targetRunId) ? targetRunId : state.selectedRunId;
     if (!runId) return;
-    const btn = document.getElementById("drawer-cancel-btn");
-    btn.disabled = true;
+    state.cancelTargetRunId = runId;
+    const modal = document.getElementById("cancel-run-modal");
+    const msgEl = document.getElementById("cancel-modal-message");
+    const confirmBtn = document.getElementById("cancel-modal-confirm-btn");
+    const cancelBtn = document.getElementById("cancel-modal-cancel-btn");
+    const closeBtn = document.getElementById("cancel-modal-close-btn");
+    if (msgEl) {
+      msgEl.textContent = `Cancel run ${shortID(runId)}?`;
+    }
+    if (confirmBtn) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "YES";
+    }
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (closeBtn) closeBtn.disabled = false;
+    if (modal) modal.hidden = false;
+    if (cancelBtn && typeof cancelBtn.focus === "function") cancelBtn.focus();
+  }
+  function closeCancelRunModal() {
+    const confirmBtn = document.getElementById("cancel-modal-confirm-btn");
+    if (confirmBtn && confirmBtn.disabled) return;
+    const modal = document.getElementById("cancel-run-modal");
+    if (modal) modal.hidden = true;
+    state.cancelTargetRunId = null;
+    if (state.selectedRunId) {
+      const cancelBtn = document.getElementById("drawer-cancel-btn");
+      if (cancelBtn && !cancelBtn.hidden && typeof cancelBtn.focus === "function") {
+        cancelBtn.focus();
+      }
+    }
+  }
+  async function confirmCancelRun() {
+    const runId = state.cancelTargetRunId || state.selectedRunId;
+    if (!runId) return;
+    const modal = document.getElementById("cancel-run-modal");
+    const confirmBtn = document.getElementById("cancel-modal-confirm-btn");
+    if (confirmBtn && confirmBtn.disabled) return;
+    const cancelBtn = document.getElementById("cancel-modal-cancel-btn");
+    const closeBtn = document.getElementById("cancel-modal-close-btn");
+    const drawerCancelBtn = document.getElementById("drawer-cancel-btn");
+    if (confirmBtn) {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "Cancelling…";
+    }
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (closeBtn) closeBtn.disabled = true;
+    if (drawerCancelBtn) drawerCancelBtn.disabled = true;
     try {
       const res = await fetch(`/v1/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = "YES";
+        }
+        if (cancelBtn) cancelBtn.disabled = false;
+        if (closeBtn) closeBtn.disabled = false;
+        if (drawerCancelBtn) drawerCancelBtn.disabled = false;
+        closeCancelRunModal();
         showToast(data.error || `Cancel failed (${res.status})`);
       } else {
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = "YES";
+        }
+        if (cancelBtn) cancelBtn.disabled = false;
+        if (closeBtn) closeBtn.disabled = false;
+        if (drawerCancelBtn) drawerCancelBtn.disabled = false;
+        if (modal) modal.hidden = true;
+        state.cancelTargetRunId = null;
         showToast(`Run ${shortID(runId)} cancelled`);
         await pollAll();
       }
     } catch (_) {
+      if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = "YES";
+      }
+      if (cancelBtn) cancelBtn.disabled = false;
+      if (closeBtn) closeBtn.disabled = false;
+      if (drawerCancelBtn) drawerCancelBtn.disabled = false;
+      closeCancelRunModal();
       showToast("Network error cancelling run");
-    } finally {
-      btn.disabled = false;
     }
+  }
+
+  document.getElementById("drawer-cancel-btn").addEventListener("click", openCancelRunModal);
+  document.getElementById("cancel-modal-close-btn").addEventListener("click", closeCancelRunModal);
+  document.getElementById("cancel-modal-cancel-btn").addEventListener("click", closeCancelRunModal);
+  document.getElementById("cancel-modal-confirm-btn").addEventListener("click", confirmCancelRun);
+  cancelModalEl.addEventListener("click", (e) => {
+    if (e.target === cancelModalEl) closeCancelRunModal();
   });
 
   // Delete Run Confirmation Modal
@@ -3326,6 +3440,11 @@ main {
         closeSettingsMenu({ returnFocus: true });
         return;
       }
+      if (isCancelRunModalOpen()) {
+        e.preventDefault();
+        closeCancelRunModal();
+        return;
+      }
       if (isDeleteRunModalOpen()) {
         e.preventDefault();
         closeDeleteRunModal();
@@ -3372,6 +3491,16 @@ main {
     }
 
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isCancelRunModalOpen()) {
+      if (e.key === "y") {
+        e.preventDefault();
+        confirmCancelRun();
+      } else if (e.key === "n") {
+        e.preventDefault();
+        closeCancelRunModal();
+      }
+      return;
+    }
     if (isDeleteRunModalOpen()) {
       if (e.key === "y") {
         e.preventDefault();
@@ -3385,11 +3514,14 @@ main {
     if (isSettingsMenuOpen() || isKeybindingsModalOpen() || isNewRunModalOpen()) return;
     if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
     if (state.selectedRunId) {
-      if (e.key === "d") {
-        const run = Array.isArray(state.runs) ? state.runs.find(r => r && r.id === state.selectedRunId) : null;
-        if (isDeletableRun(run)) {
+      const run = Array.isArray(state.runs) ? state.runs.find(r => r && r.id === state.selectedRunId) : null;
+      if (e.key === "d" && isDeletableRun(run)) {
+        e.preventDefault();
+        openDeleteRunModal(state.selectedRunId);
+      } else if (e.key === "c" || e.key === "d") {
+        if (isCancellableRun(run)) {
           e.preventDefault();
-          openDeleteRunModal(state.selectedRunId);
+          openCancelRunModal(state.selectedRunId);
         }
       }
       return;
