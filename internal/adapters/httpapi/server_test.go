@@ -402,7 +402,8 @@ func TestServerRoutes(t *testing.T) {
 			`placeholder="Type your answer for the coordinator…"`,
 			`id="running-message-input-highlight"`,
 			`id="running-message-input" class="composer-input" rows="2" aria-label="Message for coordinator"`,
-			`placeholder="Message the coordinator…"`,
+			"Message the coordinator…",
+			"Ask about the finished run…",
 			`id="running-message-form"`,
 			`id="running-send-btn"`,
 			"renderComposerMarkdownHTML",
@@ -1392,6 +1393,8 @@ Object.defineProperty(elements["drawer-body"], "innerHTML", {
   set(html) {
     this._html = html;
     const status = state.runs[0] && state.runs[0].status;
+    const selectedRun = state.runs[0];
+    const settledWithAgent = Boolean(selectedRun && ["succeeded", "failed", "cancelled"].includes(selectedRun.status) && selectedRun.metadata && selectedRun.metadata.agent_name);
     if (status === "waiting_for_user") {
       const freshTa = {
         value: "Draft **markdown** reply", // HTML parser stripped leading \n
@@ -1415,7 +1418,7 @@ Object.defineProperty(elements["drawer-body"], "innerHTML", {
         }
       };
     }
-    if (status === "running") {
+    if (status === "running" || settledWithAgent) {
       const freshMessageTa = {
         value: "",
         scrollHeight: 40,
@@ -1566,6 +1569,74 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
     "a failed delivery should keep the message draft for retry");
   assert(state.messageSubmitting === false, "messageSubmitting should reset after a failed delivery");
   assert(elements["running-send-btn"].disabled === false, "running send button should re-enable after a failed delivery");
+
+  // 6. Settled-run composer: rendered for a settled run with a coordinator session, settled wording, same submit path
+  const settledRun = {
+    id: "run-set-1",
+    project: "collie",
+    workflow: "quick-fix",
+    status: "succeeded",
+    metadata: { agent_name: "collie-run-1" },
+    task: { title: "Settled run", slug: "settled-run", input: "Prompt" },
+    steps: []
+  };
+  state.runs = [settledRun];
+  state.selectedRunId = settledRun.id;
+  state.eventsByRun[settledRun.id] = [];
+  document.activeElement = null;
+  state.lastDrawerSig = "";
+  renderDrawer();
+  const settledHTML = elements["drawer-body"].innerHTML;
+  assert(settledHTML.includes('id="running-message-form"'),
+    "a settled run with a coordinator session should render the message composer: " + settledHTML);
+  assert(settledHTML.includes("This run is settled as succeeded. Ask the coordinator about the finished run; it answers from what it already knows."),
+    "a settled run should explain the composer asks about the finished run: " + settledHTML);
+  assert(settledHTML.includes('placeholder="Ask about the finished run…"'),
+    "a settled run should render the settled placeholder: " + settledHTML);
+  assert(!settledHTML.includes('placeholder="Message the coordinator…"'),
+    "a settled run must not render the running placeholder: " + settledHTML);
+  assert(!settledHTML.includes('id="waiting-answer-form"'),
+    "a settled run must not render the waiting answer composer");
+  assert(typeof messageSubmitHandler === "function", "renderDrawer should bind submit handler on a settled #running-message-form");
+
+  const settledTa = elements["running-message-input"];
+  settledTa.value = "\nWhy did the retry fail?";
+  const settledSubmit = messageSubmitHandler({ preventDefault() {} });
+  const settledRequest = pendingFetches.shift();
+  assert(settledRequest && settledRequest.url === "/v1/runs/run-set-1/message" && JSON.parse(settledRequest.opts.body).message === "Why did the retry fail?",
+    "submitMessage should POST the trimmed settled message to the message endpoint, got " + JSON.stringify(settledRequest));
+  settledRequest.resolve({ ok: true, json: async () => ({ status: "delivered" }) });
+  await settledSubmit;
+  assert(elements["running-message-input"].value === "" && state.messageSubmitting === false,
+    "a delivered settled message should clear the composer and reset messageSubmitting");
+
+  const settledRetryTa = elements["running-message-input"];
+  settledRetryTa.value = "Second try";
+  const settledFailedSubmit = messageSubmitHandler({ preventDefault() {} });
+  const settledFailedRequest = pendingFetches.shift();
+  settledFailedRequest.resolve({ ok: false, status: 500, json: async () => ({ error: "delivery failed" }) });
+  await settledFailedSubmit;
+  assert(elements["running-message-input"].value === "Second try",
+    "a failed delivery to a settled run should keep the message draft for retry");
+
+  // A settled run without a coordinator session gets no composer
+  const settledNoAgentRun = {
+    id: "run-set-2",
+    project: "collie",
+    workflow: "quick-fix",
+    status: "failed",
+    task: { title: "Settled run without session", slug: "settled-run-2", input: "Prompt" },
+    steps: []
+  };
+  state.runs = [settledNoAgentRun];
+  state.selectedRunId = settledNoAgentRun.id;
+  state.eventsByRun[settledNoAgentRun.id] = [];
+  document.activeElement = null;
+  state.lastDrawerSig = "";
+  renderDrawer();
+  const settledNoAgentHTML = elements["drawer-body"].innerHTML;
+  assert(!settledNoAgentHTML.includes("running-message-form"),
+    "a settled run without a coordinator session must not render the message composer: " + settledNoAgentHTML);
 })().catch(err => { console.error(err); process.exit(1); });
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
