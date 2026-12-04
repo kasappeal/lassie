@@ -14,16 +14,16 @@ func TestEmbeddedPrompts(t *testing.T) {
 		t.Errorf("persona = %.80q, want the manager persona text", persona)
 	}
 
-	protocol := CoordinatorProtocol("/usr/local/bin/collie", "run-1")
+	protocol := CoordinatorProtocol("run-1")
 	for _, fragment := range []string{"## Protocol", "select-workflow", "--title", "report-step", `shell:`} {
 		if !strings.Contains(protocol, fragment) {
 			t.Errorf("protocol missing %q", fragment)
 		}
 	}
-	if !strings.Contains(protocol, "/usr/local/bin/collie coordinator select-workflow --run run-1") {
+	if !strings.Contains(protocol, "collie coordinator select-workflow --run run-1") {
 		t.Errorf("protocol must carry the concrete command with the run id, got %.120q", protocol)
 	}
-	if strings.Contains(protocol, "{{BINARY}}") {
+	if strings.Contains(protocol, "{{") {
 		t.Errorf("protocol placeholders must be substituted, got %.120q", protocol)
 	}
 

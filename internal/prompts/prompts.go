@@ -18,15 +18,11 @@ var files embed.FS
 func CoordinatorPersona() string { return mustRead("coordinator-persona.md") }
 
 // CoordinatorProtocol teaches a coordinator session how to drive Collie, with
-// the binary path and run id already substituted so no shell environment is
-// trusted. It is the protocol layer of the briefing: code-owned, never
-// overridable.
-func CoordinatorProtocol(binaryPath, runID string) string {
+// the run id already substituted so no shell environment is trusted. It is the
+// protocol layer of the briefing: code-owned, never overridable.
+func CoordinatorProtocol(runID string) string {
 	protocol := mustRead("coordinator-protocol.md")
-	return strings.NewReplacer(
-		"{{BINARY}}", binaryPath,
-		"{{RUN_ID}}", runID,
-	).Replace(protocol)
+	return strings.ReplaceAll(protocol, "{{RUN_ID}}", runID)
 }
 
 func mustRead(name string) string {

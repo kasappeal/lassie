@@ -48,7 +48,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Persona** — the coordinator's manager text: Collie's built-in default (embedded in the binary) or a named entry from the `coordinators:` registry referenced by the project.
 
-**Briefing** — the coordinator's opening prompt: protocol (the CLI contract, with the binary path and run id already substituted), run facts (task, catalog, step intents and states, event history — injected directly, nothing fetched), and the persona.
+**Briefing** — the coordinator's opening prompt: protocol (the CLI contract, with the run id already substituted; the binary is invoked as `collie` from PATH), run facts (task, catalog, step intents and states, event history — injected directly, nothing fetched), and the persona.
 
 **Triage** — the coordinator's choice of workflow (and optionally a concise 3–7 word task title and derived slug), recorded as a `workflow_selected` event with its reason, title, and slug. Allowed once, only within the project's allowlist, only for workflows that have a description.
 

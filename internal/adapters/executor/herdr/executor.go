@@ -496,7 +496,7 @@ type sessionInfo struct {
 // sessions get the handoff note, because their memory is the event history,
 // not their own.
 func (e Executor) coordinatorBriefing(ctx context.Context, run domain.TaskRun, persona string, handoff bool) string {
-	protocol := prompts.CoordinatorProtocol(e.binaryPath, run.ID)
+	protocol := prompts.CoordinatorProtocol(run.ID)
 	facts, err := e.briefingFacts(ctx, run)
 	if err != nil {
 		// A prompt without facts is worse than a failed run start: surface it.
