@@ -589,9 +589,26 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 0;
-  flex-wrap: wrap;
-  row-gap: 8px;
+  flex-wrap: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
   padding: 3px 2px;
+  scrollbar-width: none;
+  --fade-left: 0px;
+  --fade-right: 0px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent 100%);
+}
+.step-dots::-webkit-scrollbar {
+  display: none;
+}
+.step-dots.scroll-left {
+  --fade-left: 16px;
+}
+.step-dots.scroll-right {
+  --fade-right: 16px;
 }
 /* GitLab-style pipeline nodes: a status-coloured circle with a soft halo and
    no inner glyph; the connector between two nodes stays neutral. */
@@ -2386,6 +2403,19 @@ main {
     return cards.find(c => (c.dataset && c.dataset.runId) === runId) || null;
   }
 
+  function syncStepDotsFade(el) {
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    el.classList.toggle("scroll-left", el.scrollLeft > 1);
+    el.classList.toggle("scroll-right", maxScroll - el.scrollLeft > 1);
+  }
+
+  function syncStepDotsFades(root) {
+    root.querySelectorAll(".step-dots").forEach(el => {
+      el.onscroll = () => syncStepDotsFade(el);
+      syncStepDotsFade(el);
+    });
+  }
+
   function renderBoardView(runs) {
     const boardEl = document.getElementById("board-view");
     const sig = JSON.stringify({
@@ -2407,6 +2437,14 @@ main {
     const colScrolls = {};
     boardEl.querySelectorAll(".col-body[data-col]").forEach(el => {
       colScrolls[el.dataset.col] = el.scrollTop;
+    });
+
+    // Preserve horizontal scroll per run card's step graph
+    const stepScrolls = {};
+    boardEl.querySelectorAll(".kcard[data-run-id] .step-dots").forEach(el => {
+      const card = el.closest(".kcard");
+      if (!card || !card.dataset || !card.dataset.runId) return;
+      stepScrolls[card.dataset.runId] = el.scrollLeft;
     });
 
     const byCol = {};
@@ -2442,6 +2480,19 @@ main {
       if (colScrolls[el.dataset.col] !== undefined) {
         el.scrollTop = colScrolls[el.dataset.col];
       }
+    });
+
+    syncStepDotsFades(boardEl);
+
+    boardEl.querySelectorAll(".kcard[data-run-id] .step-dots").forEach(el => {
+      const card = el.closest(".kcard");
+      if (!card || !card.dataset) return;
+      const saved = stepScrolls[card.dataset.runId];
+      if (saved === undefined) return;
+      const maxScroll = el.scrollWidth - el.clientWidth;
+      if (maxScroll <= 0) return;
+      el.scrollLeft = Math.min(saved, maxScroll);
+      syncStepDotsFade(el);
     });
 
     if (state.focusedRunId) {
