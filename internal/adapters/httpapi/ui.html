@@ -2769,7 +2769,6 @@ main {
       syncDAGRowFades(row);
       row.addEventListener("scroll", () => syncDAGRowFades(row), { passive: true });
     });
-    syncAllDAGRowFades();
 
     // Bind details toggle tracking
     bodyEl.querySelectorAll("details[data-detail-key]").forEach(d => {
