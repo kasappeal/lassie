@@ -1,24 +1,24 @@
 # Glossary
 
-Collie's vocabulary, one term at a time. These names appear in the CLI, the API, the configuration, and the event log — the glossary is the contract between them.
+Lassie's vocabulary, one term at a time. These names appear in the CLI, the API, the configuration, and the event log — the glossary is the contract between them.
 
 ## The factory
 
-**Collie** — the control plane: a background service plus a thin CLI. It owns state, enforces the rules, and drives agents; it never does the engineering work itself.
+**Lassie** — the control plane: a background service plus a thin CLI. It owns state, enforces the rules, and drives agents; it never does the engineering work itself.
 
-**Service** — the single background process (started by `collie up`) that owns the database, spawns sessions, and answers the CLI and API. Only the service touches state.
+**Service** — the single background process (started by `lassie up`) that owns the database, spawns sessions, and answers the CLI and API. Only the service touches state.
 
 **Ledger** — the SQLite state plus the append-only event history. Every transition, spawn, report, and human answer is an event; the ledger is the only complete record of what happened and why.
 
-**Executor port** — the interface between Collie and the outside world of agent environments. One implementation per environment; today: Herdr. Swapping environments changes this layer and nothing else.
+**Executor port** — the interface between Lassie and the outside world of agent environments. One implementation per environment; today: Herdr. Swapping environments changes this layer and nothing else.
 
-**Environment** — the tool Collie drives agents through (Herdr today). Selected once at service start via `defaults.executor`.
+**Environment** — the tool Lassie drives agents through (Herdr today). Selected once at service start via `defaults.executor`.
 
 **Harness** — the agent itself: `pi` today, `claude`/`codex`/… tomorrow. The workflow schema records which harness a step wants; a **launch adapter** per harness translates settings like model and thinking level into that harness's own launch flags.
 
 **`setup_script`** — an optional user script run once when a run starts executing in its run directory, before the coordinator or any step runs. Configured in `defaults.setup_script` (relative to `config.yaml` or absolute) and optionally overridden per project in `projects.<name>.setup_script` (relative to `projects.<name>.path` or absolute).
 
-**`step_script`** — an optional user script that wraps every process Collie launches for a run: the coordinator session, every agent step, and every command step (despite the name, the coordinator goes through it too). It receives the program and its arguments and runs them, e.g. inside a sandbox (`bwrap`, `podman`, `devcontainer`). Configured in `defaults.step_script` and optionally overridden in `projects.<name>.step_script`.
+**`step_script`** — an optional user script that wraps every process Lassie launches for a run: the coordinator session, every agent step, and every command step (despite the name, the coordinator goes through it too). It receives the program and its arguments and runs them, e.g. inside a sandbox (`bwrap`, `podman`, `devcontainer`). Configured in `defaults.step_script` and optionally overridden in `projects.<name>.step_script`.
 
 **`teardown_script`** — an optional user script run once when a run reaches a terminal state (`succeeded`, `failed`, `cancelled`). Configured in `defaults.teardown_script` and optionally overridden in `projects.<name>.teardown_script`.
 
@@ -28,53 +28,53 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Workflow** — a named, versioned plan (`workflows/<name>.yaml`): ordered steps, each with an intent. Described for triage by its `description`.
 
-**Step** — one unit of a workflow. `agent` steps are done by a coding agent (judged by the coordinator); `command` steps are deterministic shell commands run by Collie itself in a visible terminal, settled by their exit code; `approval` steps are declared but not yet executed.
+**Step** — one unit of a workflow. `agent` steps are done by a coding agent (judged by the coordinator); `command` steps are deterministic shell commands run by Lassie itself in a visible terminal, settled by their exit code; `approval` steps are declared but not yet executed.
 
-**Task** — the text the developer submits with `collie run` (`task.input`, rendered into step prompts as `{{ task.input }}`), paired with a concise human-readable **title** (`task.title`, up to 60 characters) and a lowercase kebab-case **slug** (`task.slug`, up to 40 characters). Collie derives the initial title and slug deterministically from the task input (unless `--title` is passed on submission), and the coordinator can refine both during workflow triage.
+**Task** — the text the developer submits with `lassie run` (`task.input`, rendered into step prompts as `{{ task.input }}`), paired with a concise human-readable **title** (`task.title`, up to 60 characters) and a lowercase kebab-case **slug** (`task.slug`, up to 40 characters). Lassie derives the initial title and slug deterministically from the task input (unless `--title` is passed on submission), and the coordinator can refine both during workflow triage.
 
-**Run** — one execution of a task through a workflow: the primary object with an ID (addressable in the CLI and API by exact ID, task slug, or a unique ID prefix of at least 6 characters), states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history. Settled runs (`succeeded`, `failed`, `cancelled`) and their worktrees, artifacts, and workspaces can be removed with `collie delete`.
+**Run** — one execution of a task through a workflow: the primary object with an ID (addressable in the CLI and API by exact ID, task slug, or a unique ID prefix of at least 6 characters), states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history. Settled runs (`succeeded`, `failed`, `cancelled`) and their worktrees, artifacts, and workspaces can be removed with `lassie delete`.
 
-**Snapshot** — the immutable copy of a workflow taken when a run is created (including prompt files, persisted with the run), and the in-memory copy of `config.yaml` pinned for a run when the scheduler claims it until it reaches a terminal state. Later edits and `collie reload` calls affect only new work.
+**Snapshot** — the immutable copy of a workflow taken when a run is created (including prompt files, persisted with the run), and the in-memory copy of `config.yaml` pinned for a run when the scheduler claims it until it reaches a terminal state. Later edits and `lassie reload` calls affect only new work.
 
 **Coordinated run** — a run whose steps are driven by a coordinator. Submitted with just a task, it starts with no workflow and the coordinator triages among the project's allowlist; submitted with `-w <workflow>`, it starts with that workflow preselected and the coordinator skips triage.
 
 ## The coordinator
 
-**Coordinator** — a harness instance acting as engineering manager for one run. It triages the workflow, spawns and briefs workers, waits on them, verifies their work, and reports step outcomes. Judgment is its job; the state machine stays Collie's.
+**Coordinator** — a harness instance acting as engineering manager for one run. It triages the workflow, spawns and briefs workers, waits on them, verifies their work, and reports step outcomes. Judgment is its job; the state machine stays Lassie's.
 
 **Worker / step agent** — a harness instance spawned for one step's work, briefed by the coordinator.
 
-**Persona** — the coordinator's manager text: Collie's built-in default (embedded in the binary) or a named entry from the `coordinators:` registry referenced by the project.
+**Persona** — the coordinator's manager text: Lassie's built-in default (embedded in the binary) or a named entry from the `coordinators:` registry referenced by the project.
 
-**Briefing** — the coordinator's opening prompt: protocol (the CLI contract, with the run id already substituted; the binary is invoked as `collie` from PATH), run facts (task, catalog, step intents and states, event history — injected directly, nothing fetched), and the persona.
+**Briefing** — the coordinator's opening prompt: protocol (the CLI contract, with the run id already substituted; the binary is invoked as `lassie` from PATH), run facts (task, catalog, step intents and states, event history — injected directly, nothing fetched), and the persona.
 
 **Triage** — the coordinator's choice of workflow (and optionally a concise 3–7 word task title and derived slug), recorded as a `workflow_selected` event with its reason, title, and slug. Allowed once, only within the project's allowlist, only for workflows that have a description.
 
-**Rewind** — moving a coordinated run back to an earlier step (or the current step) when a step report fails (`--status failed --rewind-to <step>`). Collie resets the target step and every step through the failed step back to `pending`, increments each rewound step's attempt counter, and records a `step_rewound` event.
+**Rewind** — moving a coordinated run back to an earlier step (or the current step) when a step report fails (`--status failed --rewind-to <step>`). Lassie resets the target step and every step through the failed step back to `pending`, increments each rewound step's attempt counter, and records a `step_rewound` event.
 
-**`max_attempts` (circuit breaker)** — the deterministic retry ceiling on a workflow step (defaults to `1`). When a rewind increments the target step's `attempts` to at least `max_attempts`, Collie trips the circuit breaker: instead of rewinding blindly or failing the run, it moves the run to `waiting_for_user` (`door: "max_retries"`) with the steps reset to `pending` at the target step so the coordinator can resume after the user answers.
+**`max_attempts` (circuit breaker)** — the deterministic retry ceiling on a workflow step (defaults to `1`). When a rewind increments the target step's `attempts` to at least `max_attempts`, Lassie trips the circuit breaker: instead of rewinding blindly or failing the run, it moves the run to `waiting_for_user` (`door: "max_retries"`) with the steps reset to `pending` at the target step so the coordinator can resume after the user answers.
 
 **Handoff** — what happens when a coordinator dies or stops early: a fresh coordinator is spawned and briefed from the event history ("your predecessor ended; continue where it says"). After `max_deaths` consecutive failures the run waits for the user.
 
-**Takeover** — `collie attach --takeover` moving a run's session out of Herdr's window into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running.
+**Takeover** — `lassie attach --takeover` moving a run's session out of Herdr's window into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running.
 
-**User message** — a message the user sends to a run's persisted coordinator session (`collie message`, `POST /v1/runs/{id}/message`), for a `running` run and for a settled one (`succeeded`, `failed`, `cancelled`). Prompt delivery only: the run state does not change and a `user_messaged` event is recorded. The settled framing tells the coordinator to answer from what it already knows, without running commands or editing the worktree. Distinct from an *answer*, which resumes a `waiting_for_user` run.
+**User message** — a message the user sends to a run's persisted coordinator session (`lassie message`, `POST /v1/runs/{id}/message`), for a `running` run and for a settled one (`succeeded`, `failed`, `cancelled`). Prompt delivery only: the run state does not change and a `user_messaged` event is recorded. The settled framing tells the coordinator to answer from what it already knows, without running commands or editing the worktree. Distinct from an *answer*, which resumes a `waiting_for_user` run.
 
 ## Where agents live
 
-**Workspace** — a Herdr workspace. Each project has one at its checkout, labelled with the project key (`collie`); Collie finds it through Herdr's worktree source (Herdr resolves the repository, so a renamed workspace is still found) and creates it when it is not open. Each run has its own workspace, labelled `🐶 <title>` (the human-readable task title, falling back to a title derived from the task input, then the run ID): a worktree workspace nested under the project's workspace when the run has a worktree, otherwise a plain workspace at the project path. Triage may refine the title, and the coordinator service renames the workspace to match. Tabs are short: `coordinator` for the coordinator, `<step>` for step workers and command steps.
+**Workspace** — a Herdr workspace. Each project has one at its checkout, labelled with the project key (`lassie`); Lassie finds it through Herdr's worktree source (Herdr resolves the repository, so a renamed workspace is still found) and creates it when it is not open. Each run has its own workspace, labelled `🐶 <title>` (the human-readable task title, falling back to a title derived from the task input, then the run ID): a worktree workspace nested under the project's workspace when the run has a worktree, otherwise a plain workspace at the project path. Triage may refine the title, and the coordinator service renames the workspace to match. Tabs are short: `coordinator` for the coordinator, `<step>` for step workers and command steps.
 
 **Root pane** — the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator`. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead.
 
 **Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable.
 
-**Attach** — connecting your terminal to a session (`collie attach`), optionally with takeover (moving it out of Herdr's window).
+**Attach** — connecting your terminal to a session (`lassie attach`), optionally with takeover (moving it out of Herdr's window).
 
 ## Rules and artifacts
 
-**Worktree** — a run's private checkout (`~/.local/share/collie/worktrees/<run-id>/`), created from the project's committed HEAD (`base_commit`) at submission. Collie never resets or checks out an existing worktree; recreating a deleted one is a human decision.
+**Worktree** — a run's private checkout (`~/.local/share/lassie/worktrees/<run-id>/`), created from the project's committed HEAD (`base_commit`) at submission. Lassie never resets or checks out an existing worktree; recreating a deleted one is a human decision.
 
-**Artifact** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Collie. Agent-step artifacts come from the coordinator's `report-step`; command-step artifacts from the command's output. Never written by agents.
+**Artifact** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Lassie. Agent-step artifacts come from the coordinator's `report-step`; command-step artifacts from the command's output. Never written by agents.
 
 **`waiting_for_user`** — the designed holding state for anything ambiguous: a blocked agent, a dead coordinator past its budget. Never a guess.
 

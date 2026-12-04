@@ -1,4 +1,4 @@
-// Package config loads Collie's global YAML configuration.
+// Package config loads Lassie's global YAML configuration.
 package config
 
 import (
@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/domain"
 	"gopkg.in/yaml.v3"
 )
 

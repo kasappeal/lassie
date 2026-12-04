@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/kasappeal/Collie/internal/app"
+	"github.com/kasappeal/lassie/internal/app"
 )
 
 // RunCoordinatorAPI is the slice of coordinator control the API exposes.

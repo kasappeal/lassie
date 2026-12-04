@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kasappeal/Collie/internal/adapters/git"
-	"github.com/kasappeal/Collie/internal/app"
+	"github.com/kasappeal/lassie/internal/adapters/git"
+	"github.com/kasappeal/lassie/internal/app"
 )
 
 func TestInspect(t *testing.T) {
@@ -157,8 +157,8 @@ func TestCreateWorktree(t *testing.T) {
 		if info.Path != wantPath {
 			t.Errorf("Path = %q, want %q", info.Path, wantPath)
 		}
-		if info.Branch != "collie/run-1" {
-			t.Errorf("Branch = %q, want %q", info.Branch, "collie/run-1")
+		if info.Branch != "lassie/run-1" {
+			t.Errorf("Branch = %q, want %q", info.Branch, "lassie/run-1")
 		}
 		if info.CommitSHA != "abc123def" {
 			t.Errorf("CommitSHA = %q, want %q", info.CommitSHA, "abc123def")
@@ -171,7 +171,7 @@ func TestCreateWorktree(t *testing.T) {
 		if call.dir != project {
 			t.Errorf("git ran in %q, want project %q", call.dir, project)
 		}
-		wantArgs := []string{"worktree", "add", "-b", "collie/run-1", wantPath, "abc123def"}
+		wantArgs := []string{"worktree", "add", "-b", "lassie/run-1", wantPath, "abc123def"}
 		if strings.Join(call.args, " ") != strings.Join(wantArgs, " ") {
 			t.Errorf("git args = %v, want %v", call.args, wantArgs)
 		}
@@ -250,17 +250,17 @@ func TestCreateWorktree(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateWorktree() unexpected error: %v", err)
 		}
-		if info.Branch != "collie/run-1" {
-			t.Errorf("Branch = %q, want %q", info.Branch, "collie/run-1")
+		if info.Branch != "lassie/run-1" {
+			t.Errorf("Branch = %q, want %q", info.Branch, "lassie/run-1")
 		}
 
 		if len(runner.calls) != 3 {
 			t.Fatalf("CreateWorktree() made %d git calls, want 3", len(runner.calls))
 		}
 		wantSequences := [][]string{
-			{"worktree", "add", "-b", "collie/run-1", filepath.Join(worktrees, "run-1"), "abc123def"},
-			{"branch", "-D", "collie/run-1"},
-			{"worktree", "add", "-b", "collie/run-1", filepath.Join(worktrees, "run-1"), "abc123def"},
+			{"worktree", "add", "-b", "lassie/run-1", filepath.Join(worktrees, "run-1"), "abc123def"},
+			{"branch", "-D", "lassie/run-1"},
+			{"worktree", "add", "-b", "lassie/run-1", filepath.Join(worktrees, "run-1"), "abc123def"},
 		}
 		for position, wantArgs := range wantSequences {
 			call := runner.calls[position]
@@ -276,7 +276,7 @@ func TestCreateWorktree(t *testing.T) {
 	t.Run("does not retry when the stale branch cannot be removed", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
 			{err: staleBranchError},
-			{err: errors.New("git branch -D collie/run-1: error: the branch 'collie/run-1' is checked out at '/elsewhere/run-1'")},
+			{err: errors.New("git branch -D lassie/run-1: error: the branch 'lassie/run-1' is checked out at '/elsewhere/run-1'")},
 		}}
 
 		_, err := git.NewClient(runner).CreateWorktree(
@@ -295,14 +295,14 @@ func TestCreateWorktree(t *testing.T) {
 }
 
 func TestGetWorktree(t *testing.T) {
-	t.Run("returns the info of an existing Collie worktree", func(t *testing.T) {
+	t.Run("returns the info of an existing Lassie worktree", func(t *testing.T) {
 		worktrees := t.TempDir()
 		path := filepath.Join(worktrees, "run-1")
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatalf("create worktree path: %v", err)
 		}
 		runner := &fakeRunner{responses: []response{
-			{output: "collie/run-1"},
+			{output: "lassie/run-1"},
 			{output: "abc123def"},
 		}}
 
@@ -313,8 +313,8 @@ func TestGetWorktree(t *testing.T) {
 		if info.Path != path {
 			t.Errorf("Path = %q, want %q", info.Path, path)
 		}
-		if info.Branch != "collie/run-1" {
-			t.Errorf("Branch = %q, want %q", info.Branch, "collie/run-1")
+		if info.Branch != "lassie/run-1" {
+			t.Errorf("Branch = %q, want %q", info.Branch, "lassie/run-1")
 		}
 		if info.CommitSHA != "abc123def" {
 			t.Errorf("CommitSHA = %q, want %q", info.CommitSHA, "abc123def")
@@ -372,7 +372,7 @@ func TestGetWorktree(t *testing.T) {
 				if !errors.Is(err, git.ErrWorktreeInvalid) {
 					t.Fatalf("GetWorktree() error = %v, want ErrWorktreeInvalid", err)
 				}
-				if !strings.Contains(err.Error(), "collie/run-1") {
+				if !strings.Contains(err.Error(), "lassie/run-1") {
 					t.Errorf("GetWorktree() error = %v, want message about the expected branch", err)
 				}
 			})
@@ -382,7 +382,7 @@ func TestGetWorktree(t *testing.T) {
 	t.Run("rejects a worktree without a commit at head", func(t *testing.T) {
 		worktrees, _ := existingWorktreeDir(t)
 		runner := &fakeRunner{responses: []response{
-			{output: "collie/run-1"},
+			{output: "lassie/run-1"},
 			{output: ""},
 		}}
 
@@ -401,7 +401,7 @@ func TestRemoveWorktree(t *testing.T) {
 		worktrees, path := existingWorktreeDir(t)
 		runner := &fakeRunner{responses: []response{
 			{output: ""},
-			{output: "Deleted branch collie/run-1"},
+			{output: "Deleted branch lassie/run-1"},
 		}}
 
 		if err := git.NewClient(runner).RemoveWorktree(ctx, project, "run-1", worktrees); err != nil {
@@ -410,7 +410,7 @@ func TestRemoveWorktree(t *testing.T) {
 
 		wantCalls := [][]string{
 			{"worktree", "remove", "--force", path},
-			{"branch", "-D", "collie/run-1"},
+			{"branch", "-D", "lassie/run-1"},
 		}
 		if len(runner.calls) != len(wantCalls) {
 			t.Fatalf("RemoveWorktree() made %d git calls, want %d", len(runner.calls), len(wantCalls))
@@ -432,7 +432,7 @@ func TestRemoveWorktree(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
 			{err: errors.New("git worktree remove: fatal: not a working tree")},
 			{output: ""},
-			{output: "Deleted branch collie/run-1"},
+			{output: "Deleted branch lassie/run-1"},
 		}}
 
 		if err := git.NewClient(runner).RemoveWorktree(ctx, project, "run-1", worktrees); err != nil {
@@ -445,7 +445,7 @@ func TestRemoveWorktree(t *testing.T) {
 		wantCalls := [][]string{
 			{"worktree", "remove", "--force", path},
 			{"worktree", "prune"},
-			{"branch", "-D", "collie/run-1"},
+			{"branch", "-D", "lassie/run-1"},
 		}
 		if len(runner.calls) != len(wantCalls) {
 			t.Fatalf("RemoveWorktree() made %d git calls, want %d", len(runner.calls), len(wantCalls))
@@ -461,7 +461,7 @@ func TestRemoveWorktree(t *testing.T) {
 		project := t.TempDir()
 		worktrees := t.TempDir()
 		runner := &fakeRunner{responses: []response{
-			{err: errors.New("git branch -D collie/run-1: error: branch 'collie/run-1' not found")},
+			{err: errors.New("git branch -D lassie/run-1: error: branch 'lassie/run-1' not found")},
 		}}
 
 		if err := git.NewClient(runner).RemoveWorktree(ctx, project, "run-1", worktrees); err != nil {
@@ -470,7 +470,7 @@ func TestRemoveWorktree(t *testing.T) {
 		if len(runner.calls) != 1 {
 			t.Fatalf("RemoveWorktree() made %d git calls, want 1", len(runner.calls))
 		}
-		wantArgs := []string{"branch", "-D", "collie/run-1"}
+		wantArgs := []string{"branch", "-D", "lassie/run-1"}
 		if strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
 			t.Errorf("args = %v, want %v", runner.calls[0].args, wantArgs)
 		}
@@ -518,7 +518,7 @@ func existingWorktreeDir(t *testing.T) (worktrees, path string) {
 }
 
 var staleBranchError = errors.New(
-	"git worktree add -b collie/run-1: fatal: a branch named 'collie/run-1' already exists",
+	"git worktree add -b lassie/run-1: fatal: a branch named 'lassie/run-1' already exists",
 )
 
 type response struct {

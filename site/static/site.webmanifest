@@ -1,6 +1,6 @@
 {
-  "name": "Collie",
-  "short_name": "Collie",
+  "name": "Lassie",
+  "short_name": "Lassie",
   "start_url": "index.html",
   "icons": [
     {
@@ -14,7 +14,7 @@
       "type": "image/png"
     }
   ],
-  "theme_color": "#111111",
-  "background_color": "#111111",
+  "theme_color": "#1A0744",
+  "background_color": "#1A0744",
   "display": "standalone"
 }

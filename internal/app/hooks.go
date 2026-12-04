@@ -8,11 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // ExecLifecycleHookRunner runs setup_script and teardown_script as OS child
-// processes with the run's COLLIE_* environment variables.
+// processes with the run's LASSIE_* environment variables.
 type ExecLifecycleHookRunner struct{}
 
 func (ExecLifecycleHookRunner) RunHook(ctx context.Context, scriptPath, workDir string, env LifecycleHookEnv) error {
@@ -25,10 +25,10 @@ func (ExecLifecycleHookRunner) RunHook(ctx context.Context, scriptPath, workDir 
 		}
 	}
 	cmd.Env = append(os.Environ(),
-		"COLLIE_RUN_ID="+env.RunID,
-		"COLLIE_PROJECT="+env.Project,
-		"COLLIE_PROJECT_PATH="+env.ProjectPath,
-		"COLLIE_RUN_DIR="+env.RunDir,
+		"LASSIE_RUN_ID="+env.RunID,
+		"LASSIE_PROJECT="+env.Project,
+		"LASSIE_PROJECT_PATH="+env.ProjectPath,
+		"LASSIE_RUN_DIR="+env.RunDir,
 	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {

@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func TestTaskRunRepositoryRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "collie.db")
+	path := filepath.Join(t.TempDir(), "lassie.db")
 	store, err := Open(ctx, path)
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
@@ -103,7 +103,7 @@ func TestTaskRunRepositoryRoundTrip(t *testing.T) {
 
 func TestSaveTaskRunRollsBackWhenEventFails(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestSaveTaskRunRollsBackWhenEventFails(t *testing.T) {
 
 func TestSaveTaskRunUpdatesMetadata(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestSaveTaskRunUpdatesMetadata(t *testing.T) {
 		t.Fatalf("CreateTaskRun() unexpected error: %v", err)
 	}
 
-	run.Metadata = map[string]string{"executor": "herdr", "agent_name": "collie-run-1"}
+	run.Metadata = map[string]string{"executor": "herdr", "agent_name": "lassie-run-1"}
 	run.Status = domain.RunRunning
 	if err := store.SaveTaskRun(ctx, run, newTestEvent("event-2", run.ID, "run_started", run.CreatedAt)); err != nil {
 		t.Fatalf("SaveTaskRun() unexpected error: %v", err)
@@ -155,14 +155,14 @@ func TestSaveTaskRunUpdatesMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTaskRun() unexpected error: %v", err)
 	}
-	if stored.Status != domain.RunRunning || stored.Metadata["agent_name"] != "collie-run-1" {
+	if stored.Status != domain.RunRunning || stored.Metadata["agent_name"] != "lassie-run-1" {
 		t.Errorf("stored = status %q metadata %v, want running with updated metadata", stored.Status, stored.Metadata)
 	}
 }
 
 func TestGetTaskRunNotFound(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
 	}
@@ -176,7 +176,7 @@ func TestGetTaskRunNotFound(t *testing.T) {
 
 func TestListTaskRunsReverseCreationOrder(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestListTaskRunsReverseCreationOrder(t *testing.T) {
 
 func TestBackfillAndLoadEmptyTitleAndSlug(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "collie.db")
+	path := filepath.Join(t.TempDir(), "lassie.db")
 	store, err := Open(ctx, path)
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
@@ -291,7 +291,7 @@ func TestBackfillAndLoadEmptyTitleAndSlug(t *testing.T) {
 
 func TestSaveTaskRunUpdatesTitleAndSlug(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestSaveTaskRunUpdatesTitleAndSlug(t *testing.T) {
 
 func TestGetTaskRunFlexibleLookup(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
 	}
@@ -395,7 +395,7 @@ func TestGetTaskRunFlexibleLookup(t *testing.T) {
 
 func TestDeleteTaskRun(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
 	}

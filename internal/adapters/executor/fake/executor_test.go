@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kasappeal/Collie/internal/adapters/executor/fake"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/adapters/executor/fake"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 type reportCall struct {

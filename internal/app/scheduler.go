@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // ExecutionOutcome reports what the executor did for a run. The scheduler

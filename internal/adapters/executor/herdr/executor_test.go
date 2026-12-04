@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/adapters/executor/herdr"
-	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/adapters/executor/herdr"
+	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func newExecutorRun(t *testing.T, store *sqlite.Store, metadata map[string]string) domain.TaskRun {
@@ -69,7 +69,7 @@ func executorProjects() domain.Config {
 	return domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/project"},
+			"lassie": {Name: "lassie", Path: "/project"},
 			"demo":   {Name: "demo", Path: "/project"},
 		},
 	}
@@ -135,7 +135,7 @@ func TestExecutorAlwaysCoordinates(t *testing.T) {
 	newStore := func(t *testing.T) *sqlite.Store {
 		t.Helper()
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -152,7 +152,7 @@ func TestExecutorAlwaysCoordinates(t *testing.T) {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
 			}
 		}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		if _, err := executor.Execute(ctx, run, "/project"); err != nil {
 			t.Fatalf("Execute() unexpected error: %v", err)
@@ -183,7 +183,7 @@ func TestExecutorAlwaysCoordinates(t *testing.T) {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
 			}
 		}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		if _, err := executor.Execute(ctx, run, "/project"); err != nil {
 			t.Fatalf("Execute() unexpected error: %v", err)
@@ -206,7 +206,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 
 	t.Run("creates the session, persists identifiers, and briefs the coordinator", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -222,7 +222,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
 			}
 		}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		_, err = executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -236,7 +236,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		if _, ok := run.Metadata["role"]; ok {
 			t.Errorf("metadata = %v, want no role bookkeeping", run.Metadata)
 		}
-		if run.Metadata["agent_name"] != "collie-run1" {
+		if run.Metadata["agent_name"] != "lassie-run1" {
 			t.Errorf("metadata = %v, want the coordinator session persisted", run.Metadata)
 		}
 		if run.Metadata["workspace_id"] != "w5B" {
@@ -251,8 +251,8 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			!strings.Contains(promptCall.args[3], "engineering coordinator") {
 			t.Errorf("briefing = %.120q, want protocol and persona", promptCall.args[3])
 		}
-		if !strings.Contains(promptCall.args[3], "collie coordinator select-workflow") {
-			t.Errorf("briefing must carry the concrete collie command")
+		if !strings.Contains(promptCall.args[3], "lassie coordinator select-workflow") {
+			t.Errorf("briefing must carry the concrete lassie command")
 		}
 		if !strings.Contains(promptCall.args[3], "none selected yet") {
 			t.Errorf("briefing must state that triage still chooses the workflow")
@@ -261,7 +261,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 
 	t.Run("returns the settled outcome from the ledger", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -276,7 +276,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
 			}
 		}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -292,7 +292,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 
 	t.Run("replaces a dead coordinator within the budget", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -307,7 +307,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "replacement finished it")
 			}
 		}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -318,7 +318,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 
 		replacementAgent := runner.calls[9]
-		if replacementAgent.args[2] != "collie-run1-a1" {
+		if replacementAgent.args[2] != "lassie-run1-a1" {
 			t.Errorf("replacement agent = %v, want the attempt-suffixed name", replacementAgent.args)
 		}
 		events, err := store.TaskRunEvents(ctx, "run-1")
@@ -338,7 +338,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 
 	t.Run("waits for the user past the replacement budget", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -348,7 +348,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		runner := &fakeRunner{responses: append(append(append([]response{}, coordinatorSessionCanned...),
 			response{err: errors.New("herdr died")}), replacementCanned...)}
 		runner.responses = append(runner.responses, response{err: errors.New("herdr died again")})
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -364,7 +364,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 
 	t.Run("reports a blocked coordinator through the agent door", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -372,7 +372,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		newCoordinatorRun(t, store)
 
 		runner := &fakeRunner{responses: append(append([]response{}, coordinatorSessionCanned...), promptResponse("blocked"))}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -385,7 +385,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 
 	t.Run("opens a coordinator tab when the workspace's first tab was closed", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -404,7 +404,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing in a new tab")
 			}
 		}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
 		if err != nil {
@@ -419,7 +419,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		if !containsAll(runner.calls[2].args, []string{"--label", "coordinator"}) {
 			t.Errorf("coordinator tab args = %v, want the short coordinator label", runner.calls[2].args)
 		}
-		if !containsAll(runner.calls[3].args, []string{"agent", "start", "collie-run1", "--pane", "w5B:p3"}) {
+		if !containsAll(runner.calls[3].args, []string{"agent", "start", "lassie-run1", "--pane", "w5B:p3"}) {
 			t.Errorf("agent start args = %v, want new tab pane w5B:p3", runner.calls[3].args)
 		}
 	})
@@ -463,7 +463,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
 				dir := t.TempDir()
-				store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+				store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 				if err != nil {
 					t.Fatalf("open store: %v", err)
 				}
@@ -494,7 +494,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 						settleRunForTest(t, store, run, domain.RunSucceeded, "settled")
 					}
 				}
-				executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "collie")
+				executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
 
 				if _, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project"); err != nil {
 					t.Fatalf("Execute() unexpected error: %v", err)
@@ -513,7 +513,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 
 	t.Run("StartStepAgent spawns a per-step session", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -529,24 +529,24 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		session, err := executor.StartStepAgent(ctx, run, "implement")
 		if err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
 		}
-		if session.AgentName != "collie-run1-implement" || session.WorkspaceID != "w5B" || session.PaneID != "w5B:t3" {
+		if session.AgentName != "lassie-run1-implement" || session.WorkspaceID != "w5B" || session.PaneID != "w5B:t3" {
 			t.Errorf("session = %+v, want the per-step agent and pane in the found workspace", session)
 		}
 		tabCall := runner.calls[2]
-		if !containsAll(tabCall.args, []string{"--label", "implement", "COLLIE_STEP_ID=implement"}) {
+		if !containsAll(tabCall.args, []string{"--label", "implement", "LASSIE_STEP_ID=implement"}) {
 			t.Errorf("tab args = %v, want the short step label", tabCall.args)
 		}
 	})
 
 	t.Run("StartStepAgent suffixes the agent name on rewound attempts", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -563,20 +563,20 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		session, err := executor.StartStepAgent(ctx, run, "implement")
 		if err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
 		}
-		if session.AgentName != "collie-run1-implement-a2" {
-			t.Errorf("session.AgentName = %q, want collie-run1-implement-a2", session.AgentName)
+		if session.AgentName != "lassie-run1-implement-a2" {
+			t.Errorf("session.AgentName = %q, want lassie-run1-implement-a2", session.AgentName)
 		}
 	})
 
 	t.Run("re-running two steps after a rewind through CoordinatorService spawns distinct Herdr agent names", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -616,7 +616,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		runner := &fakeRunner{responses: allResponses}
 		artifacts := filepath.Join(dir, "artifacts")
 		projects := coordinatorProjects()
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projects, catalog, "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projects, catalog, "", "sock", "lassie")
 		svc := app.NewCoordinatorService(store, catalog, projects, artifacts, executor, executor, executor, executor)
 
 		if err := svc.SelectWorkflow(ctx, run.ID, "two-step-retry", ""); err != nil {
@@ -652,23 +652,23 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			t.Fatalf("StartStep(adversarial_review 2): %v", err)
 		}
 
-		if startA1.Session.AgentName != "collie-run1-implement" {
-			t.Errorf("startA1 agent = %q, want collie-run1-implement", startA1.Session.AgentName)
+		if startA1.Session.AgentName != "lassie-run1-implement" {
+			t.Errorf("startA1 agent = %q, want lassie-run1-implement", startA1.Session.AgentName)
 		}
-		if startB1.Session.AgentName != "collie-run1-adversarial-review" {
-			t.Errorf("startB1 agent = %q, want collie-run1-adversarial-review", startB1.Session.AgentName)
+		if startB1.Session.AgentName != "lassie-run1-adversarial-review" {
+			t.Errorf("startB1 agent = %q, want lassie-run1-adversarial-review", startB1.Session.AgentName)
 		}
-		if startA2.Session.AgentName != "collie-run1-implement-a1" {
-			t.Errorf("startA2 agent = %q, want collie-run1-implement-a1", startA2.Session.AgentName)
+		if startA2.Session.AgentName != "lassie-run1-implement-a1" {
+			t.Errorf("startA2 agent = %q, want lassie-run1-implement-a1", startA2.Session.AgentName)
 		}
-		if startB2.Session.AgentName != "collie-run1-adversarial-revie-a1" {
-			t.Errorf("startB2 agent = %q, want collie-run1-adversarial-revie-a1", startB2.Session.AgentName)
+		if startB2.Session.AgentName != "lassie-run1-adversarial-revie-a1" {
+			t.Errorf("startB2 agent = %q, want lassie-run1-adversarial-revie-a1", startB2.Session.AgentName)
 		}
 	})
 
 	t.Run("StartStepAgent launches the agent with the step's settings", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -695,7 +695,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		runner := &fakeRunner{responses: append(append([]response{}, stepSession...), stepSession...)}
 		projects := coordinatorProjects()
 		projects.Defaults.Model = "fallback/model"
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
 
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
 			t.Fatalf("StartStepAgent(implement) unexpected error: %v", err)
@@ -719,7 +719,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 
 	t.Run("StartStepAgent falls back to defaults.thinking when step thinking is unset", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -745,7 +745,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		projects := coordinatorProjects()
 		projects.Defaults.Thinking = "low"
 		projects.Defaults.Coordinator.Thinking = "medium"
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
 
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
 			t.Fatalf("StartStepAgent(implement) unexpected error: %v", err)
@@ -764,7 +764,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 
 	t.Run("StartStepAgent reports an unusable thinking level", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -778,7 +778,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 
 		runner := &fakeRunner{}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		_, err = executor.StartStepAgent(ctx, run, "implement")
 		if err == nil {
@@ -794,7 +794,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 
 	t.Run("Deliver submits without waiting", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -804,29 +804,29 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"working"}}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
-		if err := executor.Deliver(ctx, "collie-agent", "The user answered: B"); err != nil {
+		if err := executor.Deliver(ctx, "lassie-agent", "The user answered: B"); err != nil {
 			t.Fatalf("Deliver() unexpected error: %v", err)
 		}
 		call := runner.calls[0]
 		if containsAll(call.args, []string{"--wait"}) {
 			t.Errorf("submit args = %v, want no --wait", call.args)
 		}
-		if call.args[2] != "collie-agent" || call.args[3] != "The user answered: B" {
+		if call.args[2] != "lassie-agent" || call.args[3] != "The user answered: B" {
 			t.Errorf("submit args = %v, want the target and message", call.args)
 		}
 	})
 
 	t.Run("WaitStep waits on the step's persisted agent", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
 		defer store.Close()
 		run := newCoordinatorRun(t, store)
-		run.Metadata["agent_name.implement"] = "collie-step"
+		run.Metadata["agent_name.implement"] = "lassie-step"
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e1", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save metadata: %v", err)
 		}
@@ -834,7 +834,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"done"}}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
 		state, err := executor.WaitStep(ctx, run, "implement")
 		if err != nil {
@@ -843,7 +843,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		if state != "done" {
 			t.Errorf("state = %q, want done", state)
 		}
-		if !containsAll(runner.calls[0].args, []string{"agent", "wait", "collie-step", "--until", "done"}) {
+		if !containsAll(runner.calls[0].args, []string{"agent", "wait", "lassie-step", "--until", "done"}) {
 			t.Errorf("wait args = %v, want the wait command", runner.calls[0].args)
 		}
 	})
@@ -901,7 +901,7 @@ func eventNames(events []domain.Event) []string {
 
 func TestCommandSummary(t *testing.T) {
 	longOutput := func() string {
-		lines := []string{"FAIL\tgithub.com/kasappeal/Collie/cmd/collie\t0.581s"}
+		lines := []string{"FAIL\tgithub.com/kasappeal/lassie/cmd/lassie\t0.581s"}
 		for i := 0; i < 16; i++ {
 			lines = append(lines, fmt.Sprintf("ok  \tpackage %02d", i))
 		}
@@ -911,7 +911,7 @@ func TestCommandSummary(t *testing.T) {
 
 	t.Run("a failure keeps the FAIL line above the tail", func(t *testing.T) {
 		got := herdr.CommandSummary(longOutput(), 1)
-		if !strings.Contains(got, "FAIL\tgithub.com/kasappeal/Collie/cmd/collie") {
+		if !strings.Contains(got, "FAIL\tgithub.com/kasappeal/lassie/cmd/lassie") {
 			t.Errorf("summary dropped the failing package: %q", got)
 		}
 		if !strings.HasSuffix(got, "make: *** [Makefile:7: integration-tests] Error 1") {
@@ -970,7 +970,7 @@ func TestExecutorTabLabelsAndCommandStep(t *testing.T) {
 
 	t.Run("RunStepCommand opens a tab labeled with the run title and step ID", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -990,9 +990,9 @@ func TestExecutorTabLabelsAndCommandStep(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
 			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t4"}}}`},
 			{output: `{"id":"x","result":{"type":"pane_result"}}`},
-			{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"COLLIE-EXIT:0","read":{"text":"all checks passed"}}}`},
+			{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"LASSIE-EXIT:0","read":{"text":"all checks passed"}}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), nil, "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), nil, "", "sock", "lassie")
 
 		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
 		if err != nil {
@@ -1037,7 +1037,7 @@ func TestExecutorTabLabelsAndCommandStep(t *testing.T) {
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
 				dir := t.TempDir()
-				store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+				store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 				if err != nil {
 					t.Fatalf("open store: %v", err)
 				}
@@ -1054,7 +1054,7 @@ func TestExecutorTabLabelsAndCommandStep(t *testing.T) {
 					{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 					promptResponse("done"),
 				}}
-				executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "collie")
+				executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
 
 				if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
 					t.Fatalf("StartStepAgent() unexpected error: %v", err)
@@ -1079,7 +1079,7 @@ func flagValue(args []string, flag string) string {
 func TestRenameRunWorkspace(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+	store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -1090,7 +1090,7 @@ func TestRenameRunWorkspace(t *testing.T) {
 	run.Task.Title = "  Fix validation  "
 
 	runner := &fakeRunner{responses: []response{{output: `{"id":"x","result":{"type":"ok"}}`}}}
-	executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "collie")
+	executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
 
 	if err := executor.RenameRunWorkspace(ctx, run); err != nil {
 		t.Fatalf("RenameRunWorkspace() unexpected error: %v", err)
@@ -1103,7 +1103,7 @@ func TestRenameRunWorkspace(t *testing.T) {
 func TestCloseRunWorkspace(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+	store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -1113,7 +1113,7 @@ func TestCloseRunWorkspace(t *testing.T) {
 	run.Metadata = map[string]string{"workspace_id": "w5B"}
 
 	runner := &fakeRunner{responses: []response{{output: `{"id":"x","result":{"type":"ok"}}`}}}
-	executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "collie")
+	executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
 
 	if err := executor.CloseRunWorkspace(ctx, run); err != nil {
 		t.Fatalf("CloseRunWorkspace() unexpected error: %v", err)
@@ -1137,7 +1137,7 @@ func TestExecutorCloseTabs(t *testing.T) {
 
 	t.Run("CloseStepTab closes the step's pane when close_tabs is enabled", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -1149,7 +1149,7 @@ func TestExecutorCloseTabs(t *testing.T) {
 		projects := coordinatorProjects()
 		projects.Defaults.Coordinator.CloseTabs = true
 		runner := &fakeRunner{responses: []response{{output: `{}`}}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "lassie")
 
 		if err := executor.CloseStepTab(ctx, run, "implement"); err != nil {
 			t.Fatalf("CloseStepTab() unexpected error: %v", err)
@@ -1161,7 +1161,7 @@ func TestExecutorCloseTabs(t *testing.T) {
 
 	t.Run("CloseStepTab does nothing when close_tabs is disabled or pane_id is missing", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -1171,7 +1171,7 @@ func TestExecutorCloseTabs(t *testing.T) {
 		run.Metadata["pane_id.implement"] = "w5B:t3"
 
 		runner := &fakeRunner{}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), nil, "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), nil, "", "sock", "lassie")
 
 		if err := executor.CloseStepTab(ctx, run, "implement"); err != nil {
 			t.Fatalf("CloseStepTab(disabled) unexpected error: %v", err)
@@ -1182,7 +1182,7 @@ func TestExecutorCloseTabs(t *testing.T) {
 
 		projects := coordinatorProjects()
 		projects.Defaults.Coordinator.CloseTabs = true
-		executor = herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+		executor = herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "lassie")
 		if err := executor.CloseStepTab(ctx, run, "verify"); err != nil {
 			t.Fatalf("CloseStepTab(missing pane) unexpected error: %v", err)
 		}
@@ -1193,7 +1193,7 @@ func TestExecutorCloseTabs(t *testing.T) {
 
 	t.Run("RunStepCommand closes pane on exitCode 0 when close_tabs is enabled, not on failure", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -1213,10 +1213,10 @@ func TestExecutorCloseTabs(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
 			{output: `{"id":"x","result":{"type":"ok"}}`},
 			{output: `{"id":"x","result":{"type":"pane_result"}}`},
-			{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"COLLIE-EXIT:0","read":{"text":"all checks passed"}}}`},
+			{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"LASSIE-EXIT:0","read":{"text":"all checks passed"}}}`},
 			{output: `{}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "lassie")
 
 		exitCode, _, err := executor.RunStepCommand(ctx, run, definition)
 		if err != nil || exitCode != 0 {
@@ -1233,9 +1233,9 @@ func TestExecutorCloseTabs(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
 			{output: `{"id":"x","result":{"type":"ok"}}`},
 			{output: `{"id":"x","result":{"type":"pane_result"}}`},
-			{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"COLLIE-EXIT:1","read":{"text":"FAIL"}}}`},
+			{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"LASSIE-EXIT:1","read":{"text":"FAIL"}}}`},
 		}}
-		failExecutor := herdr.NewExecutor(herdr.NewClient(failRunner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "collie")
+		failExecutor := herdr.NewExecutor(herdr.NewClient(failRunner), store, filepath.Join(dir, "artifacts"), projects, nil, "", "sock", "lassie")
 		exitCode, _, err = failExecutor.RunStepCommand(ctx, run, definition)
 		if err != nil || exitCode != 1 {
 			t.Fatalf("RunStepCommand() = (%d, %v), want (1, nil)", exitCode, err)
@@ -1255,14 +1255,14 @@ func TestExecutorStepScript(t *testing.T) {
 	projectsWithStepScript := func() domain.Config {
 		cfg := executorProjects()
 		project := cfg.Projects["demo"]
-		project.StepScript = "/project/.collie/step.sh"
+		project.StepScript = "/project/.lassie/step.sh"
 		cfg.Projects["demo"] = project
 		return cfg
 	}
 
 	t.Run("StartStepAgent and coordinator pass role-specific step_script environment", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -1278,7 +1278,7 @@ func TestExecutorStepScript(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
 		}}
 		artifacts := filepath.Join(dir, "artifacts")
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projectsWithStepScript(), nil, "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projectsWithStepScript(), nil, "", "sock", "lassie")
 
 		session, err := executor.StartStepAgent(ctx, run, "implement")
 		if err != nil {
@@ -1289,10 +1289,10 @@ func TestExecutorStepScript(t *testing.T) {
 		}
 		tabCall := runner.calls[2].args
 		if !containsAll(tabCall, []string{
-			"COLLIE_STEP_SCRIPT=/project/.collie/step.sh",
-			"COLLIE_ROLE=worker",
-			"COLLIE_STEP_ID=implement",
-			"COLLIE_RUN_DIR=/project",
+			"LASSIE_STEP_SCRIPT=/project/.lassie/step.sh",
+			"LASSIE_ROLE=worker",
+			"LASSIE_STEP_ID=implement",
+			"LASSIE_RUN_DIR=/project",
 		}) {
 			t.Errorf("worker tab create args = %v", tabCall)
 		}
@@ -1300,7 +1300,7 @@ func TestExecutorStepScript(t *testing.T) {
 
 	t.Run("uses the run's pinned config snapshot after a live reload", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
@@ -1326,7 +1326,7 @@ func TestExecutorStepScript(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"tab_created","root_pane":{"pane_id":"w5B:p3"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
 		}}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), initial, nil, "", "sock", "collie").WithConfigSource(source)
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), initial, nil, "", "sock", "lassie").WithConfigSource(source)
 
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
@@ -1341,7 +1341,7 @@ func TestExecutorStepScript(t *testing.T) {
 func TestRunStepCommandThroughStepScript(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+	store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -1349,7 +1349,7 @@ func TestRunStepCommandThroughStepScript(t *testing.T) {
 
 	cfg := executorProjects()
 	project := cfg.Projects["demo"]
-	project.StepScript = "/project/.collie/step.sh"
+	project.StepScript = "/project/.lassie/step.sh"
 	cfg.Projects["demo"] = project
 
 	run := newExecutorRun(t, store, nil)
@@ -1360,18 +1360,18 @@ func TestRunStepCommandThroughStepScript(t *testing.T) {
 		{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
 		{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t4"}}}`},
 		{output: `{"id":"x","result":{"type":"pane_result"}}`},
-		{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"COLLIE-EXIT:0","read":{"text":"ok"}}}`},
+		{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"LASSIE-EXIT:0","read":{"text":"ok"}}}`},
 	}}
-	executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), cfg, nil, "", "sock", "collie")
+	executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), cfg, nil, "", "sock", "lassie")
 
 	if exitCode, _, err := executor.RunStepCommand(ctx, run, definition); err != nil || exitCode != 0 {
 		t.Fatalf("RunStepCommand() = (%d, %v), want (0, nil)", exitCode, err)
 	}
-	if !containsAll(runner.calls[3].args, []string{"COLLIE_STEP_SCRIPT=/project/.collie/step.sh", "COLLIE_ROLE=worker", "COLLIE_STEP_ID=verify"}) {
+	if !containsAll(runner.calls[3].args, []string{"LASSIE_STEP_SCRIPT=/project/.lassie/step.sh", "LASSIE_ROLE=worker", "LASSIE_STEP_ID=verify"}) {
 		t.Errorf("tab create args = %v, want step_script env vars", runner.calls[3].args)
 	}
 	args := runner.calls[4].args
-	want := `'/project/.collie/step.sh' /bin/bash -c 'echo '\''it'\'''\''s'\'' && make test'` + "; printf '\nCOLLIE-EXIT:%s\n' \"$?\""
+	want := `'/project/.lassie/step.sh' /bin/bash -c 'echo '\''it'\'''\''s'\'' && make test'` + "; printf '\nLASSIE-EXIT:%s\n' \"$?\""
 	if got := args[len(args)-1]; got != want {
 		t.Errorf("submitted command =\n%s\nwant\n%s", got, want)
 	}

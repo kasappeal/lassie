@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Collie</title>
+<title>Lassie</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='15' fill='%23161920' stroke='%238b93ff' stroke-width='3'/%3E%3Cpath d='M42 20A14 14 0 1 0 42 44' fill='none' stroke='%23e6e8ec' stroke-width='6.5' stroke-linecap='round'/%3E%3Ccircle cx='44' cy='32' r='4.5' fill='%23ffc53d'/%3E%3C/svg%3E">
 <script>
 (() => {
   try {
-    const saved = localStorage.getItem("collie.theme");
+    const saved = localStorage.getItem("lassie.theme");
     const theme = saved === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", theme);
     const meta = document.querySelector('meta[name="color-scheme"]');
@@ -1325,7 +1325,7 @@ main {
       <path d="M42 20A14 14 0 1 0 42 44" fill="none" stroke="#e6e8ec" stroke-width="6.5" stroke-linecap="round"/>
       <circle cx="44" cy="32" r="4.5" fill="#ffc53d"/>
     </svg>
-    <span>Collie</span>
+    <span>Lassie</span>
   </div>
 
   <button type="button" id="waiting-badge" class="notif-badge" title="Filter runs waiting for your input">
@@ -1577,8 +1577,8 @@ main {
     { key: "failed",           label: "Failed / Cancelled", statuses: ["failed", "cancelled"] }
   ];
 
-  const PROJECT_FILTER_STORAGE_KEY = "collie.projectFilter";
-  const THEME_STORAGE_KEY = "collie.theme";
+  const PROJECT_FILTER_STORAGE_KEY = "lassie.projectFilter";
+  const THEME_STORAGE_KEY = "lassie.theme";
 
   function loadStoredTheme() {
     try {
@@ -1719,7 +1719,7 @@ main {
   
   function loadDesktopNotifPref() {
     try {
-      return localStorage.getItem("collie.desktopNotifications") !== "off";
+      return localStorage.getItem("lassie.desktopNotifications") !== "off";
     } catch (_) {
       return true;
     }
@@ -1727,7 +1727,7 @@ main {
 
   function saveDesktopNotifPref(enabled) {
     try {
-      localStorage.setItem("collie.desktopNotifications", enabled ? "on" : "off");
+      localStorage.setItem("lassie.desktopNotifications", enabled ? "on" : "off");
     } catch (_) {}
   }
 
@@ -2275,9 +2275,9 @@ main {
 
     if ("Notification" in window && Notification.permission === "granted" && state.desktopNotifEnabled) {
       try {
-        const notif = new Notification(`Collie: ${project} waiting for input`, {
+        const notif = new Notification(`Lassie: ${project} waiting for input`, {
           body: `${sid} — ${taskSummary}`,
-          tag: `collie-waiting-${run.id}`
+          tag: `lassie-waiting-${run.id}`
         });
         notif.onclick = () => {
           window.focus();
@@ -2308,7 +2308,7 @@ main {
 
   function updateHeaderNotification() {
     const waitingCount = state.runs.filter(r => r.status === "waiting_for_user").length;
-    document.title = waitingCount > 0 ? `(${waitingCount}) Collie` : "Collie";
+    document.title = waitingCount > 0 ? `(${waitingCount}) Lassie` : "Lassie";
 
     const badge = document.getElementById("waiting-badge");
     const badgeText = document.getElementById("waiting-badge-text");

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/adapters/executor/herdr"
+	"github.com/kasappeal/lassie/internal/adapters/executor/herdr"
 )
 
 // apiClient talks to the service over its Unix socket with a plain HTTP
@@ -51,7 +51,7 @@ func (c *apiClient) do(method, path string, body any, out any) (int, []byte, err
 		reader = bytes.NewReader(encoded)
 	}
 
-	request, err := http.NewRequest(method, "http://collie"+path, reader)
+	request, err := http.NewRequest(method, "http://lassie"+path, reader)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -135,7 +135,7 @@ func runReloadCommand(paths runtimePaths, args []string) error {
 		return err
 	}
 	if len(flags.Args()) > 0 {
-		return fmt.Errorf("usage: collie reload [--json]")
+		return fmt.Errorf("usage: lassie reload [--json]")
 	}
 
 	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/reload", nil, nil)
@@ -257,7 +257,7 @@ func runPsCommand(paths runtimePaths, args []string) error {
 		return err
 	}
 	if len(flags.Args()) > 0 {
-		return fmt.Errorf("usage: collie ps [--project <name>] [--status <status>] [--json]")
+		return fmt.Errorf("usage: lassie ps [--project <name>] [--status <status>] [--json]")
 	}
 
 	query := url.Values{}
@@ -328,7 +328,7 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	}
 	rest := flags.Args()
 	if len(rest) < 1 {
-		return fmt.Errorf("usage: collie run [-w <workflow>] [--title <title>] <task input...>")
+		return fmt.Errorf("usage: lassie run [-w <workflow>] [--title <title>] <task input...>")
 	}
 	input := strings.Join(rest, " ")
 
@@ -388,7 +388,7 @@ func runEventsCommand(paths runtimePaths, args []string) error {
 	}
 	rest := flags.Args()
 	if len(rest) != 1 {
-		return fmt.Errorf("usage: collie events <run-id>")
+		return fmt.Errorf("usage: lassie events <run-id>")
 	}
 
 	type eventEntry struct {
@@ -420,7 +420,7 @@ func runEventsCommand(paths runtimePaths, args []string) error {
 func runCancelCommand(paths runtimePaths, args []string) error {
 	rest := args
 	if len(rest) != 1 {
-		return fmt.Errorf("usage: collie cancel <run-id>")
+		return fmt.Errorf("usage: lassie cancel <run-id>")
 	}
 	var response struct {
 		Status string `json:"status"`
@@ -441,7 +441,7 @@ func runCancelCommand(paths runtimePaths, args []string) error {
 func runDeleteCommand(paths runtimePaths, args []string) error {
 	rest := args
 	if len(rest) != 1 {
-		return fmt.Errorf("usage: collie delete <run-id>")
+		return fmt.Errorf("usage: lassie delete <run-id>")
 	}
 	var response struct {
 		Status string `json:"status"`
@@ -466,7 +466,7 @@ func runAnswerCommand(paths runtimePaths, args []string) error {
 	}
 	rest := flags.Args()
 	if len(rest) < 2 {
-		return fmt.Errorf("usage: collie answer <run-id> <answer...>")
+		return fmt.Errorf("usage: lassie answer <run-id> <answer...>")
 	}
 	runID := rest[0]
 	answer := strings.Join(rest[1:], " ")
@@ -496,7 +496,7 @@ func runMessageCommand(paths runtimePaths, args []string) error {
 	}
 	rest := flags.Args()
 	if len(rest) < 2 {
-		return fmt.Errorf("usage: collie message <run-id> <message...>")
+		return fmt.Errorf("usage: lassie message <run-id> <message...>")
 	}
 	runID := rest[0]
 	message := strings.Join(rest[1:], " ")
@@ -528,7 +528,7 @@ func runAttachCommand(paths runtimePaths, args []string) error {
 	}
 	rest := flags.Args()
 	if len(rest) != 1 {
-		return fmt.Errorf("usage: collie attach <run-id> [--takeover]")
+		return fmt.Errorf("usage: lassie attach <run-id> [--takeover]")
 	}
 
 	run, err := fetchRun(paths, rest[0])

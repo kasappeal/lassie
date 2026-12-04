@@ -1,12 +1,12 @@
 {{/*
   Builds the docs section from the repository's own Markdown files (mounted
-  under assets/collie/ in hugo.yaml), so the site never drifts from the
+  under assets/lassie/ in hugo.yaml), so the site never drifts from the
   committed docs. Each file keeps its content; only the H1 becomes the page
   title and repository-relative links become site links. The site is for
-  Collie users: contributor docs (glossary, architecture, CONTRIBUTING) and
+  Lassie users: contributor docs (glossary, architecture, CONTRIBUTING) and
   the README's Status and Contributing sections stay on GitHub.
 */}}
-{{ $repo := "https://github.com/kasappeal/Collie/blob/main/" }}
+{{ $repo := "https://github.com/kasappeal/lassie/blob/main/" }}
 {{ $pages := slice
   (dict "file" "README.md" "path" "introduction" "title" "Introduction")
   (dict "file" "docs/how-it-works.md" "path" "how-it-works")
@@ -15,8 +15,12 @@
   (dict "file" "docs/http-api.md" "path" "http-api")
 }}
 {{ range $i, $p := $pages }}
-  {{ with resources.Get (printf "collie/%s" $p.file) }}
+  {{ with resources.Get (printf "lassie/%s" $p.file) }}
     {{ $raw := .Content }}
+    {{/* The site home page carries the logo; the README's is for GitHub. */}}
+    {{ if eq $p.file "README.md" }}
+      {{ $raw = replaceRE `(?s)\A<picture>.*?</picture>\s*` "" $raw }}
+    {{ end }}
     {{ $h1 := index (findRESubmatch `(?m)^# (.+)$` $raw 1) 0 }}
     {{ $body := replaceRE `(?m)\A# .+\n` "" $raw 1 }}
     {{ range slice "Status" "Contributing" }}

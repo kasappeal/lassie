@@ -1,3 +1,3 @@
 ---
-title: Collie
+title: Lassie
 ---

@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	config "github.com/kasappeal/Collie/internal/adapters/config"
-	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
-	workflow "github.com/kasappeal/Collie/internal/adapters/workflow"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	config "github.com/kasappeal/lassie/internal/adapters/config"
+	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
+	workflow "github.com/kasappeal/lassie/internal/adapters/workflow"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func TestConfigSource(t *testing.T) {
@@ -316,7 +316,7 @@ projects:
 
 	t.Run("raising max_parallel_runs claims queued runs and lowering does not kill running runs", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("Open() error: %v", err)
 		}

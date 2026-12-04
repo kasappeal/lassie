@@ -12,16 +12,16 @@ import (
 // runCoordinatorCommand is the coordinator's side of the contract: one CLI
 // verb per socket operation, all flags self-describing so an agent reads
 // them instead of guessing argument positions. The run id defaults to
-// $COLLIE_RUN_ID, which the coordinator's session carries.
+// $LASSIE_RUN_ID, which the coordinator's session carries.
 func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: collie coordinator <select-workflow|start-step|wait-step|report-step|request-user> [flags]\n" +
-			"  every subcommand accepts --run <run-id> (defaults to $COLLIE_RUN_ID)")
+		return fmt.Errorf("usage: lassie coordinator <select-workflow|start-step|wait-step|report-step|request-user> [flags]\n" +
+			"  every subcommand accepts --run <run-id> (defaults to $LASSIE_RUN_ID)")
 	}
 	command, rest := args[0], args[1:]
 
 	flags := flag.NewFlagSet("coordinator "+command, flag.ContinueOnError)
-	runID := flags.String("run", os.Getenv("COLLIE_RUN_ID"), "run id (defaults to $COLLIE_RUN_ID)")
+	runID := flags.String("run", os.Getenv("LASSIE_RUN_ID"), "run id (defaults to $LASSIE_RUN_ID)")
 	workflow := flags.String("workflow", "", "the workflow to select")
 	reason := flags.String("reason", "", "why this workflow fits")
 	title := flags.String("title", "", "concise 3-7 word task title")
@@ -43,13 +43,13 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	}
 
 	if *runID == "" {
-		return fmt.Errorf("no run id: pass --run <run-id> or set $COLLIE_RUN_ID")
+		return fmt.Errorf("no run id: pass --run <run-id> or set $LASSIE_RUN_ID")
 	}
 
 	switch command {
 	case "select-workflow":
 		if *workflow == "" {
-			return fmt.Errorf(`usage: collie coordinator select-workflow --workflow <name> [--title "..."] [--reason "..."] [--run <id>]`)
+			return fmt.Errorf(`usage: lassie coordinator select-workflow --workflow <name> [--title "..."] [--reason "..."] [--run <id>]`)
 		}
 		body := map[string]string{"workflow": *workflow, "reason": *reason}
 		if *title != "" {
@@ -63,7 +63,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		return coordinatorOutput(status, raw)
 	case "start-step":
 		if *step == "" || *prompt == "" {
-			return fmt.Errorf(`usage: collie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]`)
+			return fmt.Errorf(`usage: lassie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]`)
 		}
 		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/steps/"+*step+"/start",
 			map[string]string{"prompt": *prompt}, &map[string]any{})
@@ -73,7 +73,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		return coordinatorOutput(status, raw)
 	case "wait-step":
 		if *step == "" {
-			return fmt.Errorf(`usage: collie coordinator wait-step --step <id> [--run <id>]`)
+			return fmt.Errorf(`usage: lassie coordinator wait-step --step <id> [--run <id>]`)
 		}
 		var outcome struct {
 			Step  string `json:"step"`
@@ -90,7 +90,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		return nil
 	case "report-step":
 		if *step == "" || *status == "" {
-			return fmt.Errorf(`usage: collie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--rewind-to <step-id>] [--run <id>]`)
+			return fmt.Errorf(`usage: lassie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--rewind-to <step-id>] [--run <id>]`)
 		}
 		if *rewindTo != "" && *status != "failed" {
 			return fmt.Errorf("--rewind-to is only valid when --status is failed")
@@ -107,7 +107,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		return coordinatorOutput(status, raw)
 	case "request-user":
 		if *question == "" {
-			return fmt.Errorf(`usage: collie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]`)
+			return fmt.Errorf(`usage: lassie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]`)
 		}
 		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/user-request",
 			map[string]string{"question": *question, "step": *step}, &map[string]any{})
@@ -127,7 +127,7 @@ func coordinatorOutput(status int, raw []byte) error {
 		fmt.Println(strings.TrimSpace(string(raw)))
 		return nil
 	}
-	return fmt.Errorf("collie coordinator: %s", strings.TrimSpace(string(raw)))
+	return fmt.Errorf("lassie coordinator: %s", strings.TrimSpace(string(raw)))
 }
 
 // newPollClient is an API client without a request timeout, for the wait-step

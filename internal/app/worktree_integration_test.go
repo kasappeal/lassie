@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	config "github.com/kasappeal/Collie/internal/adapters/config"
-	"github.com/kasappeal/Collie/internal/adapters/git"
-	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
-	workflow "github.com/kasappeal/Collie/internal/adapters/workflow"
-	"github.com/kasappeal/Collie/internal/domain"
+	config "github.com/kasappeal/lassie/internal/adapters/config"
+	"github.com/kasappeal/lassie/internal/adapters/git"
+	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
+	workflow "github.com/kasappeal/lassie/internal/adapters/workflow"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // TestMilestoneTwoWorktreeAcrossRestart walks the full chain:
@@ -39,7 +39,7 @@ version: 1
 limits:
   max_parallel_runs: 2
 projects:
-  collie:
+  lassie:
     path: %q
 `, repo)
 	if err := os.WriteFile(configPath, []byte(configContent), 0o600); err != nil {
@@ -55,7 +55,7 @@ projects:
 		t.Fatalf("snapshot workflow: %v", err)
 	}
 
-	info, err := git.NewClient().Inspect(ctx, loadedConfig.Projects["collie"].Path)
+	info, err := git.NewClient().Inspect(ctx, loadedConfig.Projects["lassie"].Path)
 	if err != nil {
 		t.Fatalf("inspect project: %v", err)
 	}
@@ -71,7 +71,7 @@ projects:
 			Input:     "Fix the validation error",
 			CreatedAt: createdAt,
 		},
-		Project:    "collie",
+		Project:    "lassie",
 		BaseCommit: info.CommitSHA,
 		Workflow:   snapshot,
 		Status:     domain.RunQueued,
@@ -88,14 +88,14 @@ projects:
 	if createdWorktree.Path != filepath.Join(worktrees, run.ID) {
 		t.Errorf("worktree path = %q, want the derived path", createdWorktree.Path)
 	}
-	if createdWorktree.Branch != "collie/"+run.ID {
-		t.Errorf("worktree branch = %q, want collie/%s", createdWorktree.Branch, run.ID)
+	if createdWorktree.Branch != "lassie/"+run.ID {
+		t.Errorf("worktree branch = %q, want lassie/%s", createdWorktree.Branch, run.ID)
 	}
 	if createdWorktree.CommitSHA != run.BaseCommit {
 		t.Errorf("worktree commit = %q, want base commit %q", createdWorktree.CommitSHA, run.BaseCommit)
 	}
 
-	databasePath := filepath.Join(directory, "state", "collie.db")
+	databasePath := filepath.Join(directory, "state", "lassie.db")
 	store, err := sqlite.Open(ctx, databasePath)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
@@ -119,8 +119,8 @@ projects:
 	if err != nil {
 		t.Fatalf("get task run: %v", err)
 	}
-	if stored.Project != "collie" {
-		t.Errorf("project = %q, want collie", stored.Project)
+	if stored.Project != "lassie" {
+		t.Errorf("project = %q, want lassie", stored.Project)
 	}
 	if stored.BaseCommit != run.BaseCommit {
 		t.Errorf("base commit = %q, want %q", stored.BaseCommit, run.BaseCommit)
@@ -133,8 +133,8 @@ projects:
 	if reconnected.Path != createdWorktree.Path {
 		t.Errorf("reattached path = %q, want %q", reconnected.Path, createdWorktree.Path)
 	}
-	if reconnected.Branch != "collie/"+run.ID {
-		t.Errorf("reattached branch = %q, want collie/%s", reconnected.Branch, run.ID)
+	if reconnected.Branch != "lassie/"+run.ID {
+		t.Errorf("reattached branch = %q, want lassie/%s", reconnected.Branch, run.ID)
 	}
 	if reconnected.CommitSHA != run.BaseCommit {
 		t.Errorf("reattached commit = %q, want %q", reconnected.CommitSHA, run.BaseCommit)
@@ -151,9 +151,9 @@ func initProjectRepo(t *testing.T, path string) string {
 		t.Fatalf("create project directory: %v", err)
 	}
 	runGit(t, path, "init", "-b", "main")
-	runGit(t, path, "config", "user.email", "collie@example.com")
-	runGit(t, path, "config", "user.name", "Collie Test")
-	if err := os.WriteFile(filepath.Join(path, "README.md"), []byte("Collie test project\n"), 0o600); err != nil {
+	runGit(t, path, "config", "user.email", "lassie@example.com")
+	runGit(t, path, "config", "user.name", "Lassie Test")
+	if err := os.WriteFile(filepath.Join(path, "README.md"), []byte("Lassie test project\n"), 0o600); err != nil {
 		t.Fatalf("write project file: %v", err)
 	}
 	runGit(t, path, "add", "-A")

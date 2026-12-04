@@ -1,4 +1,4 @@
-// Package workflow loads Collie's YAML workflow definitions.
+// Package workflow loads Lassie's YAML workflow definitions.
 package workflow
 
 import (
@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/domain"
 	"gopkg.in/yaml.v3"
 )
 

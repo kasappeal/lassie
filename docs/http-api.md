@@ -8,10 +8,10 @@ The API URL is `http://localhost:8765/v1`, served by the running service next to
 curl http://localhost:8765/v1/health
 ```
 
-The same endpoints are also served on the Unix socket `$XDG_RUNTIME_DIR/collie/collie.sock`, which is what the CLI and coordinator sessions use:
+The same endpoints are also served on the Unix socket `$XDG_RUNTIME_DIR/lassie/lassie.sock`, which is what the CLI and coordinator sessions use:
 
 ```bash
-curl --unix-socket "$XDG_RUNTIME_DIR/collie/collie.sock" http://localhost/v1/health
+curl --unix-socket "$XDG_RUNTIME_DIR/lassie/lassie.sock" http://localhost/v1/health
 ```
 
 Endpoint paths below are relative to the service root (`/v1/...`).
@@ -31,7 +31,7 @@ Submit a run.
 - `workflow` empty (or omitted): a **coordinated** run — no workflow at submission, the coordinator triages.
 - `workflow` set: the workflow is **preselected** — the run is still coordinated; the coordinator skips triage. The workflow must exist; outside the project allowlist this only produces a warning (returned in the response).
 - `input` is required: a missing or empty `input` returns `400`.
-- `title` empty (or omitted): Collie deterministically derives `task.title` (first clause/line, max 60 characters) and `task.slug` (lowercase kebab-case, max 40 characters) from `input`.
+- `title` empty (or omitted): Lassie deterministically derives `task.title` (first clause/line, max 60 characters) and `task.slug` (lowercase kebab-case, max 40 characters) from `input`.
 
 `201` with the run (id, state, task with `id`, `title`, `slug`, `input`, steps, warnings) · `404` unknown project or workflow · `409` the project already has an active run (path-running projects allow one run at a time).
 
@@ -58,7 +58,7 @@ Stop a `queued`, `running`, or `waiting_for_user` run. Records `run_cancelled`, 
 
 ### `DELETE /v1/runs/{id}`
 
-Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `collie/<run-id>` branch, artifacts directory, and Herdr workspace. Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
+Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace. Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
 
 ## Coordinator contract
 
@@ -84,7 +84,7 @@ Spawn the step's worker agent and deliver the coordinator's briefing to it.
 
 The state moves first (saved before the session exists — a crash leaves a reconcilable run, not a lost one), the session identifiers are persisted, then the briefing is delivered. Returns `{"kind": "agent", "session": {...}}`. `409` when the step is not pending.
 
-For a **command step** the same call executes and settles the step itself — no worker, no briefing: Collie runs the command in a fresh shell tab, the exit code decides, and the response is `{"kind": "command", "exit_code": 0, "summary": "..."}` with the run already advanced (or failed). When `close_tabs` is enabled for the project's coordinator, the command step's shell tab is closed on exit code `0` (and kept open on a non-zero exit code for inspection). The coordinator neither waits for nor reports command steps.
+For a **command step** the same call executes and settles the step itself — no worker, no briefing: Lassie runs the command in a fresh shell tab, the exit code decides, and the response is `{"kind": "command", "exit_code": 0, "summary": "..."}` with the run already advanced (or failed). When `close_tabs` is enabled for the project's coordinator, the command step's shell tab is closed on exit code `0` (and kept open on a non-zero exit code for inspection). The coordinator neither waits for nor reports command steps.
 
 ### `GET /v1/runs/{id}/steps/{step}/wait`
 
@@ -98,7 +98,7 @@ The coordinator's judgment of a finished step.
 {"status": "succeeded", "summary": "what happened", "rewind_to": ""}
 ```
 
-Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid only when `status` is `"failed"` (it must name the current step or an earlier step in the workflow). The result artifact is written **before** any state change. When `status` is `"succeeded"`, Collie closes the step's execution tab (best-effort) if `close_tabs` is enabled for the project's coordinator. Without `rewind_to`, a failed step fails the run; with `rewind_to`, Collie increments `attempts` and resets status back to `pending` for every step from `rewind_to` through the failed step, and either records `step_rewound` (when the target step's `attempts < max_attempts`) or trips the deterministic circuit breaker into `waiting_for_user` with `run_needs_user` (`door: "max_retries"`) when the target step's `attempts >= max_attempts`. The last succeeding report settles the run as `succeeded` and frees capacity. `400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
+Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid only when `status` is `"failed"` (it must name the current step or an earlier step in the workflow). The result artifact is written **before** any state change. When `status` is `"succeeded"`, Lassie closes the step's execution tab (best-effort) if `close_tabs` is enabled for the project's coordinator. Without `rewind_to`, a failed step fails the run; with `rewind_to`, Lassie increments `attempts` and resets status back to `pending` for every step from `rewind_to` through the failed step, and either records `step_rewound` (when the target step's `attempts < max_attempts`) or trips the deterministic circuit breaker into `waiting_for_user` with `run_needs_user` (`door: "max_retries"`) when the target step's `attempts >= max_attempts`. The last succeeding report settles the run as `succeeded` and frees capacity. `400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
 
 ### `POST /v1/runs/{id}/user-request`
 
@@ -112,7 +112,7 @@ Run → `waiting_for_user` with a `run_needs_user` event tagged `door: "manager"
 
 ### `POST /v1/runs/{id}/answer`
 
-The user's reply (CLI: `collie answer`).
+The user's reply (CLI: `lassie answer`).
 
 ```json
 {"answer": "Approach B"}
@@ -122,7 +122,7 @@ Delivered to the coordinator session as a new prompt **before** the state change
 
 ### `POST /v1/runs/{id}/message`
 
-A message to a run's coordinator (CLI: `collie message`).
+A message to a run's coordinator (CLI: `lassie message`).
 
 ```json
 {"message": "Skip the retry, rewind instead"}
@@ -134,7 +134,7 @@ Delivered to the coordinator session as a new prompt, exactly like typed input; 
 
 ### `GET /v1/health`
 
-`{"status": "ok"}` — liveness for `collie up -d` and monitoring.
+`{"status": "ok"}` — liveness for `lassie up -d` and monitoring.
 
 ### `POST /v1/reload`
 
@@ -161,7 +161,7 @@ Registered workflow names.
 
 ### `GET /`
 
-Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live 5-column Kanban board (`Queued`, `Running`, `Waiting for user`, `Succeeded`, and `Failed / Cancelled` grouping both `failed` and `cancelled` runs), a gear settings menu in the header containing the desktop alerts toggle, a dark/light theme switch persisted in `localStorage` (defaulting to dark), and a `Keybindings` entry opening a keyboard shortcuts modal, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, an icon-only cancel button (using the `Failed / Cancelled` column header's cross-in-circle icon) for active runs (`queued`, `running`, or `waiting_for_user`) and an icon-only delete button for settled runs, with both cancelling and deleting using an in-app `YES` / `NO` confirmation modal (`y` confirms, `n` or `Escape` cancels), plus an events log timeline. Both prompt composers (`#new-run-input` and `#waiting-answer-input`) auto-grow from a compact 1–3 line height up to `40vh` before scrolling, render live inline Markdown highlighting as the user types (`**bold**`, `*bold*`, `_italic_`, `*italic*`, `` `code` ``, ` ```fenced code blocks``` `, `> blockquote`, `[text](url)`, and plain URLs) while submitting raw Markdown text, use Slack keyboard semantics (`Enter` or `Ctrl+Enter` / `⌘+Enter` submits when not in IME composition, `Shift+Enter` or `Alt+Enter` inserts a newline, and `Enter` is a no-op with `preventDefault()` when the submit/send button is disabled), and disable submit actions when empty/whitespace-only or while a request is in flight. The five Kanban columns share the full board width when the viewport allows and keep a 265px minimum width each, with the board scrolling horizontally when they overflow. Served automatically by the running service on `http://0.0.0.0:8765` when started via `collie up`.
+Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live 5-column Kanban board (`Queued`, `Running`, `Waiting for user`, `Succeeded`, and `Failed / Cancelled` grouping both `failed` and `cancelled` runs), a gear settings menu in the header containing the desktop alerts toggle, a dark/light theme switch persisted in `localStorage` (defaulting to dark), and a `Keybindings` entry opening a keyboard shortcuts modal, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, an icon-only cancel button (using the `Failed / Cancelled` column header's cross-in-circle icon) for active runs (`queued`, `running`, or `waiting_for_user`) and an icon-only delete button for settled runs, with both cancelling and deleting using an in-app `YES` / `NO` confirmation modal (`y` confirms, `n` or `Escape` cancels), plus an events log timeline. Both prompt composers (`#new-run-input` and `#waiting-answer-input`) auto-grow from a compact 1–3 line height up to `40vh` before scrolling, render live inline Markdown highlighting as the user types (`**bold**`, `*bold*`, `_italic_`, `*italic*`, `` `code` ``, ` ```fenced code blocks``` `, `> blockquote`, `[text](url)`, and plain URLs) while submitting raw Markdown text, use Slack keyboard semantics (`Enter` or `Ctrl+Enter` / `⌘+Enter` submits when not in IME composition, `Shift+Enter` or `Alt+Enter` inserts a newline, and `Enter` is a no-op with `preventDefault()` when the submit/send button is disabled), and disable submit actions when empty/whitespace-only or while a request is in flight. The five Kanban columns share the full board width when the viewport allows and keep a 265px minimum width each, with the board scrolling horizontally when they overflow. Served automatically by the running service on `http://0.0.0.0:8765` when started via `lassie up`.
 
 Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/`Meta`/`Alt` are held except for `Escape`, while typing in inputs, or while the settings menu, cancel-run confirmation modal, delete-run confirmation modal, keybindings modal, new-run modal, or run-detail modal is open — except `d`, which also works inside the open run-detail modal when its run is settled, and `c` / `d` when its run is active):
 

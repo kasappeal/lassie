@@ -1,4 +1,4 @@
-// Package prompts holds Collie's internal prompt texts as embeddable files:
+// Package prompts holds Lassie's internal prompt texts as embeddable files:
 // the built-in coordinator persona, the coordinator's control protocol, and
 // the outcome protocol step agents receive. They are product surface, not
 // code — edit the files, not Go strings. The texts ship inside the binary
@@ -17,7 +17,7 @@ var files embed.FS
 // every project that does not reference a coordinator in the registry.
 func CoordinatorPersona() string { return mustRead("coordinator-persona.md") }
 
-// CoordinatorProtocol teaches a coordinator session how to drive Collie, with
+// CoordinatorProtocol teaches a coordinator session how to drive Lassie, with
 // the run id already substituted so no shell environment is trusted. It is the
 // protocol layer of the briefing: code-owned, never overridable.
 func CoordinatorProtocol(runID string) string {

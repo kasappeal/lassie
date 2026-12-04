@@ -18,12 +18,12 @@ import (
 // and real pi sessions. It is opt-in because it creates actual workspaces,
 // tabs, and agent turns (and costs a little token money):
 //
-//	COLLIE_E2E_HERDR=1 go test -tags integration ./cmd/collie/ -run TestHerdrRealExecution -v
+//	LASSIE_E2E_HERDR=1 go test -tags integration ./cmd/lassie/ -run TestHerdrRealExecution -v
 //
 // Every workspace the test creates is closed again in the cleanup.
 func TestHerdrRealExecution(t *testing.T) {
-	if os.Getenv("COLLIE_E2E_HERDR") != "1" {
-		t.Skip("set COLLIE_E2E_HERDR=1 to run the real-herdr end-to-end test")
+	if os.Getenv("LASSIE_E2E_HERDR") != "1" {
+		t.Skip("set LASSIE_E2E_HERDR=1 to run the real-herdr end-to-end test")
 	}
 
 	started := time.Now()
@@ -45,7 +45,7 @@ func TestHerdrRealExecution(t *testing.T) {
 
 	client := newAPIClient(paths.socket)
 
-	// Collie names workspaces after the project and the run title, so the
+	// Lassie names workspaces after the project and the run title, so the
 	// cleanup cannot recognise them by label. Snapshot what existed before the
 	// test and track what appeared since.
 	initial := herdrWorkspaceIDs(t)
@@ -142,7 +142,7 @@ func TestHerdrRealExecution(t *testing.T) {
 		if len(digits) > 22 {
 			digits = digits[:22]
 		}
-		wantCoordinator := "collie-" + digits
+		wantCoordinator := "lassie-" + digits
 		if got := final.Metadata["agent_name"]; got != wantCoordinator {
 			t.Errorf("agent_name = %q, want the coordinator session %q", got, wantCoordinator)
 		}
@@ -209,7 +209,7 @@ func TestHerdrRealExecution(t *testing.T) {
 func herdrServicePaths(t *testing.T, root string) runtimePaths {
 	t.Helper()
 
-	configDir := filepath.Join(root, "config", "collie")
+	configDir := filepath.Join(root, "config", "lassie")
 	if err := os.MkdirAll(filepath.Join(configDir, "workflows"), 0o755); err != nil {
 		t.Fatalf("create config directories: %v", err)
 	}
@@ -220,8 +220,8 @@ func herdrServicePaths(t *testing.T, root string) runtimePaths {
 	// A git project gives every run its own worktree, so subtests do not
 	// fight over the single-active-run limit of path-running projects.
 	for _, args := range [][]string{
-		{"init", "-q"}, {"config", "user.email", "collie@example.com"},
-		{"config", "user.name", "Collie"}, {"add", "-A"},
+		{"init", "-q"}, {"config", "user.email", "lassie@example.com"},
+		{"config", "user.name", "Lassie"}, {"add", "-A"},
 		{"commit", "-q", "-m", "fixture", "--allow-empty"},
 	} {
 		cmd := exec.Command("git", args...)

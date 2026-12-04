@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func TestLoad(t *testing.T) {
@@ -20,8 +20,8 @@ defaults:
   executor: herdr
   model: opencode-go/kimi-k3.1-pro
 projects:
-  collie:
-    path: /home/kas/Projects/Collie
+  lassie:
+    path: /home/kas/Projects/Lassie
   website:
     path: /home/kas/Projects/website
 `)
@@ -43,9 +43,9 @@ projects:
 	if len(config.Projects) != 2 {
 		t.Fatalf("len(Projects) = %d, want 2", len(config.Projects))
 	}
-	project := config.Projects["collie"]
-	if project.Name != "collie" || project.Path != "/home/kas/Projects/Collie" {
-		t.Errorf("collie project = %+v, want configured name and path", project)
+	project := config.Projects["lassie"]
+	if project.Name != "lassie" || project.Path != "/home/kas/Projects/Lassie" {
+		t.Errorf("lassie project = %+v, want configured name and path", project)
 	}
 }
 
@@ -69,8 +69,8 @@ coordinators:
     max_deaths: 5
     close_tabs: false
 projects:
-  collie:
-    path: /home/kas/Projects/Collie
+  lassie:
+    path: /home/kas/Projects/Lassie
     coordinator: builder
     workflows: [quick-fix, refactor]
   website:
@@ -99,17 +99,17 @@ projects:
 		t.Errorf("inline = %+v, want the inline prompt and explicit overrides", inline)
 	}
 
-	collie := config.Projects["collie"]
-	if collie.Coordinator != "builder" {
-		t.Errorf("collie coordinator = %q, want %q", collie.Coordinator, "builder")
+	lassie := config.Projects["lassie"]
+	if lassie.Coordinator != "builder" {
+		t.Errorf("lassie coordinator = %q, want %q", lassie.Coordinator, "builder")
 	}
 	workflows := map[string]bool{"quick-fix": false, "refactor": false}
-	for _, name := range collie.Workflows {
+	for _, name := range lassie.Workflows {
 		workflows[name] = true
 	}
 	for name, found := range workflows {
 		if !found {
-			t.Errorf("collie allowlist = %v, want %q in it", collie.Workflows, name)
+			t.Errorf("lassie allowlist = %v, want %q in it", lassie.Workflows, name)
 		}
 	}
 	if website := config.Projects["website"]; website.Coordinator != "" || len(website.Workflows) != 0 {
@@ -130,8 +130,8 @@ coordinators:
     prompt: You are a fast manager.
     thinking: low
 projects:
-  collie:
-    path: /home/kas/Projects/Collie
+  lassie:
+    path: /home/kas/Projects/Lassie
 `)
 
 		config, err := Load(path)
@@ -168,8 +168,8 @@ coordinators:
     prompt: You are a fast manager.
     thinking: low
 projects:
-  collie:
-    path: /home/kas/Projects/Collie
+  lassie:
+    path: /home/kas/Projects/Lassie
 `)
 
 		config, err := Load(path)
@@ -202,8 +202,8 @@ coordinators:
   inherited:
     prompt: You are a careful manager.
 projects:
-  collie:
-    path: /home/kas/Projects/Collie
+  lassie:
+    path: /home/kas/Projects/Lassie
 `)
 
 		config, err := Load(path)
@@ -236,8 +236,8 @@ coordinators:
     prompt: You are a fast manager.
     model: opencode-go/kimi-k2
 projects:
-  collie:
-    path: /home/kas/Projects/Collie
+  lassie:
+    path: /home/kas/Projects/Lassie
 `)
 
 		config, err := Load(path)
@@ -344,15 +344,15 @@ func TestLoadScriptsAndInheritance(t *testing.T) {
 version: 1
 defaults:
   setup_script: scripts/default-setup.sh
-  step_script: /opt/collie/step.sh
+  step_script: /opt/lassie/step.sh
   teardown_script: scripts/default-teardown.sh
 projects:
   inherited:
     path: /home/kas/Projects/inherited
   overridden:
     path: /home/kas/Projects/overridden
-    setup_script: .collie/setup.sh
-    step_script: .collie/step.sh
+    setup_script: .lassie/setup.sh
+    step_script: .lassie/step.sh
     teardown_script: /usr/local/bin/cleanup.sh
 `)
 
@@ -363,7 +363,7 @@ projects:
 	}
 
 	wantDefaultSetup := filepath.Join(configDir, "scripts/default-setup.sh")
-	wantDefaultHarness := "/opt/collie/step.sh"
+	wantDefaultHarness := "/opt/lassie/step.sh"
 	wantDefaultTeardown := filepath.Join(configDir, "scripts/default-teardown.sh")
 
 	if config.Defaults.SetupScript != wantDefaultSetup {
@@ -388,10 +388,10 @@ projects:
 	}
 
 	overridden := config.Projects["overridden"]
-	if want := "/home/kas/Projects/overridden/.collie/setup.sh"; overridden.SetupScript != want {
+	if want := "/home/kas/Projects/overridden/.lassie/setup.sh"; overridden.SetupScript != want {
 		t.Errorf("overridden.SetupScript = %q, want %q", overridden.SetupScript, want)
 	}
-	if want := "/home/kas/Projects/overridden/.collie/step.sh"; overridden.StepScript != want {
+	if want := "/home/kas/Projects/overridden/.lassie/step.sh"; overridden.StepScript != want {
 		t.Errorf("overridden.StepScript = %q, want %q", overridden.StepScript, want)
 	}
 	if want := "/usr/local/bin/cleanup.sh"; overridden.TeardownScript != want {
@@ -403,8 +403,8 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
 projects:
-  collie:
-    path: /home/kas/Projects/Collie
+  lassie:
+    path: /home/kas/Projects/Lassie
 `)
 
 	config, err := Load(path)
@@ -427,8 +427,8 @@ projects:
 	if config.Defaults.Coordinator.CloseTabs != domain.DefaultCoordinatorCloseTabs {
 		t.Errorf("Coordinator.CloseTabs = %v, want %v", config.Defaults.Coordinator.CloseTabs, domain.DefaultCoordinatorCloseTabs)
 	}
-	if !config.CloseTabsFor("collie") {
-		t.Errorf("CloseTabsFor(collie) = false, want true")
+	if !config.CloseTabsFor("lassie") {
+		t.Errorf("CloseTabsFor(lassie) = false, want true")
 	}
 	if config.Defaults.Thinking != "" {
 		t.Errorf("Thinking = %q, want empty thinking", config.Defaults.Thinking)
@@ -440,26 +440,26 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		name    string
 		content string
 	}{
-		{name: "coordinator without prompt", content: "version: 1\ncoordinators:\n  boss:\n    harness: pi\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "coordinator with both prompts", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    prompt_file: boss.md\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "coordinator with absolute prompt_file", content: "version: 1\ncoordinators:\n  boss:\n    prompt_file: /etc/boss.md\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "coordinator max_deaths below one", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    max_deaths: 0\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "invalid defaults.thinking", content: "version: 1\ndefaults:\n  thinking: aggressive\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "invalid defaults.coordinator.thinking", content: "version: 1\ndefaults:\n  coordinator:\n    thinking: aggressive\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "invalid coordinator thinking", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    thinking: aggressive\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "project references unknown coordinator", content: "version: 1\nprojects:\n  collie:\n    path: /collie\n    coordinator: boss\n"},
-		{name: "project allowlist with empty name", content: "version: 1\nprojects:\n  collie:\n    path: /collie\n    workflows: [\"\"]\n"},
-		{name: "project allowlist with duplicate", content: "version: 1\nprojects:\n  collie:\n    path: /collie\n    workflows: [quick-fix, quick-fix]\n"},
+		{name: "coordinator without prompt", content: "version: 1\ncoordinators:\n  boss:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "coordinator with both prompts", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    prompt_file: boss.md\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "coordinator with absolute prompt_file", content: "version: 1\ncoordinators:\n  boss:\n    prompt_file: /etc/boss.md\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "coordinator max_deaths below one", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    max_deaths: 0\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "invalid defaults.thinking", content: "version: 1\ndefaults:\n  thinking: aggressive\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "invalid defaults.coordinator.thinking", content: "version: 1\ndefaults:\n  coordinator:\n    thinking: aggressive\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "invalid coordinator thinking", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    thinking: aggressive\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "project references unknown coordinator", content: "version: 1\nprojects:\n  lassie:\n    path: /lassie\n    coordinator: boss\n"},
+		{name: "project allowlist with empty name", content: "version: 1\nprojects:\n  lassie:\n    path: /lassie\n    workflows: [\"\"]\n"},
+		{name: "project allowlist with duplicate", content: "version: 1\nprojects:\n  lassie:\n    path: /lassie\n    workflows: [quick-fix, quick-fix]\n"},
 		{name: "malformed YAML", content: "version: ["},
-		{name: "unknown field", content: "version: 1\nunknown: true\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "unsupported version", content: "version: 2\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "unknown field", content: "version: 1\nunknown: true\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unsupported version", content: "version: 2\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "missing projects", content: "version: 1\n"},
-		{name: "empty project name", content: "version: 1\nprojects:\n  \"\":\n    path: /collie\n"},
-		{name: "missing project path", content: "version: 1\nprojects:\n  collie: {}\n"},
-		{name: "relative project path", content: "version: 1\nprojects:\n  collie:\n    path: Projects/Collie\n"},
-		{name: "zero parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: 0\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "negative parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: -1\nprojects:\n  collie:\n    path: /collie\n"},
-		{name: "unknown executor", content: "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  collie:\n    path: /collie\n"},
+		{name: "empty project name", content: "version: 1\nprojects:\n  \"\":\n    path: /lassie\n"},
+		{name: "missing project path", content: "version: 1\nprojects:\n  lassie: {}\n"},
+		{name: "relative project path", content: "version: 1\nprojects:\n  lassie:\n    path: Projects/Lassie\n"},
+		{name: "zero parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: 0\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "negative parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: -1\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown executor", content: "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  lassie:\n    path: /lassie\n"},
 	}
 
 	for _, tt := range tests {
@@ -474,7 +474,7 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 
 func TestLoadAcceptsConfiguredExecutors(t *testing.T) {
 	for _, executor := range []string{domain.ExecutorFake, domain.ExecutorHerdr} {
-		path := writeConfig(t, fmt.Sprintf("version: 1\ndefaults:\n  executor: %s\nprojects:\n  collie:\n    path: /collie\n", executor))
+		path := writeConfig(t, fmt.Sprintf("version: 1\ndefaults:\n  executor: %s\nprojects:\n  lassie:\n    path: /lassie\n", executor))
 
 		config, err := Load(path)
 		if err != nil {

@@ -2,7 +2,7 @@
 
 - Follow the architecture, Go conventions, and verification requirements in [CONTRIBUTING.md](CONTRIBUTING.md).
 - Treat the committed docs as the behavior contract and keep them truthful:
-  - [docs/architecture.md](docs/architecture.md) — layers, ports, the division of labor (deterministic Collie vs coordinator judgment), the testing discipline.
+  - [docs/architecture.md](docs/architecture.md) — layers, ports, the division of labor (deterministic Lassie vs coordinator judgment), the testing discipline.
   - [docs/glossary.md](docs/glossary.md) — the vocabulary; new user-facing concepts must be defined there before they appear in the CLI, API, config, or events.
   - [docs/configuration.md](docs/configuration.md) — every config and workflow field; document schema changes here.
   - [docs/cli.md](docs/cli.md) and [docs/http-api.md](docs/http-api.md) — every command, flag, and endpoint; document CLI/API changes here.

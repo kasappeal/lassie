@@ -10,16 +10,16 @@ import (
 func main() {
 	if err := dispatch(os.Args[1:]); err != nil {
 		if err != errSilent {
-			fmt.Fprintln(os.Stderr, "collie:", err)
+			fmt.Fprintln(os.Stderr, "lassie:", err)
 		}
 		os.Exit(1)
 	}
 }
 
-const helpText = `Collie is a self-hosted software factory control plane.
+const helpText = `Lassie is a self-hosted software factory control plane.
 
 Usage:
-  collie <command> [arguments]
+  lassie <command> [arguments]
 
 Service lifecycle:
   up [-d]                        start the service; -d spawns it detached
@@ -48,8 +48,8 @@ Coordinator control (driven by coordinator sessions, useful for debugging):
   coordinator select-workflow|start-step|wait-step|report-step|request-user
                                  [flags] — every subcommand takes --run <id>
 
-Configuration and workflows live under $XDG_CONFIG_HOME/collie; state,
-artifacts, and worktrees under $XDG_DATA_HOME/collie. See docs/ in the
+Configuration and workflows live under $XDG_CONFIG_HOME/lassie; state,
+artifacts, and worktrees under $XDG_DATA_HOME/lassie. See docs/ in the
 repository for the full reference.`
 
 // dispatch routes one invocation. Commands that need the runtime paths get
@@ -100,7 +100,7 @@ func dispatch(args []string) error {
 	case "coordinator":
 		return runCoordinatorCommand(paths, rest)
 	default:
-		return fmt.Errorf("unknown command %q\nrun `collie help` for the command list", command)
+		return fmt.Errorf("unknown command %q\nrun `lassie help` for the command list", command)
 	}
 }
 
@@ -121,7 +121,7 @@ func currentRuntimePaths() runtimePaths {
 	}
 	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
 	if runtimeDir == "" {
-		runtimeDir = os.TempDir() + "/collie-runtime"
+		runtimeDir = os.TempDir() + "/lassie-runtime"
 	}
 	return deriveRuntimePaths(configHome, dataHome, runtimeDir)
 }

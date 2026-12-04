@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/adapters/httpapi"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/adapters/httpapi"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func TestServerRoutes(t *testing.T) {
@@ -23,7 +23,7 @@ func TestServerRoutes(t *testing.T) {
 
 	submittingRun := domain.TaskRun{
 		ID:         "run-1",
-		Project:    "collie",
+		Project:    "lassie",
 		BaseCommit: "abc123def",
 		Workflow:   domain.WorkflowSnapshot{Version: 1, Name: "quick-fix"},
 		Status:     domain.RunQueued,
@@ -41,7 +41,7 @@ func TestServerRoutes(t *testing.T) {
 	projects := domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/home/kas/Projects/Collie"},
+			"lassie": {Name: "lassie", Path: "/home/kas/Projects/Lassie"},
 		},
 	}
 
@@ -71,7 +71,7 @@ func TestServerRoutes(t *testing.T) {
 		{
 			name: "projects list configured projects", method: http.MethodGet, path: "/v1/projects",
 			wantStatus: http.StatusOK,
-			wantBody:   `[{"name":"collie","path":"/home/kas/Projects/Collie","worktree":"auto"}]`,
+			wantBody:   `[{"name":"lassie","path":"/home/kas/Projects/Lassie","worktree":"auto"}]`,
 		},
 		{
 			name: "workflows list available names", method: http.MethodGet, path: "/v1/workflows",
@@ -79,7 +79,7 @@ func TestServerRoutes(t *testing.T) {
 		},
 		{
 			name: "submit creates a run", method: http.MethodPost, path: "/v1/runs",
-			body:       `{"project":"collie","workflow":"quick-fix","input":"Fix the validation error"}`,
+			body:       `{"project":"lassie","workflow":"quick-fix","input":"Fix the validation error"}`,
 			wantStatus: http.StatusCreated,
 			wantBody:   `"id":"run-1"`,
 		},
@@ -137,7 +137,7 @@ func TestServerRoutes(t *testing.T) {
 
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodPost, "/v1/runs",
-				bytes.NewReader([]byte(`{"project":"collie","workflow":"quick-fix","input":"x"}`)))
+				bytes.NewReader([]byte(`{"project":"lassie","workflow":"quick-fix","input":"x"}`)))
 			server.Handler().ServeHTTP(recorder, request)
 
 			if recorder.Code != errorCase.wantStatus {
@@ -150,7 +150,7 @@ func TestServerRoutes(t *testing.T) {
 		server := httpapi.New(submitter, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodPost, "/v1/runs",
-			bytes.NewReader([]byte(`{"project":"collie"}`)))
+			bytes.NewReader([]byte(`{"project":"lassie"}`)))
 		server.Handler().ServeHTTP(recorder, request)
 		if recorder.Code != http.StatusBadRequest {
 			t.Errorf("body without input status = %d, want %d", recorder.Code, http.StatusBadRequest)
@@ -190,7 +190,7 @@ func TestServerRoutes(t *testing.T) {
 
 		t.Run("filter by project", func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/v1/runs?project=collie", nil)
+			request := httptest.NewRequest(http.MethodGet, "/v1/runs?project=lassie", nil)
 			server.Handler().ServeHTTP(recorder, request)
 
 			if recorder.Code != http.StatusOK {
@@ -228,7 +228,7 @@ func TestServerRoutes(t *testing.T) {
 
 		t.Run("filter with no matches returns empty JSON array", func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/v1/runs?project=collie&status=running", nil)
+			request := httptest.NewRequest(http.MethodGet, "/v1/runs?project=lassie&status=running", nil)
 			server.Handler().ServeHTTP(recorder, request)
 
 			if recorder.Code != http.StatusOK {
@@ -243,7 +243,7 @@ func TestServerRoutes(t *testing.T) {
 	t.Run("get run maps storage state", func(t *testing.T) {
 		running := submittingRun
 		running.Status = domain.RunRunning
-		running.Metadata = map[string]string{"executor": "herdr", "agent_name": "collie-run-1"}
+		running.Metadata = map[string]string{"executor": "herdr", "agent_name": "lassie-run-1"}
 		running.Steps[0].Status = domain.StepSucceeded
 		running.Steps[0].ResultSummary = "finished step implement"
 
@@ -272,7 +272,7 @@ func TestServerRoutes(t *testing.T) {
 		if response.ID != "run-1" || response.Status != "running" {
 			t.Errorf("response = %s, want run-1 running", recorder.Body.String())
 		}
-		if response.Metadata["agent_name"] != "collie-run-1" {
+		if response.Metadata["agent_name"] != "lassie-run-1" {
 			t.Errorf("metadata = %v, want the persisted session identifiers", response.Metadata)
 		}
 		if len(response.Steps) != 1 || response.Steps[0].Status != "succeeded" || response.Steps[0].ResultSummary != "finished step implement" {
@@ -299,7 +299,7 @@ func TestServerRoutes(t *testing.T) {
 			ID:        "event-1",
 			TaskRunID: "run-1",
 			Type:      "run_created",
-			Data:      json.RawMessage(`{"project":"collie"}`),
+			Data:      json.RawMessage(`{"project":"lassie"}`),
 			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
 		}}
 		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
@@ -322,7 +322,7 @@ func TestServerRoutes(t *testing.T) {
 			ID:        "event-1",
 			TaskRunID: "run-1",
 			Type:      "run_created",
-			Data:      json.RawMessage(`{"project":"collie"}`),
+			Data:      json.RawMessage(`{"project":"lassie"}`),
 			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
 		}}
 		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
@@ -368,7 +368,7 @@ func TestServerRoutes(t *testing.T) {
 		body := recorder.Body.String()
 		for _, want := range []string{
 			"<!doctype html>",
-			"<title>Collie</title>",
+			"<title>Lassie</title>",
 			"/v1/runs",
 			`id="board-view"`,
 			`id="drawer"`,
@@ -383,7 +383,7 @@ func TestServerRoutes(t *testing.T) {
 			"toggleSelectedStep",
 			`id="desktop-notif-btn"`,
 			"notifyRunWaiting",
-			"collie-waiting-",
+			"lassie-waiting-",
 			"run_recovered",
 			"user_answered",
 			"restart_interrupted",
@@ -469,7 +469,7 @@ func TestServerRoutes(t *testing.T) {
 			"isKeybindingsModalOpen",
 			"openKeybindingsModal",
 			"closeKeybindingsModal",
-			`collie.theme`,
+			`lassie.theme`,
 			`meta[name="color-scheme"]`,
 			"Queued",
 			"Running",
@@ -628,12 +628,12 @@ assert(JSON.stringify(labels) === JSON.stringify(wantLabels),
   "unexpected column labels: " + JSON.stringify(labels));
 
 renderBoardView([
-  { id: "run-q1", project: "collie", status: "queued", task: { title: "Queued task" }, steps: [] },
-  { id: "run-r1", project: "collie", status: "running", task: { title: "Running task" }, steps: [] },
-  { id: "run-w1", project: "collie", status: "waiting_for_user", task: { title: "Waiting task" }, steps: [] },
-  { id: "run-s1", project: "collie", status: "succeeded", task: { title: "Succeeded task" }, steps: [] },
-  { id: "run-f1", project: "collie", status: "failed", task: { title: "Failed task" }, steps: [] },
-  { id: "run-c1", project: "collie", status: "cancelled", task: { title: "Cancelled task" }, steps: [] }
+  { id: "run-q1", project: "lassie", status: "queued", task: { title: "Queued task" }, steps: [] },
+  { id: "run-r1", project: "lassie", status: "running", task: { title: "Running task" }, steps: [] },
+  { id: "run-w1", project: "lassie", status: "waiting_for_user", task: { title: "Waiting task" }, steps: [] },
+  { id: "run-s1", project: "lassie", status: "succeeded", task: { title: "Succeeded task" }, steps: [] },
+  { id: "run-f1", project: "lassie", status: "failed", task: { title: "Failed task" }, steps: [] },
+  { id: "run-c1", project: "lassie", status: "cancelled", task: { title: "Cancelled task" }, steps: [] }
 ]);
 
 const html = boardEl.innerHTML;
@@ -775,7 +775,7 @@ assert(!progressHTML.includes(">plan<") && !progressHTML.includes(">implement<")
 // 3. renderRunCardHTML layout: title -> badges (project + workflow) -> foot (steps + rel-time)
 const run = {
   id: "01a21e0c-bd67-7551-929c-f9fdf386a9ed",
-  project: "collie",
+  project: "lassie",
   workflow: "quick-fix",
   status: "running",
   task: { title: "Redesign card", slug: "redesign-card", input: "Redesign UI card" },
@@ -786,7 +786,7 @@ const cardHTML = renderRunCardHTML(run);
 assert(!cardHTML.includes('class="badge'), "cardHTML should not include statusBadgeHTML/.badge");
 assert(cardHTML.includes('tabindex="-1"'), "cardHTML should include tabindex=\"-1\": " + cardHTML);
 assert(cardHTML.includes('role="button"'), "cardHTML should include role=\"button\": " + cardHTML);
-assert(cardHTML.includes('aria-label="Redesign card (running, collie)"'),
+assert(cardHTML.includes('aria-label="Redesign card (running, lassie)"'),
   "cardHTML should include aria-label \"<task title> (<status>, <project>)\": " + cardHTML);
 
 // Order: .card-title before .card-badges before .card-foot
@@ -806,7 +806,7 @@ assert(titleMatch && titleMatch[1] === "Redesign card",
 // .card-badges renders project chip and workflow chip
 const badgesMatch = cardHTML.match(/<div class="card-badges">([\s\S]*?)<\/div>/);
 assert(badgesMatch, "card-badges not found");
-assert(badgesMatch[1].includes('<span class="chip">collie</span>'),
+assert(badgesMatch[1].includes('<span class="chip">lassie</span>'),
   "card-badges should include project chip: " + badgesMatch[1]);
 assert(badgesMatch[1].includes('<span class="chip mono">quick-fix</span>'),
   "card-badges should include workflow chip: " + badgesMatch[1]);
@@ -1235,14 +1235,14 @@ const blockquote = assertPreservesText("> quoted **bold** line\nnormal line");
 assert(blockquote.includes('<span class="md-quote"><span class="md-syntax">&gt; </span>quoted <span class="md-bold"><span class="md-syntax">**</span>bold<span class="md-syntax">**</span></span> line</span>'),
   "expected blockquote with inline markdown: " + blockquote);
 
-const mdLink = assertPreservesText("See [Collie docs](https://example.com/docs) and [Wikipedia](https://en.wikipedia.org/wiki/Markdown_(markup_language)) for details");
-assert(mdLink.includes('<span class="md-link"><span class="md-syntax">[</span><span class="md-link-text">Collie docs</span><span class="md-syntax">](</span><span class="md-url">https://example.com/docs</span><span class="md-syntax">)</span></span>'),
+const mdLink = assertPreservesText("See [Lassie docs](https://example.com/docs) and [Wikipedia](https://en.wikipedia.org/wiki/Markdown_(markup_language)) for details");
+assert(mdLink.includes('<span class="md-link"><span class="md-syntax">[</span><span class="md-link-text">Lassie docs</span><span class="md-syntax">](</span><span class="md-url">https://example.com/docs</span><span class="md-syntax">)</span></span>'),
   "expected markdown link span: " + mdLink);
 assert(mdLink.includes('<span class="md-link"><span class="md-syntax">[</span><span class="md-link-text">Wikipedia</span><span class="md-syntax">](</span><span class="md-url">https://en.wikipedia.org/wiki/Markdown_(markup_language)</span><span class="md-syntax">)</span></span>'),
   "expected markdown link with balanced parentheses in URL: " + mdLink);
 
-const bareUrl = assertPreservesText("Visit https://collie.dev/path?x=1&y=2. Also (https://en.wikipedia.org/wiki/Markdown_(markup_language)).");
-assert(bareUrl.includes('<span class="md-url">https://collie.dev/path?x=1&amp;y=2</span>.'),
+const bareUrl = assertPreservesText("Visit https://lassie.dev/path?x=1&y=2. Also (https://en.wikipedia.org/wiki/Markdown_(markup_language)).");
+assert(bareUrl.includes('<span class="md-url">https://lassie.dev/path?x=1&amp;y=2</span>.'),
   "expected bare URL span excluding trailing period: " + bareUrl);
 assert(bareUrl.includes('(<span class="md-url">https://en.wikipedia.org/wiki/Markdown_(markup_language)</span>).'),
   "expected bare URL with balanced parens inside outer parens: " + bareUrl);
@@ -1286,7 +1286,7 @@ const newRunTa = {
 };
 const newRunHl = { innerHTML: "", scrollTop: 0, scrollLeft: 0, style: {} };
 const modalSubmitBtn = makeButton();
-const newRunProj = { value: "collie" };
+const newRunProj = { value: "lassie" };
 
 const waitingTa = {
   value: "",
@@ -1432,10 +1432,10 @@ state.answerSubmitting = false;
 // 4. Draft preservation (including leading newline and scrollTop) and focus/caret restoration across renderDrawer() re-renders
 const waitingRun = {
   id: "run-wait-1",
-  project: "collie",
+  project: "lassie",
   workflow: "quick-fix",
   status: "waiting_for_user",
-  metadata: { agent_name: "collie-run-1" },
+  metadata: { agent_name: "lassie-run-1" },
   task: { title: "Waiting run", slug: "waiting-run", input: "Prompt" },
   steps: []
 };
@@ -1555,10 +1555,10 @@ assert(typeof submitHandler === "function", "renderDrawer should bind submit han
 // 5. Running-run composer: rendered only for running runs, resize re-sync, draft/focus preservation, submit clears the live textarea, failure keeps the draft
 const runningRun = {
   id: "run-run-1",
-  project: "collie",
+  project: "lassie",
   workflow: "quick-fix",
   status: "running",
-  metadata: { agent_name: "collie-run-1" },
+  metadata: { agent_name: "lassie-run-1" },
   task: { title: "Running run", slug: "running-run", input: "Prompt" },
   steps: []
 };
@@ -1638,10 +1638,10 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
   // 6. Settled-run composer: rendered for a settled run with a coordinator session, settled wording, same submit path
   const settledRun = {
     id: "run-set-1",
-    project: "collie",
+    project: "lassie",
     workflow: "quick-fix",
     status: "succeeded",
-    metadata: { agent_name: "collie-run-1" },
+    metadata: { agent_name: "lassie-run-1" },
     task: { title: "Settled run", slug: "settled-run", input: "Prompt" },
     steps: []
   };
@@ -1687,7 +1687,7 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
   // A settled run without a coordinator session gets no composer
   const settledNoAgentRun = {
     id: "run-set-2",
-    project: "collie",
+    project: "lassie",
     workflow: "quick-fix",
     status: "failed",
     task: { title: "Settled run without session", slug: "settled-run-2", input: "Prompt" },
@@ -1831,7 +1831,7 @@ const longPrompt = longPromptLines.join("\n");
 
 const run = {
   id: "01a21e0c-bd67-7551-929c-f9fdf386a9ed",
-  project: "collie",
+  project: "lassie",
   workflow: "quick-fix",
   status: "succeeded",
   base_commit: "abc1234",
@@ -1905,7 +1905,7 @@ assert(bodyHTML.startsWith("\n      <div class=\"drawer-top-badges\">"),
   "drawer-body should start with .drawer-top-badges: " + bodyHTML.slice(0, 160));
 const topBadgesEnd = bodyHTML.indexOf("</div>");
 const topBadgesSection = bodyHTML.slice(0, topBadgesEnd + 6);
-assert(topBadgesSection.includes("<span class=\"chip\">collie</span>"),
+assert(topBadgesSection.includes("<span class=\"chip\">lassie</span>"),
   "top badges should include project badge: " + topBadgesSection);
 assert(topBadgesSection.includes("<span class=\"chip mono\">quick-fix</span>"),
   "top badges should include workflow badge: " + topBadgesSection);
@@ -1914,7 +1914,7 @@ assert(topBadgesSection.includes("class=\"chip slug\"") && topBadgesSection.incl
 assert(topBadgesSection.includes("id=\"drawer-run-id\"") && topBadgesSection.includes("data-copy=\"01a21e0c-bd67-7551-929c-f9fdf386a9ed\"") && topBadgesSection.includes(">01a21e0c</span>"),
   "top badges should show first UUID segment and copy full UUID on click: " + topBadgesSection);
 assert(topBadgesSection.includes("id=\"drawer-status-badge\""), "top badges should include status badge");
-const projPos = topBadgesSection.indexOf("<span class=\"chip\">collie</span>");
+const projPos = topBadgesSection.indexOf("<span class=\"chip\">lassie</span>");
 const wfPos = topBadgesSection.indexOf("<span class=\"chip mono\">quick-fix</span>");
 const slugPos = topBadgesSection.indexOf("class=\"chip slug\"");
 const uuidPos = topBadgesSection.indexOf("id=\"drawer-run-id\"");
@@ -2017,7 +2017,7 @@ assert(badgeHTML.includes("<span class=\"json-badge\"><span class=\"json-key\">s
 const waitingRun = Object.assign({}, run, {
   id: "01a21e0c-bd67-7551-929c-waiting00001",
   status: "waiting_for_user",
-  metadata: { agent_name: "collie-run-1" }
+  metadata: { agent_name: "lassie-run-1" }
 });
 const waitingEvents = [
   {
@@ -2078,7 +2078,7 @@ assert(recoveredBodyHTML.includes("id=\"waiting-send-btn\""),
 		t.Run("theme toggle defaults to dark, persists in localStorage, and updates data-theme and color-scheme meta", func(t *testing.T) {
 			headEnd := strings.Index(body, "</head>")
 			styleStart := strings.Index(body, "<style>")
-			earlyScriptIdx := strings.Index(body, `localStorage.getItem("collie.theme")`)
+			earlyScriptIdx := strings.Index(body, `localStorage.getItem("lassie.theme")`)
 			if headEnd < 0 || styleStart < 0 || earlyScriptIdx < 0 || earlyScriptIdx > styleStart || earlyScriptIdx > headEnd {
 				t.Errorf("expected early theme initialization script in <head> before <style>")
 			}
@@ -2111,7 +2111,7 @@ assert(recoveredBodyHTML.includes("id=\"waiting-send-btn\""),
 				fnSources = append(fnSources, src)
 			}
 
-			script := `const THEME_STORAGE_KEY = "collie.theme";` + "\n" + strings.Join(fnSources, "\n") + `
+			script := `const THEME_STORAGE_KEY = "lassie.theme";` + "\n" + strings.Join(fnSources, "\n") + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
 
 const storage = new Map();
@@ -2198,7 +2198,7 @@ assert(themeBtn.getAttribute("aria-pressed") === "false", "aria-pressed should b
 // Toggle to light
 toggleTheme();
 assert(state.theme === "light", "toggled theme should be light");
-assert(localStorage.getItem("collie.theme") === "light", "localStorage should persist light");
+assert(localStorage.getItem("lassie.theme") === "light", "localStorage should persist light");
 assert(docAttrs.get("data-theme") === "light", "data-theme should update to light");
 assert(metaAttrs.get("content") === "light", "color-scheme meta should update to light");
 assert(themeBtn.getAttribute("aria-pressed") === "true", "aria-pressed should be true in light theme");
@@ -2210,7 +2210,7 @@ assert(loadStoredTheme() === "light", "loadStoredTheme should read persisted lig
 // Toggle back to dark
 toggleTheme();
 assert(state.theme === "dark", "second toggle should return to dark");
-assert(localStorage.getItem("collie.theme") === "dark", "localStorage should persist dark");
+assert(localStorage.getItem("lassie.theme") === "dark", "localStorage should persist dark");
 assert(docAttrs.get("data-theme") === "dark", "data-theme should return to dark");
 assert(metaAttrs.get("content") === "dark", "color-scheme meta should return to dark");
 assert(themeText.textContent === "Dark", "theme item value should return to Dark");
@@ -2623,12 +2623,12 @@ assert(jEmpty.defaultPrevented && state.focusedRunId === null && document.active
 // - succeeded: [s1]
 // - failed: [f1, f2]
 const boardRuns = [
-  { id: "r1", project: "collie", status: "running", task: { title: "Run 1" }, steps: [] },
-  { id: "r2", project: "collie", status: "running", task: { title: "Run 2" }, steps: [] },
-  { id: "r3", project: "collie", status: "running", task: { title: "Run 3" }, steps: [] },
-  { id: "s1", project: "collie", status: "succeeded", task: { title: "Succ 1" }, steps: [] },
-  { id: "f1", project: "collie", status: "failed", task: { title: "Fail 1" }, steps: [] },
-  { id: "f2", project: "collie", status: "cancelled", task: { title: "Cancel 2" }, steps: [] }
+  { id: "r1", project: "lassie", status: "running", task: { title: "Run 1" }, steps: [] },
+  { id: "r2", project: "lassie", status: "running", task: { title: "Run 2" }, steps: [] },
+  { id: "r3", project: "lassie", status: "running", task: { title: "Run 3" }, steps: [] },
+  { id: "s1", project: "lassie", status: "succeeded", task: { title: "Succ 1" }, steps: [] },
+  { id: "f1", project: "lassie", status: "failed", task: { title: "Fail 1" }, steps: [] },
+  { id: "f2", project: "lassie", status: "cancelled", task: { title: "Cancel 2" }, steps: [] }
 ];
 state.runs = boardRuns;
 renderBoardView(boardRuns);
@@ -2774,12 +2774,12 @@ assert(state.focusedRunId === null, "state.focusedRunId must be cleared when the
 
 // 15. 'd' shortcut opens delete confirmation modal only for a focused settled card (succeeded, failed, cancelled)
 const fullRuns = [
-  { id: "q1", project: "collie", status: "queued", task: { title: "Queue 1" }, steps: [] },
-  { id: "r1", project: "collie", status: "running", task: { title: "Run 1" }, steps: [] },
-  { id: "w1", project: "collie", status: "waiting_for_user", task: { title: "Wait 1" }, steps: [] },
-  { id: "s1", project: "collie", status: "succeeded", task: { title: "Succ 1" }, steps: [] },
-  { id: "f1", project: "collie", status: "failed", task: { title: "Fail 1" }, steps: [] },
-  { id: "f2", project: "collie", status: "cancelled", task: { title: "Cancel 2" }, steps: [] }
+  { id: "q1", project: "lassie", status: "queued", task: { title: "Queue 1" }, steps: [] },
+  { id: "r1", project: "lassie", status: "running", task: { title: "Run 1" }, steps: [] },
+  { id: "w1", project: "lassie", status: "waiting_for_user", task: { title: "Wait 1" }, steps: [] },
+  { id: "s1", project: "lassie", status: "succeeded", task: { title: "Succ 1" }, steps: [] },
+  { id: "f1", project: "lassie", status: "failed", task: { title: "Fail 1" }, steps: [] },
+  { id: "f2", project: "lassie", status: "cancelled", task: { title: "Cancel 2" }, steps: [] }
 ];
 state.runs = fullRuns;
 state.lastBoardSig = "";
@@ -4003,7 +4003,7 @@ assert(state.selectedRunId === "s1" && selectRunCalls === 0, "Escape should clos
 			server.SetReloader(&fakeReloader{
 				outcome: app.ReloadOutcome{
 					MaxParallelRuns: 4,
-					Projects:        []string{"website", "collie"},
+					Projects:        []string{"website", "lassie"},
 					Workflows:       []string{"quick-fix", "bug-hunt"},
 				},
 			})
@@ -4015,7 +4015,7 @@ assert(state.selectedRunId === "s1" && selectRunCalls === 0, "Escape should clos
 			if recorder.Code != http.StatusOK {
 				t.Fatalf("POST /v1/reload status = %d, want 200 (body: %s)", recorder.Code, recorder.Body.String())
 			}
-			want := `{"status":"reloaded","max_parallel_runs":4,"projects":["collie","website"],"workflows":["bug-hunt","quick-fix"]}`
+			want := `{"status":"reloaded","max_parallel_runs":4,"projects":["lassie","website"],"workflows":["bug-hunt","quick-fix"]}`
 			if !jsonContains(recorder.Body.String(), want) {
 				t.Errorf("POST /v1/reload body = %s, want %s", recorder.Body.String(), want)
 			}
@@ -4024,7 +4024,7 @@ assert(state.selectedRunId === "s1" && selectRunCalls === 0, "Escape should clos
 		t.Run("400 on reload validation error", func(t *testing.T) {
 			server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
 			server.SetReloader(&fakeReloader{
-				err: errors.New(`validate config "/etc/collie/config.yaml": max_parallel_runs must be at least 1, got 0`),
+				err: errors.New(`validate config "/etc/lassie/config.yaml": max_parallel_runs must be at least 1, got 0`),
 			})
 
 			recorder := httptest.NewRecorder()

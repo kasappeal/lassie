@@ -1,4 +1,4 @@
-// Package sqlite provides Collie's SQLite persistence adapter.
+// Package sqlite provides Lassie's SQLite persistence adapter.
 package sqlite
 
 import (
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/domain"
 	_ "modernc.org/sqlite"
 )
 
@@ -42,7 +42,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	// Collie has one local service. One connection keeps PRAGMA settings and
+	// Lassie has one local service. One connection keeps PRAGMA settings and
 	// transaction behavior straightforward.
 	db.SetMaxOpenConns(1)
 

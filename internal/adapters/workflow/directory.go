@@ -1,4 +1,4 @@
-// Package workflow loads Collie's workflow definitions and creates per-run
+// Package workflow loads Lassie's workflow definitions and creates per-run
 // snapshots.
 package workflow
 
@@ -11,15 +11,15 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // The workflow name selects a file in the workflows directory, so it must not
 // contain path separators.
 var workflowNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// Directory serves the workflows defined in Collie's global workflows
+// Directory serves the workflows defined in Lassie's global workflows
 // directory. The file name without the .yaml extension is the workflow name.
 type Directory struct {
 	dir string

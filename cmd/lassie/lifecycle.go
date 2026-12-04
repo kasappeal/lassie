@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/adapters/config"
+	"github.com/kasappeal/lassie/internal/adapters/config"
 )
 
 // runUp starts the service. Without -d it runs in the foreground; with -d the
@@ -19,7 +19,7 @@ import (
 // answers on its socket.
 func runUp(paths runtimePaths, detached bool) error {
 	if serviceRunning(paths.pidFile) {
-		return fmt.Errorf("collie is already running (pid %s)", readPID(paths.pidFile))
+		return fmt.Errorf("lassie is already running (pid %s)", readPID(paths.pidFile))
 	}
 
 	// Fail before spawning anything when the setup itself is broken: a
@@ -60,8 +60,8 @@ func runUp(paths runtimePaths, detached bool) error {
 	if err := waitUntil(func() bool { return socketResponsive(paths.socket) && tcpResponsive(uiAddr) }, 5*time.Second); err != nil {
 		return fmt.Errorf("service did not answer on %s in time; check %s", paths.socket, paths.logFile)
 	}
-	fmt.Printf("collie is up (pid %s, socket %s)\n", readPID(paths.pidFile), paths.socket)
-	fmt.Printf("collie ui listening on http://%s\n", uiAddr)
+	fmt.Printf("lassie is up (pid %s, socket %s)\n", readPID(paths.pidFile), paths.socket)
+	fmt.Printf("lassie ui listening on http://%s\n", uiAddr)
 	return nil
 }
 
@@ -70,7 +70,7 @@ func runUp(paths runtimePaths, detached bool) error {
 func runDown(paths runtimePaths) error {
 	pidText := readPID(paths.pidFile)
 	if pidText == "" {
-		return fmt.Errorf("collie is not running (no pid file at %s)", paths.pidFile)
+		return fmt.Errorf("lassie is not running (no pid file at %s)", paths.pidFile)
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(pidText))
 	if err != nil {
@@ -95,7 +95,7 @@ func runDown(paths runtimePaths) error {
 	if err := waitUntil(func() bool { return !socketResponsive(paths.socket) && !tcpResponsive(uiAddr) }, 5*time.Second); err != nil {
 		return fmt.Errorf("socket %s or UI %s is still responsive after stopping pid %d", paths.socket, uiAddr, pid)
 	}
-	fmt.Println("collie is down")
+	fmt.Println("lassie is down")
 	return nil
 }
 
@@ -104,10 +104,10 @@ func runDown(paths runtimePaths) error {
 func runStatus(paths runtimePaths) error {
 	if socketResponsive(paths.socket) {
 		pid := readPID(paths.pidFile)
-		fmt.Printf("collie is up (pid %s, socket %s)\n", pid, paths.socket)
+		fmt.Printf("lassie is up (pid %s, socket %s)\n", pid, paths.socket)
 		return nil
 	}
-	fmt.Println("collie is down")
+	fmt.Println("lassie is down")
 	return errSilent
 }
 

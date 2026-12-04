@@ -1,5 +1,5 @@
-baseURL: https://kasappeal.github.io/Collie/
-title: Collie
+baseURL: https://kasappeal.github.io/lassie/
+title: Lassie
 locale: en-us
 enableRobotsTXT: true
 
@@ -9,12 +9,15 @@ module:
   mounts:
     - { source: content, target: content }
     - { source: static, target: static }
+    # Brand assets stay at the repository root (README) and are published as-is
+    # for the site (navbar logo, favicons).
+    - { source: ../assets/branding, target: static/branding }
     - { source: layouts, target: layouts }
     - { source: assets, target: assets }
     # The repository docs are the single source of truth: the site renders them
     # as they are (see content/docs/_content.gotmpl), never a copy.
-    - { source: ../docs, target: assets/collie/docs }
-    - { source: ../README.md, target: assets/collie/README.md }
+    - { source: ../docs, target: assets/lassie/docs }
+    - { source: ../README.md, target: assets/lassie/README.md }
 
 markup:
   highlight:
@@ -38,17 +41,22 @@ menu:
         type: theme-toggle
     - name: GitHub
       weight: 4
-      url: https://github.com/kasappeal/Collie
+      url: https://github.com/kasappeal/lassie
       params:
         icon: github
 
 params:
   description: >-
-    Describe a task. A Collie coordinator agent picks your workflow, briefs
+    Describe a task. A Lassie coordinator agent picks your workflow, briefs
     coding agents in isolated git worktrees, and verifies their work.
   navbar:
     displayTitle: true
-    displayLogo: false
+    displayLogo: true
+    logo:
+      path: branding/lassie-mark.svg
+      dark: branding/lassie-mark-negative-color.svg
+      width: 28
+      height: 28
   footer:
     displayCopyright: false
     displayPoweredBy: false

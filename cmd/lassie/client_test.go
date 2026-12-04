@@ -13,24 +13,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/adapters/httpapi"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/adapters/httpapi"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func TestInferProject(t *testing.T) {
 	projects := map[string]string{
-		"collie":  "/home/kas/Projects/Collie",
+		"lassie":  "/home/kas/Projects/Lassie",
 		"website": "/home/kas/Projects",
 	}
 
 	t.Run("picks the longest containing project", func(t *testing.T) {
-		name, err := inferProject("/home/kas/Projects/Collie/internal", projects)
+		name, err := inferProject("/home/kas/Projects/Lassie/internal", projects)
 		if err != nil {
 			t.Fatalf("inferProject() unexpected error: %v", err)
 		}
-		if name != "collie" {
-			t.Errorf("name = %q, want collie", name)
+		if name != "lassie" {
+			t.Errorf("name = %q, want lassie", name)
 		}
 	})
 
@@ -53,14 +53,14 @@ func TestInferProject(t *testing.T) {
 
 func TestDeriveRuntimePaths(t *testing.T) {
 	paths := deriveRuntimePaths("/config", "/data", "/run")
-	if paths.configPath != filepath.Join("/config", "collie", "config.yaml") {
+	if paths.configPath != filepath.Join("/config", "lassie", "config.yaml") {
 		t.Errorf("config path = %q", paths.configPath)
 	}
-	if paths.socket != filepath.Join("/run", "collie", "collie.sock") || paths.pidFile != filepath.Join("/run", "collie", "collie.pid") {
-		t.Errorf("runtime files = %q, %q, want under /run/collie", paths.socket, paths.pidFile)
+	if paths.socket != filepath.Join("/run", "lassie", "lassie.sock") || paths.pidFile != filepath.Join("/run", "lassie", "lassie.pid") {
+		t.Errorf("runtime files = %q, %q, want under /run/lassie", paths.socket, paths.pidFile)
 	}
-	if paths.database != filepath.Join("/data", "collie", "collie.db") || paths.worktrees != filepath.Join("/data", "collie", "worktrees") {
-		t.Errorf("data files = %q, %q, want under /data/collie", paths.database, paths.worktrees)
+	if paths.database != filepath.Join("/data", "lassie", "lassie.db") || paths.worktrees != filepath.Join("/data", "lassie", "worktrees") {
+		t.Errorf("data files = %q, %q, want under /data/lassie", paths.database, paths.worktrees)
 	}
 	if paths.uiAddr != "0.0.0.0:8765" {
 		t.Errorf("uiAddr = %q, want 0.0.0.0:8765", paths.uiAddr)
@@ -70,7 +70,7 @@ func TestDeriveRuntimePaths(t *testing.T) {
 // TestClientOverUnixSocket runs the real API adapter over a Unix socket and
 // checks the thin client can talk to it end to end.
 func TestClientOverUnixSocket(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "collie.sock")
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatalf("listen on socket: %v", err)
@@ -78,7 +78,7 @@ func TestClientOverUnixSocket(t *testing.T) {
 
 	submitted := domain.TaskRun{
 		ID:      "run-1",
-		Project: "collie",
+		Project: "lassie",
 		Status:  domain.RunQueued,
 		Workflow: domain.WorkflowSnapshot{
 			Version: 1,
@@ -88,7 +88,7 @@ func TestClientOverUnixSocket(t *testing.T) {
 	projects := domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/project"},
+			"lassie": {Name: "lassie", Path: "/project"},
 		},
 	}
 	api := httpapi.New(&fakeSubmitter{run: submitted}, &fakeRuns{runs: map[string]domain.TaskRun{"run-1": submitted}}, &fakeWorkflows{}, projects, nil, nil)
@@ -107,13 +107,13 @@ func TestClientOverUnixSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client request: %v", err)
 	}
-	if status != http.StatusOK || len(got) != 1 || got[0].Name != "collie" {
+	if status != http.StatusOK || len(got) != 1 || got[0].Name != "lassie" {
 		t.Fatalf("projects response = status %d, %+v", status, got)
 	}
 
 	var run runEntry
 	status, _, err = client.do(http.MethodPost, "/v1/runs", map[string]string{
-		"project":  "collie",
+		"project":  "lassie",
 		"workflow": "quick-fix",
 		"input":    "Fix it",
 	}, &run)
@@ -206,7 +206,7 @@ func (f fakeWorkflows) List() ([]string, error) {
 }
 
 func TestRunRunCommand(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "collie.sock")
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatalf("listen on socket: %v", err)
@@ -214,7 +214,7 @@ func TestRunRunCommand(t *testing.T) {
 
 	submitted := domain.TaskRun{
 		ID:      "run-coord-1",
-		Project: "collie",
+		Project: "lassie",
 		Status:  domain.RunQueued,
 	}
 	submitter := &fakeSubmitter{run: submitted}
@@ -222,7 +222,7 @@ func TestRunRunCommand(t *testing.T) {
 	projects := domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/project"},
+			"lassie": {Name: "lassie", Path: "/project"},
 		},
 	}
 	api := httpapi.New(submitter, runs, &fakeWorkflows{}, projects, nil, nil)
@@ -239,18 +239,18 @@ func TestRunRunCommand(t *testing.T) {
 	t.Run("coordinated run submits and returns immediately without polling or attaching", func(t *testing.T) {
 		runs.getCalls = 0
 		output := captureStdout(t, func() {
-			err := runRunCommand(paths, []string{"--project", "collie", "Fix", "the", "bug"})
+			err := runRunCommand(paths, []string{"--project", "lassie", "Fix", "the", "bug"})
 			if err != nil {
 				t.Fatalf("runRunCommand() unexpected error: %v", err)
 			}
 		})
 
-		want := "submitted run run-coord-1 (status queued, project collie)\n"
+		want := "submitted run run-coord-1 (status queued, project lassie)\n"
 		if output != want {
 			t.Errorf("stdout = %q, want %q", output, want)
 		}
-		if submitter.lastProject != "collie" || submitter.lastWorkflow != "" || submitter.lastInput != "Fix the bug" {
-			t.Errorf("submitted (%q, %q, %q), want (collie, \"\", \"Fix the bug\")", submitter.lastProject, submitter.lastWorkflow, submitter.lastInput)
+		if submitter.lastProject != "lassie" || submitter.lastWorkflow != "" || submitter.lastInput != "Fix the bug" {
+			t.Errorf("submitted (%q, %q, %q), want (lassie, \"\", \"Fix the bug\")", submitter.lastProject, submitter.lastWorkflow, submitter.lastInput)
 		}
 		if runs.getCalls != 0 {
 			t.Errorf("GetTaskRun calls = %d, want 0 (no polling for coordinator session)", runs.getCalls)
@@ -259,13 +259,13 @@ func TestRunRunCommand(t *testing.T) {
 
 	t.Run("-w passes the workflow to the submitter", func(t *testing.T) {
 		output := captureStdout(t, func() {
-			err := runRunCommand(paths, []string{"--project", "collie", "-w", "quick-fix", "Fix", "the", "bug"})
+			err := runRunCommand(paths, []string{"--project", "lassie", "-w", "quick-fix", "Fix", "the", "bug"})
 			if err != nil {
 				t.Fatalf("runRunCommand() unexpected error: %v", err)
 			}
 		})
 
-		want := "submitted run run-coord-1 (status queued, project collie)\n"
+		want := "submitted run run-coord-1 (status queued, project lassie)\n"
 		if output != want {
 			t.Errorf("stdout = %q, want %q", output, want)
 		}
@@ -277,7 +277,7 @@ func TestRunRunCommand(t *testing.T) {
 	t.Run("--json outputs the JSON response and returns immediately", func(t *testing.T) {
 		runs.getCalls = 0
 		output := captureStdout(t, func() {
-			err := runRunCommand(paths, []string{"--project", "collie", "--json", "Fix", "the", "bug"})
+			err := runRunCommand(paths, []string{"--project", "lassie", "--json", "Fix", "the", "bug"})
 			if err != nil {
 				t.Fatalf("runRunCommand() unexpected error: %v", err)
 			}
@@ -287,8 +287,8 @@ func TestRunRunCommand(t *testing.T) {
 		if err := json.Unmarshal([]byte(output), &got); err != nil {
 			t.Fatalf("decode JSON output %q: %v", output, err)
 		}
-		if got.ID != "run-coord-1" || got.Status != "queued" || got.Project != "collie" {
-			t.Errorf("JSON run = %+v, want ID=run-coord-1 Status=queued Project=collie", got)
+		if got.ID != "run-coord-1" || got.Status != "queued" || got.Project != "lassie" {
+			t.Errorf("JSON run = %+v, want ID=run-coord-1 Status=queued Project=lassie", got)
 		}
 		if runs.getCalls != 0 {
 			t.Errorf("GetTaskRun calls = %d, want 0", runs.getCalls)
@@ -297,13 +297,13 @@ func TestRunRunCommand(t *testing.T) {
 
 	t.Run("--title passes custom title to the submitter", func(t *testing.T) {
 		output := captureStdout(t, func() {
-			err := runRunCommand(paths, []string{"--project", "collie", "--title", "Fix login bug", "Detailed", "multi-line", "description"})
+			err := runRunCommand(paths, []string{"--project", "lassie", "--title", "Fix login bug", "Detailed", "multi-line", "description"})
 			if err != nil {
 				t.Fatalf("runRunCommand() unexpected error: %v", err)
 			}
 		})
 
-		want := "submitted run run-coord-1 (status queued, project collie)\n"
+		want := "submitted run run-coord-1 (status queued, project lassie)\n"
 		if output != want {
 			t.Errorf("stdout = %q, want %q", output, want)
 		}
@@ -313,7 +313,7 @@ func TestRunRunCommand(t *testing.T) {
 	})
 
 	t.Run("--detach flag is rejected as undefined", func(t *testing.T) {
-		err := runRunCommand(paths, []string{"--project", "collie", "--detach", "Fix", "the", "bug"})
+		err := runRunCommand(paths, []string{"--project", "lassie", "--detach", "Fix", "the", "bug"})
 		if err == nil {
 			t.Fatal("runRunCommand(--detach) error = nil, want undefined flag error")
 		}
@@ -345,7 +345,7 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestRunPsCommand(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "collie.sock")
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatalf("listen on socket: %v", err)
@@ -353,7 +353,7 @@ func TestRunPsCommand(t *testing.T) {
 
 	run1 := domain.TaskRun{
 		ID:       "run-2",
-		Project:  "collie",
+		Project:  "lassie",
 		Status:   domain.RunRunning,
 		Workflow: domain.WorkflowSnapshot{Name: "quick-fix"},
 		Task: domain.Task{
@@ -378,7 +378,7 @@ func TestRunPsCommand(t *testing.T) {
 	projects := domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/project"},
+			"lassie": {Name: "lassie", Path: "/project"},
 		},
 	}
 	api := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
@@ -399,7 +399,7 @@ func TestRunPsCommand(t *testing.T) {
 			}
 		})
 
-		want := "run-2\trunning\tcollie\tquick-fix\tfix-line-one\tFix line one\n" +
+		want := "run-2\trunning\tlassie\tquick-fix\tfix-line-one\tFix line one\n" +
 			"run-1\tqueued\tother\t-\ttriage-task\tTriage task\n"
 		if output != want {
 			t.Errorf("stdout = %q, want %q", output, want)
@@ -421,7 +421,7 @@ func TestRunPsCommand(t *testing.T) {
 
 	t.Run("--json prints raw JSON array", func(t *testing.T) {
 		output := captureStdout(t, func() {
-			if err := runPsCommand(paths, []string{"--project", "collie", "--json"}); err != nil {
+			if err := runPsCommand(paths, []string{"--project", "lassie", "--json"}); err != nil {
 				t.Fatalf("runPsCommand() unexpected error: %v", err)
 			}
 		})
@@ -437,7 +437,7 @@ func TestRunPsCommand(t *testing.T) {
 
 	t.Run("rejects extra positional arguments with usage error", func(t *testing.T) {
 		err := runPsCommand(paths, []string{"unexpected"})
-		if err == nil || err.Error() != "usage: collie ps [--project <name>] [--status <status>] [--json]" {
+		if err == nil || err.Error() != "usage: lassie ps [--project <name>] [--status <status>] [--json]" {
 			t.Fatalf("runPsCommand(unexpected) error = %v, want usage error", err)
 		}
 	})
@@ -450,7 +450,7 @@ func TestRunPsCommand(t *testing.T) {
 			}
 		})
 
-		want := "run run-2\nstatus: running\nproject: collie\nworkflow: quick-fix\ntitle: Fix line one\nslug: fix-line-one\n"
+		want := "run run-2\nstatus: running\nproject: lassie\nworkflow: quick-fix\ntitle: Fix line one\nslug: fix-line-one\n"
 		if output != want {
 			t.Errorf("stdout = %q, want %q", output, want)
 		}
@@ -458,7 +458,7 @@ func TestRunPsCommand(t *testing.T) {
 }
 
 func TestRunCoordinatorReportStepRewindValidation(t *testing.T) {
-	paths := runtimePaths{socket: filepath.Join(t.TempDir(), "collie.sock")}
+	paths := runtimePaths{socket: filepath.Join(t.TempDir(), "lassie.sock")}
 	err := runCoordinatorCommand(paths, []string{
 		"report-step", "--run", "run-1", "--step", "implement",
 		"--status", "succeeded", "--summary", "done", "--rewind-to", "implement",
@@ -504,7 +504,7 @@ func (f *fakeClientCoordinator) Message(ctx context.Context, runID, message stri
 }
 
 func TestRunDeleteCommand(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "collie.sock")
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatalf("listen on socket: %v", err)
@@ -514,7 +514,7 @@ func TestRunDeleteCommand(t *testing.T) {
 	projects := domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/project"},
+			"lassie": {Name: "lassie", Path: "/project"},
 		},
 	}
 	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, coordinator)
@@ -554,17 +554,17 @@ func TestRunDeleteCommand(t *testing.T) {
 	})
 
 	t.Run("rejects missing or extra arguments with usage error", func(t *testing.T) {
-		if err := runDeleteCommand(paths, nil); err == nil || err.Error() != "usage: collie delete <run-id>" {
+		if err := runDeleteCommand(paths, nil); err == nil || err.Error() != "usage: lassie delete <run-id>" {
 			t.Fatalf("runDeleteCommand(nil) error = %v, want usage error", err)
 		}
-		if err := runDeleteCommand(paths, []string{"a", "b"}); err == nil || err.Error() != "usage: collie delete <run-id>" {
+		if err := runDeleteCommand(paths, []string{"a", "b"}); err == nil || err.Error() != "usage: lassie delete <run-id>" {
 			t.Fatalf("runDeleteCommand(a, b) error = %v, want usage error", err)
 		}
 	})
 }
 
 func TestRunMessageCommand(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "collie.sock")
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatalf("listen on socket: %v", err)
@@ -574,7 +574,7 @@ func TestRunMessageCommand(t *testing.T) {
 	projects := domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/project"},
+			"lassie": {Name: "lassie", Path: "/project"},
 		},
 	}
 	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, coordinator)
@@ -614,7 +614,7 @@ func TestRunMessageCommand(t *testing.T) {
 	})
 
 	t.Run("rejects missing or extra arguments with usage error", func(t *testing.T) {
-		if err := runMessageCommand(paths, []string{"run-1"}); err == nil || err.Error() != "usage: collie message <run-id> <message...>" {
+		if err := runMessageCommand(paths, []string{"run-1"}); err == nil || err.Error() != "usage: lassie message <run-id> <message...>" {
 			t.Fatalf("runMessageCommand(run-1) error = %v, want usage error", err)
 		}
 	})
@@ -647,7 +647,7 @@ func TestEmbeddedUIServer(t *testing.T) {
 		if err := os.MkdirAll(projectDir, 0o755); err != nil {
 			t.Fatalf("create project dir: %v", err)
 		}
-		configYAML := fmt.Sprintf("version: 1\nprojects:\n  collie:\n    path: %q\n", projectDir)
+		configYAML := fmt.Sprintf("version: 1\nprojects:\n  lassie:\n    path: %q\n", projectDir)
 		if err := os.WriteFile(paths.configPath, []byte(configYAML), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
@@ -694,8 +694,8 @@ func TestEmbeddedUIServer(t *testing.T) {
 		if got := uiResp.Header.Get("Content-Type"); got != "text/html; charset=utf-8" {
 			t.Errorf("GET / Content-Type = %q, want text/html; charset=utf-8", got)
 		}
-		if !strings.Contains(string(uiBody), "<title>Collie</title>") {
-			t.Errorf("GET / body missing <title>Collie</title>")
+		if !strings.Contains(string(uiBody), "<title>Lassie</title>") {
+			t.Errorf("GET / body missing <title>Lassie</title>")
 		}
 
 		// Verify GET /v1/runs serves JSON over TCP.
@@ -744,7 +744,7 @@ func TestEmbeddedUIServer(t *testing.T) {
 		if err := os.MkdirAll(projectDir, 0o755); err != nil {
 			t.Fatalf("create project dir: %v", err)
 		}
-		configYAML := fmt.Sprintf("version: 1\nprojects:\n  collie:\n    path: %q\n", projectDir)
+		configYAML := fmt.Sprintf("version: 1\nprojects:\n  lassie:\n    path: %q\n", projectDir)
 		if err := os.WriteFile(paths.configPath, []byte(configYAML), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
@@ -794,7 +794,7 @@ func (f *fakeClientReloader) Reload(ctx context.Context) (app.ReloadOutcome, err
 }
 
 func TestRunReloadCommand(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "collie.sock")
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatalf("listen on socket: %v", err)
@@ -803,14 +803,14 @@ func TestRunReloadCommand(t *testing.T) {
 	reloader := &fakeClientReloader{
 		outcome: app.ReloadOutcome{
 			MaxParallelRuns: 3,
-			Projects:        []string{"collie", "website"},
+			Projects:        []string{"lassie", "website"},
 			Workflows:       []string{"quick-fix"},
 		},
 	}
 	projects := domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/project"},
+			"lassie": {Name: "lassie", Path: "/project"},
 		},
 	}
 	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
@@ -867,7 +867,7 @@ func TestRunReloadCommand(t *testing.T) {
 
 	t.Run("rejects positional arguments with usage hint", func(t *testing.T) {
 		err := runReloadCommand(paths, []string{"extra"})
-		if err == nil || err.Error() != "usage: collie reload [--json]" {
+		if err == nil || err.Error() != "usage: lassie reload [--json]" {
 			t.Fatalf("runReloadCommand(extra) error = %v, want usage error", err)
 		}
 	})

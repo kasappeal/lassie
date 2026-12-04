@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // RunStatusPayload events carry one structured fact about a run.
@@ -129,7 +129,7 @@ type CoordinatorService struct {
 	Tabs StepTabCloser
 
 	// Git and Worktrees clean up a deleted run's worktree directory and
-	// collie/<runID> branch when configured.
+	// lassie/<runID> branch when configured.
 	Git       Git
 	Worktrees string
 
@@ -398,7 +398,7 @@ func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, promp
 		return StepStart{}, err
 	}
 
-	// Command steps are deterministic: Collie executes and settles them
+	// Command steps are deterministic: Lassie executes and settles them
 	// itself — no worker, no briefing, no coordinator judgment.
 	if definition := s.commandDefinition(run, stepID); definition != nil {
 		if s.commander == nil {

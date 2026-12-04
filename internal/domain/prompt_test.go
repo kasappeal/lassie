@@ -9,7 +9,7 @@ import (
 func TestRenderPrompt(t *testing.T) {
 	context := PromptContext{
 		TaskInput:   "Fix the validation error",
-		ProjectName: "collie",
+		ProjectName: "lassie",
 		StepSummaries: map[string]string{
 			"plan": "the plan is to validate first",
 		},
@@ -23,7 +23,7 @@ func TestRenderPrompt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RenderPrompt() unexpected error: %v", err)
 		}
-		want := "Task: Fix the validation error\nProject: collie\nPlan: the plan is to validate first"
+		want := "Task: Fix the validation error\nProject: lassie\nPlan: the plan is to validate first"
 		if rendered != want {
 			t.Errorf("rendered = %q, want %q", rendered, want)
 		}

@@ -1,4 +1,4 @@
-// Package domain contains Collie's core concepts and lifecycle rules.
+// Package domain contains Lassie's core concepts and lifecycle rules.
 package domain
 
 import (

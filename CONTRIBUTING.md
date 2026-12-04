@@ -1,8 +1,8 @@
-# Contributing to Collie
+# Contributing to Lassie
 
 ## Development setup
 
-Collie uses Go; the required version is in `go.mod`. No other toolchain dependencies:
+Lassie uses Go; the required version is in `go.mod`. No other toolchain dependencies:
 
 ```bash
 go test ./...
@@ -12,7 +12,7 @@ Keep changes small and limited to the current task. Run the relevant tests and e
 
 ## Architecture
 
-- `cmd/collie` is the executable and composition root.
+- `cmd/lassie` is the executable and composition root.
 - `internal/domain` contains core entities and lifecycle rules. It must not depend on adapters or external libraries.
 - `internal/app` contains use cases, scheduling, and ports.
 - `internal/adapters` contains inbound and outbound infrastructure implementations.

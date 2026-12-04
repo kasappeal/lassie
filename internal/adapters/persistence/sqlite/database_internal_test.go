@@ -12,7 +12,7 @@ import (
 // skipping schema changes.
 func TestMigrateRejectsModifiedMigration(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "collie.db"))
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
 	}
