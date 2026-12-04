@@ -767,6 +767,69 @@ assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
 			}
 		})
 
+		t.Run("run card step graph stays on one horizontally scrollable row with edge fades inside .card-foot", func(t *testing.T) {
+			// Regression: .step-dots used flex-wrap: wrap, so runs with many steps
+			// broke the step graph onto a second line inside the run card.
+			stepDotsStart := strings.Index(body, ".step-dots {")
+			if stepDotsStart < 0 {
+				t.Fatalf("expected .step-dots CSS rule in ui.html")
+			}
+			stepDotsEnd := strings.Index(body[stepDotsStart:], "}")
+			if stepDotsEnd < 0 {
+				t.Fatalf("expected closing brace for .step-dots CSS rule in ui.html")
+			}
+			stepDotsCSS := body[stepDotsStart : stepDotsStart+stepDotsEnd]
+
+			if strings.Contains(stepDotsCSS, "flex-wrap: wrap") {
+				t.Errorf("expected .step-dots to drop flex-wrap: wrap (root cause of the step graph wrapping onto a second line in the run card), got: %q", stepDotsCSS)
+			}
+			for _, want := range []string{
+				"flex-wrap: nowrap;",
+				"overflow-x: auto;",
+				"mask-image:",
+			} {
+				if !strings.Contains(stepDotsCSS, want) {
+					t.Errorf("expected .step-dots CSS rule to declare %q (single scrollable row with edge fades) in ui.html, got: %q", want, stepDotsCSS)
+				}
+			}
+
+			if !strings.Contains(body, `querySelectorAll(".step-dots")`) {
+				t.Errorf("expected JS wiring that toggles .step-dots edge fades based on scroll position (fades shown only when scrollable) in ui.html")
+			}
+
+			// Regression: renderBoardView rewrites boardEl.innerHTML on every
+			// relative-time bucket / selection change, which recreated every
+			// .step-dots at scrollLeft=0. The horizontal scroll offset must be
+			// captured before the rewrite and restored afterwards.
+			renderBoardSrc, err := extractJSFunction(body, "renderBoardView")
+			if err != nil {
+				t.Fatalf("extract renderBoardView: %v", err)
+			}
+			const stepDotsSelector = `querySelectorAll(".kcard[data-run-id] .step-dots")`
+			if got := strings.Count(renderBoardSrc, stepDotsSelector); got < 2 {
+				t.Fatalf("expected renderBoardView to both capture and restore .step-dots scroll offsets (selector %q, found %d occurrences)", stepDotsSelector, got)
+			}
+			captureIdx := strings.Index(renderBoardSrc, stepDotsSelector)
+			innerHTMLIdx := strings.Index(renderBoardSrc, "boardEl.innerHTML")
+			fadesIdx := strings.Index(renderBoardSrc, "syncStepDotsFades(boardEl)")
+			restoreIdx := strings.LastIndex(renderBoardSrc, stepDotsSelector)
+			if innerHTMLIdx < 0 || fadesIdx < 0 {
+				t.Fatalf("expected boardEl.innerHTML assignment and syncStepDotsFades(boardEl) call in renderBoardView")
+			}
+			if !(captureIdx < innerHTMLIdx && fadesIdx < restoreIdx) {
+				t.Errorf("expected .step-dots scroll offsets captured before boardEl.innerHTML and restored after syncStepDotsFades (capture=%d innerHTML=%d fades=%d restore=%d)", captureIdx, innerHTMLIdx, fadesIdx, restoreIdx)
+			}
+			for _, want := range []string{
+				"stepScrolls[card.dataset.runId] =",
+				"const saved = stepScrolls[card.dataset.runId]",
+				"Math.min(saved, maxScroll)",
+			} {
+				if !strings.Contains(renderBoardSrc, want) {
+					t.Errorf("expected renderBoardView to preserve .step-dots scrollLeft per run card (missing %q)", want)
+				}
+			}
+		})
+
 		t.Run("handleNewRunInputKeydown and handleWaitingAnswerKeydown use Enter for newline and Ctrl+Enter/Cmd+Enter to submit", func(t *testing.T) {
 			var fnSources []string
 			for _, fnName := range []string{
