@@ -3,13 +3,17 @@
 {{- $start := printf "%s#quick-start" $intro.RelPermalink -}}
 {{- $config := site.GetPage "/docs/configuration" -}}
 {{- $cli := site.GetPage "/docs/cli" -}}
-{{- $repo := "https://github.com/kasappeal/Collie" -}}
+{{- $repo := "https://github.com/kasappeal/lassie" -}}
 
 <main id="content" class="lp">
 
   {{/* Hero */}}
   <section class="lp-hero lp-wrap">
     <div class="lp-hero-copy">
+      <picture class="lp-hero-logo">
+        <source media="(prefers-color-scheme: dark)" srcset="{{ "branding/lassie-logo-negative.svg" | relURL }}">
+        <img src="{{ "branding/lassie-logo.svg" | relURL }}" alt="Lassie" width="240" height="84">
+      </picture>
       <h1>Give your coding agents a manager.</h1>
       <p class="lp-lead">Describe a task. A coordinator agent picks your workflow, briefs workers in isolated git worktrees, and verifies their work.</p>
       <div class="lp-ctas">
@@ -21,21 +25,21 @@
       </div>
     </div>
     <div class="lp-hero-code lp-code">
-      {{- $hero := `# start Collie (and the web UI on :8765)
-collie up -d
+      {{- $hero := `# start Lassie (and the web UI on :8765)
+lassie up -d
 
 # hand a task to the manager; it returns right away
-collie run "Fix the off-by-one in the pagination"
+lassie run "Fix the off-by-one in the pagination"
 
 # watch, or step into the session when you want
-collie attach <run-id>` -}}
+lassie attach <run-id>` -}}
       {{ transform.Highlight $hero "sh" "" }}
     </div>
   </section>
 
-  {{/* What happens after collie run */}}
+  {{/* What happens after lassie run */}}
   <section class="lp-flow lp-wrap lp-reveal">
-    <h2>What happens after <code>collie run</code></h2>
+    <h2>What happens after <code>lassie run</code></h2>
     <ol class="lp-flow-steps">
       <li>
         <h3>Triage</h3>
@@ -51,20 +55,20 @@ collie attach <run-id>` -}}
       </li>
       <li>
         <h3>Report</h3>
-        <p>Collie writes every outcome to the ledger. Integrating the result stays your call.</p>
+        <p>Lassie writes every outcome to the ledger. Integrating the result stays your call.</p>
       </li>
     </ol>
-    <p class="lp-flow-note">Blocked, or needs a decision? The run waits for you, and <code>collie answer</code> resumes it.</p>
+    <p class="lp-flow-note">Blocked, or needs a decision? The run waits for you, and <code>lassie answer</code> resumes it.</p>
   </section>
 
   {{/* Why */}}
   <section class="lp-why lp-wrap lp-reveal">
     <h2>Brilliant workers. Terrible employees.</h2>
-    <p class="lp-section-lead">Coding agents forget the plan, skip verification, and never file a report. Collie gives them an employer.</p>
+    <p class="lp-section-lead">Coding agents forget the plan, skip verification, and never file a report. Lassie gives them an employer.</p>
     <div class="lp-bento">
       <article class="lp-cell lp-cell-accent lp-span-4">
         <h3>Keep the agents you already use</h3>
-        <p>Collie drives agents through an executor port. Today that is <a href="https://herdr.dev" target="_blank" rel="noopener">Herdr</a> with <a href="https://github.com/badlogic/pi-mono" target="_blank" rel="noopener">pi</a>, and the port is the seam for other environments.</p>
+        <p>Lassie drives agents through an executor port. Today that is <a href="https://herdr.dev" target="_blank" rel="noopener">Herdr</a> with <a href="https://github.com/badlogic/pi-mono" target="_blank" rel="noopener">pi</a>, and the port is the seam for other environments.</p>
       </article>
       <article class="lp-cell lp-span-2">
         <h3>Your checkout stays clean</h3>
@@ -73,7 +77,7 @@ collie attach <run-id>` -}}
       <article class="lp-cell lp-span-3">
         <h3>A ledger that never lies</h3>
         <p>Every decision, spawn, report, and answer is an event in an append-only history.</p>
-        <div class="lp-code lp-code-sm">{{ transform.Highlight "collie events <run-id>" "sh" "" }}</div>
+        <div class="lp-code lp-code-sm">{{ transform.Highlight "lassie events <run-id>" "sh" "" }}</div>
       </article>
       <article class="lp-cell lp-span-3">
         <h3>Judgment where it belongs</h3>
@@ -82,8 +86,8 @@ collie attach <run-id>` -}}
       <article class="lp-cell lp-span-6">
         <h3>You step in only when needed</h3>
         <p>Attach to any session from your terminal, or reply to a waiting run and it carries on.</p>
-        <div class="lp-code lp-code-sm">{{ transform.Highlight `collie attach <run-id> --takeover
-collie answer <run-id> "Keep the old API, add a new endpoint"` "sh" "" }}</div>
+        <div class="lp-code lp-code-sm">{{ transform.Highlight `lassie attach <run-id> --takeover
+lassie answer <run-id> "Keep the old API, add a new endpoint"` "sh" "" }}</div>
       </article>
     </div>
   </section>
@@ -99,7 +103,7 @@ collie answer <run-id> "Keep the old API, add a new endpoint"` "sh" "" }}</div>
       </a>
     </div>
     <div class="lp-code">
-      {{- $wf := `# ~/.config/collie/workflows/fix-and-test.yaml
+      {{- $wf := `# ~/.config/lassie/workflows/fix-and-test.yaml
 version: 1
 name: fix-and-test
 description: 'Fix a small bug and prove it with the test suite.'
@@ -131,12 +135,12 @@ steps:
     <ol class="lp-start-steps">
       <li>
         <h3>Install</h3>
-        <div class="lp-code">{{ transform.Highlight `git clone https://github.com/kasappeal/Collie.git
-cd Collie && make install   # builds ~/.local/bin/collie` "sh" "" }}</div>
+        <div class="lp-code">{{ transform.Highlight `git clone https://github.com/kasappeal/lassie.git
+cd lassie && make install   # builds ~/.local/bin/lassie` "sh" "" }}</div>
       </li>
       <li>
         <h3>Register a project</h3>
-        <div class="lp-code">{{ transform.Highlight `# ~/.config/collie/config.yaml
+        <div class="lp-code">{{ transform.Highlight `# ~/.config/lassie/config.yaml
 version: 1
 limits:
   max_parallel_runs: 2
@@ -150,9 +154,9 @@ projects:
       </li>
       <li>
         <h3>Hand off a task</h3>
-        <div class="lp-code">{{ transform.Highlight `collie up -d
+        <div class="lp-code">{{ transform.Highlight `lassie up -d
 cd ~/Projects/my-project
-collie run "Fix the off-by-one in the pagination"` "sh" "" }}</div>
+lassie run "Fix the off-by-one in the pagination"` "sh" "" }}</div>
       </li>
     </ol>
     <a class="lp-link" href="{{ $start }}">Full quick start, with your first workflow
@@ -163,7 +167,7 @@ collie run "Fix the off-by-one in the pagination"` "sh" "" }}</div>
   {{/* Status */}}
   <section class="lp-status lp-wrap lp-reveal">
     <h2>Young, local-first, and honest about it.</h2>
-    <p>Collie is single-user and runs on your machine. It already ships real changes on real projects, including its own. Expect rough edges.</p>
+    <p>Lassie is single-user and runs on your machine. It already ships real changes on real projects, including its own. Expect rough edges.</p>
     <div class="lp-ctas">
       <a class="lp-btn lp-btn-primary" href="{{ $start }}">Get started</a>
       <a class="lp-btn lp-btn-ghost" href="{{ $cli.RelPermalink }}">CLI reference</a>

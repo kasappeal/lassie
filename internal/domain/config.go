@@ -54,7 +54,7 @@ type CoordinatorDefaults struct {
 }
 
 // Coordinator is a named manager persona. A project references one by ID;
-// an empty project reference means Collie's built-in default persona, which
+// an empty project reference means Lassie's built-in default persona, which
 // has no entry in the registry.
 // MaxDeaths is how many consecutively dead coordinators a run tolerates
 // before the run waits for the user.

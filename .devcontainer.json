@@ -1,5 +1,5 @@
 {
-  "name": "collie-dev",
+  "name": "lassie-dev",
   "image": "golang:1.27.4-trixie",
   "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
   "workspaceFolder": "${localWorkspaceFolder}",

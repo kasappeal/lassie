@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
-	"github.com/kasappeal/Collie/internal/prompts"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
+	"github.com/kasappeal/lassie/internal/prompts"
 )
 
 var _ app.RunExecutor = Executor{}
@@ -25,7 +25,7 @@ var _ app.StepTabCloser = Executor{}
 
 // Executor runs task runs through pi sessions inside Herdr tabs. Every run
 // spawns a coordinator session and supervises it while the coordinator drives
-// through Collie's API.
+// through Lassie's API.
 type Executor struct {
 	client       Client
 	repos        app.TaskRunRepository
@@ -167,12 +167,12 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	// line, where a leading `;` is a syntax error that eats the whole
 	// buffer and leaves the wait waiting forever.
 	command := strings.TrimSpace(rendered)
-	if script := env["COLLIE_STEP_SCRIPT"]; script != "" {
+	if script := env["LASSIE_STEP_SCRIPT"]; script != "" {
 		// The step script launches command steps too, so they run wherever
 		// the project's agent sessions run.
 		command = shellQuote(script) + " /bin/bash -c " + shellQuote(command)
 	}
-	submission := command + "; printf '\nCOLLIE-EXIT:%s\n' \"$?\""
+	submission := command + "; printf '\nLASSIE-EXIT:%s\n' \"$?\""
 	if err := e.client.RunPaneCommand(commandTimeoutCtx, paneID, submission); err != nil {
 		return 0, "", fmt.Errorf("submit command for step %q: %w", definition.ID, err)
 	}
@@ -327,7 +327,7 @@ func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string
 }
 
 // coordinatorFor resolves the persona and replacement budget of a run's
-// coordinator: the referenced registry entry, or Collie's built-in default.
+// coordinator: the referenced registry entry, or Lassie's built-in default.
 func (e Executor) coordinatorFor(run domain.TaskRun) (string, int, error) {
 	cfg := e.configForRun(run.ID)
 	project, ok := cfg.Projects[run.Project]
@@ -364,9 +364,9 @@ func coordinatorAgentName(runID string, attempt int) string {
 		if len(digits) > 20 {
 			digits = digits[:20]
 		}
-		return "collie-" + digits + fmt.Sprintf("-a%d", attempt)
+		return "lassie-" + digits + fmt.Sprintf("-a%d", attempt)
 	}
-	return "collie-" + digits
+	return "lassie-" + digits
 }
 
 // stepAgentName derives the Herdr agent name for one step's worker; rewound
@@ -391,13 +391,13 @@ func stepAgentName(runID, stepID string, attempts int) string {
 		}
 	}, stepID)
 	suffix = strings.Trim(suffix, "-")
-	for len(suffix) > 0 && len("collie-"+digits+"-"+suffix+attemptSuffix) > 32 {
+	for len(suffix) > 0 && len("lassie-"+digits+"-"+suffix+attemptSuffix) > 32 {
 		suffix = suffix[:len(suffix)-1]
 	}
-	for len(digits) > 0 && len("collie-"+digits+"-"+suffix+attemptSuffix) > 32 {
+	for len(digits) > 0 && len("lassie-"+digits+"-"+suffix+attemptSuffix) > 32 {
 		digits = digits[:len(digits)-1]
 	}
-	return "collie-" + digits + "-" + suffix + attemptSuffix
+	return "lassie-" + digits + "-" + suffix + attemptSuffix
 }
 
 func stepAttemptsFor(run domain.TaskRun, stepID string) int {
@@ -410,7 +410,7 @@ func stepAttemptsFor(run domain.TaskRun, stepID string) int {
 }
 
 // coordinateRun spawns the run's coordinator and supervises it: the
-// coordinator drives through Collie's API while this goroutine watches its
+// coordinator drives through Lassie's API while this goroutine watches its
 // session. A coordinator that dies or stops early is replaced, briefed from
 // the event history; past the budget the run waits for its user. There is no
 // per-turn timer: a coordinator turn spans the whole run, and the state
@@ -485,7 +485,7 @@ func (e Executor) ensureCoordinatorPane(ctx context.Context, run domain.TaskRun,
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
 	}
-	if env["COLLIE_STEP_SCRIPT"] == "" {
+	if env["LASSIE_STEP_SCRIPT"] == "" {
 		if created && workspace.RootTab != "" {
 			if err := e.client.RenameTab(ctx, workspace.RootTab, "coordinator"); err != nil {
 				return Workspace{}, "", fmt.Errorf("rename the coordinator tab: %w", err)
@@ -500,7 +500,7 @@ func (e Executor) ensureCoordinatorPane(ctx context.Context, run domain.TaskRun,
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
 	}
-	if env["COLLIE_STEP_SCRIPT"] != "" && created && workspace.RootTab != "" {
+	if env["LASSIE_STEP_SCRIPT"] != "" && created && workspace.RootTab != "" {
 		_ = e.client.CloseTab(ctx, workspace.RootTab)
 	}
 	return workspace, paneID, nil
@@ -553,7 +553,7 @@ func (e Executor) runPane(ctx context.Context, run domain.TaskRun, cwd, label st
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
 	}
-	if env["COLLIE_STEP_SCRIPT"] == "" && created && workspace.RootTab != "" {
+	if env["LASSIE_STEP_SCRIPT"] == "" && created && workspace.RootTab != "" {
 		if err := e.client.RenameTab(ctx, workspace.RootTab, label); err != nil {
 			return Workspace{}, "", fmt.Errorf("rename the first tab of run %q: %w", run.ID, err)
 		}
@@ -563,7 +563,7 @@ func (e Executor) runPane(ctx context.Context, run domain.TaskRun, cwd, label st
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("create the tab of run %q: %w", run.ID, err)
 	}
-	if env["COLLIE_STEP_SCRIPT"] != "" && created && workspace.RootTab != "" {
+	if env["LASSIE_STEP_SCRIPT"] != "" && created && workspace.RootTab != "" {
 		_ = e.client.CloseTab(ctx, workspace.RootTab)
 	}
 	return workspace, paneID, nil
@@ -594,19 +594,19 @@ func (e Executor) CloseRunWorkspace(ctx context.Context, run domain.TaskRun) err
 // coordinatorEnv is the environment every coordinator session needs.
 func (e Executor) coordinatorEnv(run domain.TaskRun, runDir string) (map[string]string, error) {
 	env := map[string]string{
-		"COLLIE_RUN_ID": run.ID,
-		"COLLIE_SOCKET": e.socket,
-		"COLLIE_BIN":    e.binaryPath,
+		"LASSIE_RUN_ID": run.ID,
+		"LASSIE_SOCKET": e.socket,
+		"LASSIE_BIN":    e.binaryPath,
 	}
 	return e.withStepScriptEnv(run, runDir, "coordinator", "", env)
 }
 
 func (e Executor) workerEnv(run domain.TaskRun, runDir, stepID string) (map[string]string, error) {
 	env := map[string]string{
-		"COLLIE_RUN_ID": run.ID,
+		"LASSIE_RUN_ID": run.ID,
 	}
 	if stepID != "" {
-		env["COLLIE_STEP_ID"] = stepID
+		env["LASSIE_STEP_ID"] = stepID
 	}
 	return e.withStepScriptEnv(run, runDir, "worker", stepID, env)
 }
@@ -616,13 +616,13 @@ func (e Executor) withStepScriptEnv(run domain.TaskRun, runDir, role, stepID str
 	if !ok || project.StepScript == "" {
 		return env, nil
 	}
-	env["COLLIE_ROLE"] = role
-	env["COLLIE_PROJECT"] = run.Project
-	env["COLLIE_PROJECT_PATH"] = project.Path
-	env["COLLIE_RUN_DIR"] = runDir
-	env["COLLIE_STEP_SCRIPT"] = project.StepScript
+	env["LASSIE_ROLE"] = role
+	env["LASSIE_PROJECT"] = run.Project
+	env["LASSIE_PROJECT_PATH"] = project.Path
+	env["LASSIE_RUN_DIR"] = runDir
+	env["LASSIE_STEP_SCRIPT"] = project.StepScript
 	if stepID != "" {
-		env["COLLIE_STEP_ID"] = stepID
+		env["LASSIE_STEP_ID"] = stepID
 	}
 	return env, nil
 }

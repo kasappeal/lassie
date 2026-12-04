@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func TestRunSchedulerProcessQueued(t *testing.T) {
@@ -194,7 +194,7 @@ func TestRunSchedulerProcessQueued(t *testing.T) {
 		if err := json.Unmarshal(events[len(events)-1].Data, &payload); err != nil {
 			t.Fatalf("decode run_needs_user payload: %v", err)
 		}
-		if events[len(events)-1].Type != "run_needs_user" || payload.AgentName != "collie-run-wait" {
+		if events[len(events)-1].Type != "run_needs_user" || payload.AgentName != "lassie-run-wait" {
 			t.Errorf("last event = %q payload %+v, want run_needs_user naming the agent", events[len(events)-1].Type, payload)
 		}
 	})
@@ -357,15 +357,15 @@ func TestRunSchedulerLifecycleHooks(t *testing.T) {
 			"demo": {
 				Name:           "demo",
 				Path:           "/demo-path",
-				SetupScript:    "/demo-path/.collie/setup.sh",
-				TeardownScript: "/demo-path/.collie/teardown.sh",
+				SetupScript:    "/demo-path/.lassie/setup.sh",
+				TeardownScript: "/demo-path/.lassie/teardown.sh",
 			},
 		},
 	}
 
 	t.Run("runs setup before execution and teardown on succeeded", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("Open() error: %v", err)
 		}
@@ -388,20 +388,20 @@ func TestRunSchedulerLifecycleHooks(t *testing.T) {
 		if len(calls) != 2 {
 			t.Fatalf("len(hook calls) = %d, want 2: %+v", len(calls), calls)
 		}
-		if calls[0].scriptPath != "/demo-path/.collie/setup.sh" || calls[0].workDir != wantDir {
+		if calls[0].scriptPath != "/demo-path/.lassie/setup.sh" || calls[0].workDir != wantDir {
 			t.Errorf("setup call = %+v, want setup.sh in %q", calls[0], wantDir)
 		}
 		if calls[0].env.RunID != "run-ok" || calls[0].env.Project != "demo" || calls[0].env.ProjectPath != "/demo-path" || calls[0].env.RunDir != wantDir {
 			t.Errorf("setup env = %+v", calls[0].env)
 		}
-		if calls[1].scriptPath != "/demo-path/.collie/teardown.sh" || calls[1].workDir != wantDir {
+		if calls[1].scriptPath != "/demo-path/.lassie/teardown.sh" || calls[1].workDir != wantDir {
 			t.Errorf("teardown call = %+v, want teardown.sh in %q", calls[1], wantDir)
 		}
 	})
 
 	t.Run("does not run teardown when run enters waiting_for_user", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("Open() error: %v", err)
 		}
@@ -420,14 +420,14 @@ func TestRunSchedulerLifecycleHooks(t *testing.T) {
 		scheduler.Wait()
 
 		calls := hooks.recorded()
-		if len(calls) != 1 || calls[0].scriptPath != "/demo-path/.collie/setup.sh" {
+		if len(calls) != 1 || calls[0].scriptPath != "/demo-path/.lassie/setup.sh" {
 			t.Fatalf("hook calls on waiting_for_user = %+v, want only setup_script", calls)
 		}
 	})
 
 	t.Run("setup failure fails the run and skips execution", func(t *testing.T) {
 		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
 			t.Fatalf("Open() error: %v", err)
 		}
@@ -438,7 +438,7 @@ func TestRunSchedulerLifecycleHooks(t *testing.T) {
 
 		hooks := &fakeHookRunner{
 			failFor: map[string]error{
-				"/demo-path/.collie/setup.sh": errors.New("container daemon offline"),
+				"/demo-path/.lassie/setup.sh": errors.New("container daemon offline"),
 			},
 		}
 		executor := &gateExecutor{}
@@ -461,7 +461,7 @@ func TestRunSchedulerLifecycleHooks(t *testing.T) {
 			t.Errorf("run status = %q, want failed", stored.Status)
 		}
 		calls := hooks.recorded()
-		if len(calls) != 2 || calls[1].scriptPath != "/demo-path/.collie/teardown.sh" {
+		if len(calls) != 2 || calls[1].scriptPath != "/demo-path/.lassie/teardown.sh" {
 			t.Errorf("hook calls = %+v, want setup followed by teardown cleanup", calls)
 		}
 	})
@@ -497,7 +497,7 @@ func (e *gateExecutor) Execute(ctx context.Context, run domain.TaskRun, runDir s
 	if strings.Contains(run.Task.Input, "wait") {
 		return app.ExecutionOutcome{NeedsUser: &app.NeedsUser{
 			Reason:    "agent blocked",
-			AgentName: "collie-" + run.ID,
+			AgentName: "lassie-" + run.ID,
 		}}, nil
 	}
 

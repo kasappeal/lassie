@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/adapters/executor/herdr"
+	"github.com/kasappeal/lassie/internal/adapters/executor/herdr"
 )
 
 func TestFindOrCreateWorkspace(t *testing.T) {
@@ -16,12 +16,12 @@ func TestFindOrCreateWorkspace(t *testing.T) {
 
 	t.Run("returns an existing workspace without creating one", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w33","label":"Collie"},{"workspace_id":"w4A","label":"collie"}]}}`},
+			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w33","label":"Lassie"},{"workspace_id":"w4A","label":"lassie"}]}}`},
 			{output: `{"id":"cli:tab:list","result":{"type":"tab_list","tabs":[{"tab_id":"w4A:t7","number":1},{"tab_id":"w4A:t3","number":2}]}}`},
 			{output: `{"id":"cli:pane:list","result":{"type":"pane_list","panes":[{"pane_id":"w4A:p1","tab_id":"w4A:t7"},{"pane_id":"w4A:p2","tab_id":"w4A:t3"}]}}`},
 		}}
 
-		workspace, created, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie", "/project")
+		workspace, created, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "lassie", "/project")
 		if err != nil {
 			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
 		}
@@ -35,11 +35,11 @@ func TestFindOrCreateWorkspace(t *testing.T) {
 
 	t.Run("creates a workspace when the label is unused", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w33","label":"Collie"}]}}`},
-			{output: `{"id":"cli:workspace:create","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"collie"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w33","label":"Lassie"}]}}`},
+			{output: `{"id":"cli:workspace:create","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"lassie"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
 		}}
 
-		workspace, created, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie", "/project")
+		workspace, created, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "lassie", "/project")
 		if err != nil {
 			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
 		}
@@ -51,18 +51,18 @@ func TestFindOrCreateWorkspace(t *testing.T) {
 		}
 
 		create := runner.calls[1]
-		if strings.Join(create.args, " ") != "workspace create --label collie --cwd /project" {
+		if strings.Join(create.args, " ") != "workspace create --label lassie --cwd /project" {
 			t.Errorf("create args = %v", create.args)
 		}
 	})
 
 	t.Run("returns an empty root pane when the first tab was closed", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w4A","label":"collie"}]}}`},
+			{output: `{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w4A","label":"lassie"}]}}`},
 			{output: `{"id":"cli:tab:list","result":{"type":"tab_list","tabs":[{"tab_id":"w4A:t2","number":2}]}}`},
 		}}
 
-		workspace, _, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "collie", "/project")
+		workspace, _, err := herdr.NewClient(runner).FindOrCreateWorkspace(ctx, "lassie", "/project")
 		if err != nil {
 			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
 		}
@@ -195,7 +195,7 @@ func TestCreateTab(t *testing.T) {
 	}}}
 
 	paneID, err := herdr.NewClient(runner).CreateTab(ctx, "w5B", "/worktree", "🐶 Fix validation", map[string]string{
-		"COLLIE_RESULT_PATH": "/artifacts/run-1/result.json",
+		"LASSIE_RESULT_PATH": "/artifacts/run-1/result.json",
 	})
 	if err != nil {
 		t.Fatalf("CreateTab() unexpected error: %v", err)
@@ -209,7 +209,7 @@ func TestCreateTab(t *testing.T) {
 	}
 	wantArgs := []string{
 		"tab", "create", "--workspace", "w5B", "--cwd", "/worktree", "--label", "🐶 Fix validation",
-		"--no-focus", "--env", "COLLIE_RESULT_PATH=/artifacts/run-1/result.json",
+		"--no-focus", "--env", "LASSIE_RESULT_PATH=/artifacts/run-1/result.json",
 	}
 	if strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
 		t.Errorf("args = %v, want %v", runner.calls[0].args, wantArgs)
@@ -223,21 +223,21 @@ func TestStartAgent(t *testing.T) {
 		{output: `{"id":"cli:agent:start","result":{"type":"agent_result","status":"ready"}}`},
 	}}
 
-	if err := herdr.NewClient(runner).StartAgent(ctx, "collie-run-1", "w5B:t1", nil); err != nil {
+	if err := herdr.NewClient(runner).StartAgent(ctx, "lassie-run-1", "w5B:t1", nil); err != nil {
 		t.Fatalf("StartAgent() unexpected error: %v", err)
 	}
-	wantArgs := []string{"agent", "start", "collie-run-1", "--kind", "pi", "--pane", "w5B:t1"}
+	wantArgs := []string{"agent", "start", "lassie-run-1", "--kind", "pi", "--pane", "w5B:t1"}
 	if strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
 		t.Errorf("args = %v, want %v", runner.calls[0].args, wantArgs)
 	}
 
 	// Launch args travel after `--`, unchanged, in the harness's own flag
 	// language.
-	if err := herdr.NewClient(runner).StartAgent(ctx, "collie-run-2", "w5B:t2",
+	if err := herdr.NewClient(runner).StartAgent(ctx, "lassie-run-2", "w5B:t2",
 		[]string{"--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}); err != nil {
 		t.Fatalf("StartAgent() with launch args: %v", err)
 	}
-	wantArgs = []string{"agent", "start", "collie-run-2", "--kind", "pi", "--pane", "w5B:t2",
+	wantArgs = []string{"agent", "start", "lassie-run-2", "--kind", "pi", "--pane", "w5B:t2",
 		"--", "--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}
 	if strings.Join(runner.calls[1].args, " ") != strings.Join(wantArgs, " ") {
 		t.Errorf("args = %v, want %v", runner.calls[1].args, wantArgs)
@@ -251,7 +251,7 @@ func TestPrompt(t *testing.T) {
 	}}}
 
 	state, err := herdr.NewClient(runner).Prompt(
-		ctx, "collie-run-1", "Fix {{ task.input }}", "done", "blocked",
+		ctx, "lassie-run-1", "Fix {{ task.input }}", "done", "blocked",
 	)
 	if err != nil {
 		t.Fatalf("Prompt() unexpected error: %v", err)
@@ -261,7 +261,7 @@ func TestPrompt(t *testing.T) {
 	}
 
 	wantArgs := []string{
-		"agent", "prompt", "collie-run-1", "Fix {{ task.input }}",
+		"agent", "prompt", "lassie-run-1", "Fix {{ task.input }}",
 		"--wait", "--until", "done", "--until", "blocked",
 	}
 	if strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
@@ -270,8 +270,8 @@ func TestPrompt(t *testing.T) {
 }
 
 func TestAttach(t *testing.T) {
-	want := []string{"herdr", "agent", "attach", "collie-run-1"}
-	if got := herdr.Attach("collie-run-1"); strings.Join(got, " ") != strings.Join(want, " ") {
+	want := []string{"herdr", "agent", "attach", "lassie-run-1"}
+	if got := herdr.Attach("lassie-run-1"); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("Attach() = %v, want %v", got, want)
 	}
 }
@@ -319,7 +319,7 @@ func TestStartAgentThrough(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
 		}}
-		err := herdr.NewClient(runner).StartAgentThrough(ctx, "collie-a", "w1:p1", "/my scripts/step.sh", []string{"--model", "it's/m"}, time.Second)
+		err := herdr.NewClient(runner).StartAgentThrough(ctx, "lassie-a", "w1:p1", "/my scripts/step.sh", []string{"--model", "it's/m"}, time.Second)
 		if err != nil {
 			t.Fatalf("StartAgentThrough() unexpected error: %v", err)
 		}
@@ -327,7 +327,7 @@ func TestStartAgentThrough(t *testing.T) {
 		if !strings.HasPrefix(cmd, `'/my scripts/step.sh' '`) || !strings.HasSuffix(cmd, `pi' '--model' 'it'\''s/m'`) {
 			t.Errorf("launch command = %q, want every word single-quoted", cmd)
 		}
-		if got := strings.Join(runner.calls[2].args, " "); got != "agent rename w1:p1 collie-a" {
+		if got := strings.Join(runner.calls[2].args, " "); got != "agent rename w1:p1 lassie-a" {
 			t.Errorf("rename call = %q", got)
 		}
 	})
@@ -337,7 +337,7 @@ func TestStartAgentThrough(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"pane_result"}}`},
 			{err: errors.New("agent_not_found")},
 		}}
-		err := herdr.NewClient(runner).StartAgentThrough(ctx, "collie-a", "w1:p1", "/step.sh", nil, time.Millisecond)
+		err := herdr.NewClient(runner).StartAgentThrough(ctx, "lassie-a", "w1:p1", "/step.sh", nil, time.Millisecond)
 		if err == nil || !strings.Contains(err.Error(), "did not become ready") {
 			t.Fatalf("StartAgentThrough() error = %v, want a readiness timeout", err)
 		}

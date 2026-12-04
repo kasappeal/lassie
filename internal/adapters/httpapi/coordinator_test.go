@@ -11,17 +11,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kasappeal/Collie/internal/adapters/httpapi"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/adapters/httpapi"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
-// testProjects mirrors the server_test config: one collie project.
+// testProjects mirrors the server_test config: one lassie project.
 func testProjects() domain.Config {
 	return domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/home/kas/Projects/Collie"},
+			"lassie": {Name: "lassie", Path: "/home/kas/Projects/Lassie"},
 		},
 	}
 }
@@ -139,7 +139,7 @@ func TestCoordinatorEndpoints(t *testing.T) {
 	})
 
 	t.Run("step start returns the session and carries the prompt", func(t *testing.T) {
-		coordinator.startSession = app.StepSession{AgentName: "collie-run1", WorkspaceID: "w1"}
+		coordinator.startSession = app.StepSession{AgentName: "lassie-run1", WorkspaceID: "w1"}
 		defer func() { coordinator.startSession = app.StepSession{} }()
 
 		recorder := httptest.NewRecorder()
@@ -154,7 +154,7 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		if err := json.Unmarshal(recorder.Body.Bytes(), &start); err != nil {
 			t.Fatalf("decode start: %v", err)
 		}
-		if start.Kind != "agent" || start.Session.AgentName != "collie-run1" || start.Session.WorkspaceID != "w1" {
+		if start.Kind != "agent" || start.Session.AgentName != "lassie-run1" || start.Session.WorkspaceID != "w1" {
 			t.Errorf("start = %+v, want the spawned agent session", start)
 		}
 		if coordinator.lastPrompt != "Fix the validation error" {

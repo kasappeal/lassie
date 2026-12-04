@@ -8,7 +8,7 @@ import (
 
 func TestOpenCreatesSchema(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "nested", "collie.db")
+	path := filepath.Join(t.TempDir(), "nested", "lassie.db")
 	store, err := Open(ctx, path)
 	if err != nil {
 		t.Fatalf("Open() unexpected error: %v", err)
@@ -48,7 +48,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 
 func TestOpenAppliesMigrationsOnce(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "collie.db")
+	path := filepath.Join(t.TempDir(), "lassie.db")
 
 	for attempt := 0; attempt < 2; attempt++ {
 		store, err := Open(ctx, path)

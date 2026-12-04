@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	config "github.com/kasappeal/Collie/internal/adapters/config"
-	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
-	workflow "github.com/kasappeal/Collie/internal/adapters/workflow"
-	"github.com/kasappeal/Collie/internal/domain"
+	config "github.com/kasappeal/lassie/internal/adapters/config"
+	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
+	workflow "github.com/kasappeal/lassie/internal/adapters/workflow"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func TestMilestoneOneWorkflowToPersistentRun(t *testing.T) {
@@ -29,7 +29,7 @@ version: 1
 limits:
   max_parallel_runs: 3
 projects:
-  collie:
+  lassie:
     path: %q
 `, projectPath)
 	if err := os.WriteFile(configPath, []byte(configContent), 0o600); err != nil {
@@ -40,8 +40,8 @@ projects:
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	if loadedConfig.Projects["collie"].Path != projectPath {
-		t.Fatalf("project path = %q, want %q", loadedConfig.Projects["collie"].Path, projectPath)
+	if loadedConfig.Projects["lassie"].Path != projectPath {
+		t.Fatalf("project path = %q, want %q", loadedConfig.Projects["lassie"].Path, projectPath)
 	}
 
 	snapshot, err := workflow.Snapshot(workflowPath)
@@ -50,7 +50,7 @@ projects:
 	}
 	run := newIntegrationRun(snapshot)
 
-	databasePath := filepath.Join(directory, "state", "collie.db")
+	databasePath := filepath.Join(directory, "state", "lassie.db")
 	store, err := sqlite.Open(ctx, databasePath)
 	if err != nil {
 		t.Fatalf("open database: %v", err)

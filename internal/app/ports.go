@@ -1,11 +1,11 @@
-// Package app contains Collie's application use cases and ports.
+// Package app contains Lassie's application use cases and ports.
 package app
 
 import (
 	"context"
 	"errors"
 
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 var ErrTaskRunNotFound = errors.New("task run not found")
@@ -44,7 +44,7 @@ type TaskRunRepository interface {
 	CountActiveTaskRuns(context.Context) (int, error)
 }
 
-// Git operates on the source repository and the Collie-owned worktrees of a
+// Git operates on the source repository and the Lassie-owned worktrees of a
 // registered project.
 type Git interface {
 	Inspect(ctx context.Context, projectPath string) (domain.GitInfo, error)

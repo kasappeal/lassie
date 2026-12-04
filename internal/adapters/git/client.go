@@ -1,5 +1,5 @@
 // Package git reads committed state from Git repositories and manages
-// Collie-owned worktrees for task runs.
+// Lassie-owned worktrees for task runs.
 package git
 
 import (
@@ -13,8 +13,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 var (
@@ -23,8 +23,8 @@ var (
 	ErrWorktreeExists = errors.New("worktree already exists")
 
 	// ErrWorktreeInvalid reports that a path that should hold a run worktree
-	// does not contain a valid Collie worktree.
-	ErrWorktreeInvalid = errors.New("not a collie worktree")
+	// does not contain a valid Lassie worktree.
+	ErrWorktreeInvalid = errors.New("not a lassie worktree")
 
 	// ErrWorktreeNotFound reports that no run worktree exists at its
 	// expected path.
@@ -144,7 +144,7 @@ func (c Client) Inspect(ctx context.Context, projectPath string) (domain.GitInfo
 	return info, nil
 }
 
-// GetWorktree returns the existing Collie worktree of a run. The worktree path
+// GetWorktree returns the existing Lassie worktree of a run. The worktree path
 // is derived from worktreesDir and the run ID, the same derivation used when
 // creating it, so a restart reattaches without persisted worktree paths.
 // GetWorktree modifies nothing; recovery decisions belong to callers.
@@ -171,7 +171,7 @@ func (c Client) GetWorktree(ctx context.Context, runID, worktreesDir string) (do
 		return domain.WorktreeInfo{}, err
 	}
 
-	expected := "collie/" + runID
+	expected := "lassie/" + runID
 	if branch != expected {
 		return domain.WorktreeInfo{}, fmt.Errorf("%s: %w: its branch is %q, want %q", path, ErrWorktreeInvalid, branch, expected)
 	}
@@ -186,7 +186,7 @@ func (c Client) GetWorktree(ctx context.Context, runID, worktreesDir string) (do
 	return domain.WorktreeInfo{Path: path, Branch: branch, CommitSHA: commitSHA}, nil
 }
 
-// CreateWorktree creates the branch collie/<runID> at baseCommit and checks it
+// CreateWorktree creates the branch lassie/<runID> at baseCommit and checks it
 // out into a new worktree under worktreesDir. If the branch survived an
 // interrupted earlier attempt, it is deleted and creation is retried once.
 // CreateWorktree never modifies an existing worktree directory.
@@ -201,7 +201,7 @@ func (c Client) CreateWorktree(ctx context.Context, projectPath, baseCommit, run
 	}
 
 	path := filepath.Join(worktreesDir, runID)
-	branch := "collie/" + runID
+	branch := "lassie/" + runID
 
 	if err := os.MkdirAll(worktreesDir, 0o755); err != nil {
 		return domain.WorktreeInfo{}, fmt.Errorf("create worktrees directory: %w", err)
@@ -230,7 +230,7 @@ func (c Client) CreateWorktree(ctx context.Context, projectPath, baseCommit, run
 	return domain.WorktreeInfo{Path: path, Branch: branch, CommitSHA: baseCommit}, nil
 }
 
-// RemoveWorktree removes a run's worktree directory and its collie/<runID>
+// RemoveWorktree removes a run's worktree directory and its lassie/<runID>
 // branch. It tolerates missing worktree directories, unregistered directories,
 // and missing branches (such as in-place runs that never created a worktree).
 func (c Client) RemoveWorktree(ctx context.Context, projectPath, runID, worktreesDir string) error {
@@ -263,7 +263,7 @@ func (c Client) RemoveWorktree(ctx context.Context, projectPath, runID, worktree
 	}
 
 	if projectPath != "" {
-		if _, err := runner.Output(ctx, projectPath, "branch", "-D", "collie/"+runID); err != nil {
+		if _, err := runner.Output(ctx, projectPath, "branch", "-D", "lassie/"+runID); err != nil {
 			if !isIgnorableBranchDeleteError(err) {
 				return err
 			}

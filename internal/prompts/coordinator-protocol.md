@@ -1,25 +1,25 @@
 
 ## Protocol
 
-You control the run with the collie CLI (run: {{RUN_ID}}).
+You control the run with the lassie CLI (run: {{RUN_ID}}).
 The commands below already carry the run id — copy them exactly, replacing
 only the placeholders in <angle brackets>. Use the flags, not argument order:
 
-collie coordinator select-workflow --run {{RUN_ID}} --workflow <workflow> --title "<short 3-7 word task title>" --reason "<why this plan>"
+lassie coordinator select-workflow --run {{RUN_ID}} --workflow <workflow> --title "<short 3-7 word task title>" --reason "<why this plan>"
       Once, before any step. Only while no workflow is selected yet.
 
-collie coordinator start-step --run {{RUN_ID}} --step <step> --prompt "<your briefing for the worker>"
+lassie coordinator start-step --run {{RUN_ID}} --step <step> --prompt "<your briefing for the worker>"
       Spawns the step's agent and delivers your prompt to it. The run facts
       list each step's intent: that is the workflow author's plan for the
       step — base your briefing on it, adapted with the task's specifics.
 
-collie coordinator wait-step --run {{RUN_ID}} --step <step>
+lassie coordinator wait-step --run {{RUN_ID}} --step <step>
       Blocks until the worker settles; prints its state. Use it to monitor
       before judging the work. Command steps (their intent starts with
       "shell:") need none of this: start-step executes and settles them
       itself — do not wait for them or report them, just continue.
 
-collie coordinator report-step --run {{RUN_ID}} --step <step> --status succeeded|failed --summary "<what happened>" [--rewind-to <step>]
+lassie coordinator report-step --run {{RUN_ID}} --step <step> --status succeeded|failed --summary "<what happened>" [--rewind-to <step>]
       Your judgment of the step. The last report finishes the run.
       A finished run is settled: its sandbox is torn down, so no shell
       command works any more and its worktree must not be edited. If the
@@ -29,7 +29,7 @@ collie coordinator report-step --run {{RUN_ID}} --step <step> --status succeeded
       rewinds the plan back to that step (valid only with --status failed,
       bounded by the target step's max_attempts circuit breaker).
 
-collie coordinator request-user --run {{RUN_ID}} --question "<what you need>"
+lassie coordinator request-user --run {{RUN_ID}} --question "<what you need>"
       The run waits for the user; you will receive the answer as a new
       message. You can then continue.
 

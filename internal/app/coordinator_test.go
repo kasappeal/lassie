@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 type fakeSpawner struct {
@@ -76,7 +76,7 @@ func coordinatorConfig(allowlist []string) domain.Config {
 	return domain.Config{
 		Version: 1,
 		Projects: map[string]domain.Project{
-			"collie": {Name: "collie", Path: "/project", Workflows: allowlist},
+			"lassie": {Name: "lassie", Path: "/project", Workflows: allowlist},
 		},
 	}
 }
@@ -88,7 +88,7 @@ func storeRunningRun(t *testing.T, store *sqlite.Store, status domain.RunStatus)
 	run := domain.TaskRun{
 		ID:      "run-1",
 		Task:    domain.Task{ID: "task-1", Input: "Fix the validation error"},
-		Project: "collie",
+		Project: "lassie",
 		Status:  status,
 	}
 	run.Metadata = map[string]string{}
@@ -143,7 +143,7 @@ func newCoordinator(t *testing.T, dir string, workflows fakeWorkflows, projects 
 // store without the service.
 func mustStore(t *testing.T, dir string) *sqlite.Store {
 	t.Helper()
-	store, err := sqlite.Open(context.Background(), filepath.Join(dir, "collie.db"))
+	store, err := sqlite.Open(context.Background(), filepath.Join(dir, "lassie.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestCoordinatorBriefing(t *testing.T) {
 			t.Fatalf("Briefing() unexpected error: %v", err)
 		}
 
-		if briefing.RunID != "run-1" || briefing.Project != "collie" || briefing.ProjectPath != "/project" {
+		if briefing.RunID != "run-1" || briefing.Project != "lassie" || briefing.ProjectPath != "/project" {
 			t.Errorf("briefing header = %+v, want the run facts", briefing)
 		}
 		if briefing.TaskInput != "Fix the validation error" {
@@ -414,7 +414,7 @@ func TestCoordinatorStartStep(t *testing.T) {
 
 	t.Run("marks the step running and persists the session before use", func(t *testing.T) {
 		dir := t.TempDir()
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1", WorkspaceID: "w1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1", WorkspaceID: "w1"}}
 		messenger := &fakeMessenger{}
 		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, messenger)
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
@@ -424,7 +424,7 @@ func TestCoordinatorStartStep(t *testing.T) {
 		if err != nil {
 			t.Fatalf("StartStep() unexpected error: %v", err)
 		}
-		if start.Kind != "agent" || start.Session.AgentName != "collie-run1" {
+		if start.Kind != "agent" || start.Session.AgentName != "lassie-run1" {
 			t.Errorf("start = %+v, want an agent start with the spawned session", start)
 		}
 		if len(spawner.calls) != 1 || spawner.calls[0].stepID != "implement" {
@@ -441,10 +441,10 @@ func TestCoordinatorStartStep(t *testing.T) {
 		if run.Steps[0].Status != domain.StepRunning {
 			t.Errorf("step status = %q, want running", run.Steps[0].Status)
 		}
-		if run.Metadata["agent_name.implement"] != "collie-run1" || run.Metadata["workspace_id"] != "w1" {
+		if run.Metadata["agent_name.implement"] != "lassie-run1" || run.Metadata["workspace_id"] != "w1" {
 			t.Errorf("metadata = %v, want the persisted session identifiers", run.Metadata)
 		}
-		if len(messenger.delivered) != 1 || messenger.delivered[0] != "collie-run1|You fix the validation error" {
+		if len(messenger.delivered) != 1 || messenger.delivered[0] != "lassie-run1|You fix the validation error" {
 			t.Errorf("delivered = %v, want the briefing sent to the step agent after persisting", messenger.delivered)
 		}
 	})
@@ -492,7 +492,7 @@ func TestCoordinatorStartStep(t *testing.T) {
 
 	t.Run("rejects a second start of the same step", func(t *testing.T) {
 		dir := t.TempDir()
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
@@ -512,7 +512,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 
 	t.Run("writes the artifact, advances, and settles a single-step run", func(t *testing.T) {
 		dir := t.TempDir()
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
@@ -553,7 +553,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 
 	t.Run("keeps the run running between the steps of a workflow", func(t *testing.T) {
 		dir := t.TempDir()
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"two-step"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
@@ -601,7 +601,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 
 	t.Run("fails the run when a step reports failure", func(t *testing.T) {
 		dir := t.TempDir()
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
@@ -630,7 +630,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 
 	t.Run("rejects unknown statuses without touching state", func(t *testing.T) {
 		dir := t.TempDir()
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, mustStore(t, dir), domain.RunRunning)
 		selectQuickFix(t, svc, "run-1")
@@ -677,7 +677,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 				},
 			},
 		}
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, settled, store := newCoordinator(t, dir, workflows, coordinatorConfig([]string{"three-step"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, store, domain.RunRunning)
 		if err := svc.SelectWorkflow(ctx, "run-1", "three-step", ""); err != nil {
@@ -788,7 +788,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 		}
 
 		// User answers after circuit breaker and coordinator resumes from the target step.
-		run.Metadata["agent_name"] = "collie-coordinator"
+		run.Metadata["agent_name"] = "lassie-coordinator"
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-coord", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save coordinator metadata: %v", err)
 		}
@@ -802,7 +802,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 
 	t.Run("trips circuit breaker immediately when unset max_attempts defaults to 1", func(t *testing.T) {
 		dir := t.TempDir()
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, settled, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"two-step"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, store, domain.RunRunning)
 		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
@@ -850,7 +850,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 				},
 			},
 		}
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, settled, store := newCoordinator(t, dir, workflows, coordinatorConfig([]string{"two-step-retry"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, store, domain.RunRunning)
 		if err := svc.SelectWorkflow(ctx, "run-1", "two-step-retry", ""); err != nil {
@@ -907,7 +907,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 
 	t.Run("validates rewind_to target and status", func(t *testing.T) {
 		dir := t.TempDir()
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"two-step"}), spawner, &fakeMessenger{})
 		storeRunningRun(t, store, domain.RunRunning)
 		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
@@ -944,7 +944,7 @@ func TestCoordinatorCommandSteps(t *testing.T) {
 
 	t.Run("a command step executes and settles itself", func(t *testing.T) {
 		dir := t.TempDir()
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		messenger := &fakeMessenger{}
 		commander := &fakeCommander{exitCode: 0, summary: "3 tests passed"}
 		store := openTestStore(t, dir)
@@ -1093,7 +1093,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 		messenger := &fakeMessenger{}
 		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
 		run := storeRunningRun(t, store, domain.RunRunning)
-		run.Metadata["agent_name"] = "collie-coordinator"
+		run.Metadata["agent_name"] = "lassie-coordinator"
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save metadata: %v", err)
 		}
@@ -1105,7 +1105,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			t.Fatalf("Answer(): %v", err)
 		}
 
-		if len(messenger.delivered) != 1 || messenger.delivered[0] != "collie-coordinator|The user answered your question: Approach B\nContinue the run with this answer." {
+		if len(messenger.delivered) != 1 || messenger.delivered[0] != "lassie-coordinator|The user answered your question: Approach B\nContinue the run with this answer." {
 			t.Fatalf("delivered = %+v, want one framed answer", messenger.delivered)
 		}
 		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
@@ -1177,7 +1177,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 		messenger := &fakeMessenger{}
 		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
 		run := storeRunningRun(t, store, domain.RunRunning)
-		run.Metadata["agent_name"] = "collie-coordinator"
+		run.Metadata["agent_name"] = "lassie-coordinator"
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save metadata: %v", err)
 		}
@@ -1186,7 +1186,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			t.Fatalf("Message(): %v", err)
 		}
 
-		want := "collie-coordinator|The user sent you a message: Skip the retry, rewind instead\nContinue the run with this in mind."
+		want := "lassie-coordinator|The user sent you a message: Skip the retry, rewind instead\nContinue the run with this in mind."
 		if len(messenger.delivered) != 1 || messenger.delivered[0] != want {
 			t.Fatalf("delivered = %+v, want one framed message", messenger.delivered)
 		}
@@ -1220,7 +1220,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			messenger := &fakeMessenger{}
 			svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
 			run := storeRunningRun(t, store, status)
-			run.Metadata["agent_name"] = "collie-coordinator"
+			run.Metadata["agent_name"] = "lassie-coordinator"
 			if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
 				t.Fatalf("save metadata: %v", err)
 			}
@@ -1229,7 +1229,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 				t.Fatalf("Message() for %q: %v", status, err)
 			}
 
-			want := fmt.Sprintf("collie-coordinator|The run has settled as %s. The user sent you a message about the finished run: Why did the retry fail?\nAnswer from what you already know: do not run shell commands or edit the worktree; further work needs a new run.", status)
+			want := fmt.Sprintf("lassie-coordinator|The run has settled as %s. The user sent you a message about the finished run: Why did the retry fail?\nAnswer from what you already know: do not run shell commands or edit the worktree; further work needs a new run.", status)
 			if len(messenger.delivered) != 1 || messenger.delivered[0] != want {
 				t.Fatalf("delivered = %+v, want one settled framing", messenger.delivered)
 			}
@@ -1270,7 +1270,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
 			run := storeRunningRun(t, store, domain.RunRunning)
 			run.Status = status
-			run.Metadata["agent_name"] = "collie-coordinator"
+			run.Metadata["agent_name"] = "lassie-coordinator"
 			if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
 				t.Fatalf("save run: %v", err)
 			}
@@ -1323,7 +1323,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 		messenger := &fakeMessenger{err: errors.New("session gone")}
 		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
 		run := storeRunningRun(t, store, domain.RunFailed)
-		run.Metadata["agent_name"] = "collie-coordinator"
+		run.Metadata["agent_name"] = "lassie-coordinator"
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save metadata: %v", err)
 		}
@@ -1380,7 +1380,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 		messenger := &fakeMessenger{err: errors.New("session gone")}
 		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
 		run := storeRunningRun(t, store, domain.RunRunning)
-		run.Metadata["agent_name"] = "collie-coordinator"
+		run.Metadata["agent_name"] = "lassie-coordinator"
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save metadata: %v", err)
 		}
@@ -1606,7 +1606,7 @@ func TestCoordinatorCloseStepTab(t *testing.T) {
 		}
 		projects := coordinatorConfig([]string{"two-step-retry"})
 		projects.Defaults.Coordinator.CloseTabs = true
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1-impl", PaneID: "w5B:p2"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1-impl", PaneID: "w5B:p2"}}
 		closer := &fakeStepTabCloser{err: errors.New("pane already closed")}
 		svc, settled, store := newCoordinator(t, dir, workflows, projects, spawner, &fakeMessenger{})
 		svc.Tabs = closer
@@ -1636,7 +1636,7 @@ func TestCoordinatorCloseStepTab(t *testing.T) {
 		}
 
 		// Failed step with rewind does NOT close the tab and clears pane_id across rewound steps.
-		spawner.session = app.StepSession{AgentName: "collie-run1-rev", PaneID: "w5B:p3"}
+		spawner.session = app.StepSession{AgentName: "lassie-run1-rev", PaneID: "w5B:p3"}
 		if _, err := svc.StartStep(ctx, "run-1", "review", "First review"); err != nil {
 			t.Fatalf("StartStep(review): %v", err)
 		}
@@ -1665,7 +1665,7 @@ func TestCoordinatorCloseStepTab(t *testing.T) {
 		dir := t.TempDir()
 		projects := coordinatorConfig([]string{"quick-fix"})
 		projects.Defaults.Coordinator.CloseTabs = false
-		spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1", PaneID: "w5B:p2"}}
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1", PaneID: "w5B:p2"}}
 		closer := &fakeStepTabCloser{}
 		svc, _, store := newCoordinator(t, dir, describedWorkflows, projects, spawner, &fakeMessenger{})
 		svc.Tabs = closer
@@ -1690,9 +1690,9 @@ func TestCoordinatorTeardownHook(t *testing.T) {
 
 	configWithTeardown := func() domain.Config {
 		cfg := coordinatorConfig(nil)
-		project := cfg.Projects["collie"]
-		project.TeardownScript = "/project/.collie/teardown.sh"
-		cfg.Projects["collie"] = project
+		project := cfg.Projects["lassie"]
+		project.TeardownScript = "/project/.lassie/teardown.sh"
+		cfg.Projects["lassie"] = project
 		return cfg
 	}
 
@@ -1700,7 +1700,7 @@ func TestCoordinatorTeardownHook(t *testing.T) {
 		for _, status := range []string{"succeeded", "failed"} {
 			t.Run(status, func(t *testing.T) {
 				dir := t.TempDir()
-				spawner := &fakeSpawner{session: app.StepSession{AgentName: "collie-run1"}}
+				spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 				svc, _, store := newCoordinator(t, dir, describedWorkflows, configWithTeardown(), spawner, &fakeMessenger{})
 				hooks := &fakeHookRunner{}
 				svc.Hooks = hooks
@@ -1718,7 +1718,7 @@ func TestCoordinatorTeardownHook(t *testing.T) {
 				}
 
 				calls := hooks.recorded()
-				if len(calls) != 1 || calls[0].scriptPath != "/project/.collie/teardown.sh" {
+				if len(calls) != 1 || calls[0].scriptPath != "/project/.lassie/teardown.sh" {
 					t.Fatalf("teardown calls = %+v, want 1 call to teardown.sh", calls)
 				}
 			})
@@ -1757,7 +1757,7 @@ func TestExecLifecycleHookRunner(t *testing.T) {
 	dir := t.TempDir()
 	outFile := filepath.Join(dir, "env.txt")
 	script := filepath.Join(dir, "hook.sh")
-	body := "#!/bin/sh\nprintf '%s|%s|%s|%s|%s' \"$COLLIE_RUN_ID\" \"$COLLIE_PROJECT\" \"$COLLIE_PROJECT_PATH\" \"$COLLIE_RUN_DIR\" \"$PWD\" > " + outFile + "\n"
+	body := "#!/bin/sh\nprintf '%s|%s|%s|%s|%s' \"$LASSIE_RUN_ID\" \"$LASSIE_PROJECT\" \"$LASSIE_PROJECT_PATH\" \"$LASSIE_RUN_DIR\" \"$PWD\" > " + outFile + "\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("write hook script: %v", err)
 	}
@@ -1765,8 +1765,8 @@ func TestExecLifecycleHookRunner(t *testing.T) {
 	runner := app.ExecLifecycleHookRunner{}
 	err := runner.RunHook(ctx, script, dir, app.LifecycleHookEnv{
 		RunID:       "run-42",
-		Project:     "collie",
-		ProjectPath: "/repo/collie",
+		Project:     "lassie",
+		ProjectPath: "/repo/lassie",
 		RunDir:      dir,
 	})
 	if err != nil {
@@ -1777,7 +1777,7 @@ func TestExecLifecycleHookRunner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read output: %v", err)
 	}
-	want := "run-42|collie|/repo/collie|" + dir + "|" + dir
+	want := "run-42|lassie|/repo/lassie|" + dir + "|" + dir
 	if string(got) != want {
 		t.Errorf("hook output = %q, want %q", string(got), want)
 	}

@@ -1,6 +1,6 @@
 package app
 
-import "github.com/kasappeal/Collie/internal/prompts"
+import "github.com/kasappeal/lassie/internal/prompts"
 
 // DefaultCoordinatorPersona is the built-in engineering-manager persona,
 // used by every project that does not reference a coordinator in the

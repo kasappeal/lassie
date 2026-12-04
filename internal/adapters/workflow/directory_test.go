@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kasappeal/Collie/internal/adapters/workflow"
-	"github.com/kasappeal/Collie/internal/app"
+	"github.com/kasappeal/lassie/internal/adapters/workflow"
+	"github.com/kasappeal/lassie/internal/app"
 )
 
 func TestDirectoryResolve(t *testing.T) {

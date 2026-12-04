@@ -1,4 +1,4 @@
-module github.com/kasappeal/Collie
+module github.com/kasappeal/lassie
 
 go 1.27.3
 

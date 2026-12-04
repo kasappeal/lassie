@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kasappeal/Collie/internal/adapters/git"
-	"github.com/kasappeal/Collie/internal/app"
+	"github.com/kasappeal/lassie/internal/adapters/git"
+	"github.com/kasappeal/lassie/internal/app"
 )
 
 // TestInspectWithRealGit verifies Client against a real Git binary,
@@ -141,8 +141,8 @@ func TestCreateWorktreeWithRealGit(t *testing.T) {
 		if info.Path != wantPath {
 			t.Errorf("Path = %q, want %q", info.Path, wantPath)
 		}
-		if info.Branch != "collie/run-1" {
-			t.Errorf("Branch = %q, want %q", info.Branch, "collie/run-1")
+		if info.Branch != "lassie/run-1" {
+			t.Errorf("Branch = %q, want %q", info.Branch, "lassie/run-1")
 		}
 		if info.CommitSHA != sha {
 			t.Errorf("CommitSHA = %q, want %q", info.CommitSHA, sha)
@@ -150,8 +150,8 @@ func TestCreateWorktreeWithRealGit(t *testing.T) {
 		if run(t, wantPath, "rev-parse", "HEAD") != sha {
 			t.Errorf("worktree checked out %s, want %s", run(t, wantPath, "rev-parse", "HEAD"), sha)
 		}
-		if run(t, wantPath, "rev-parse", "--abbrev-ref", "HEAD") != "collie/run-1" {
-			t.Errorf("worktree branch = %q, want %q", run(t, wantPath, "rev-parse", "--abbrev-ref", "HEAD"), "collie/run-1")
+		if run(t, wantPath, "rev-parse", "--abbrev-ref", "HEAD") != "lassie/run-1" {
+			t.Errorf("worktree branch = %q, want %q", run(t, wantPath, "rev-parse", "--abbrev-ref", "HEAD"), "lassie/run-1")
 		}
 		if run(t, repo, "rev-parse", "--abbrev-ref", "HEAD") != "main" {
 			t.Error("the source repository changed its checked out branch")
@@ -235,8 +235,8 @@ func TestCreateWorktreeWithRealGit(t *testing.T) {
 		if reconnected.Path != info.Path {
 			t.Errorf("Path = %q, want %q", reconnected.Path, info.Path)
 		}
-		if reconnected.Branch != "collie/run-1" {
-			t.Errorf("Branch = %q, want %q", reconnected.Branch, "collie/run-1")
+		if reconnected.Branch != "lassie/run-1" {
+			t.Errorf("Branch = %q, want %q", reconnected.Branch, "lassie/run-1")
 		}
 		if reconnected.CommitSHA != advancedSHA {
 			t.Errorf("CommitSHA = %q, want %q", reconnected.CommitSHA, advancedSHA)
@@ -246,15 +246,15 @@ func TestCreateWorktreeWithRealGit(t *testing.T) {
 	t.Run("recovers a leftover branch from an interrupted attempt", func(t *testing.T) {
 		repo := initRepo(t)
 		sha := commitAll(t, repo, "initial commit")
-		run(t, repo, "branch", "collie/run-1", sha)
+		run(t, repo, "branch", "lassie/run-1", sha)
 
 		worktrees := t.TempDir()
 		info, err := git.NewClient().CreateWorktree(ctx, repo, sha, "run-1", worktrees)
 		if err != nil {
 			t.Fatalf("CreateWorktree() unexpected error: %v", err)
 		}
-		if run(t, info.Path, "rev-parse", "--abbrev-ref", "HEAD") != "collie/run-1" {
-			t.Errorf("worktree branch = %q, want %q", run(t, info.Path, "rev-parse", "--abbrev-ref", "HEAD"), "collie/run-1")
+		if run(t, info.Path, "rev-parse", "--abbrev-ref", "HEAD") != "lassie/run-1" {
+			t.Errorf("worktree branch = %q, want %q", run(t, info.Path, "rev-parse", "--abbrev-ref", "HEAD"), "lassie/run-1")
 		}
 	})
 
@@ -301,9 +301,9 @@ func TestCreateWorktreeWithRealGit(t *testing.T) {
 		if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("worktree directory %q still exists", info.Path)
 		}
-		branches := run(t, repo, "branch", "--list", "collie/run-1")
+		branches := run(t, repo, "branch", "--list", "lassie/run-1")
 		if branches != "" {
-			t.Errorf("branch collie/run-1 still exists: %q", branches)
+			t.Errorf("branch lassie/run-1 still exists: %q", branches)
 		}
 
 		// Calling RemoveWorktree a second time is idempotent.
@@ -330,8 +330,8 @@ func initRepo(t *testing.T) string {
 
 	repo := t.TempDir()
 	run(t, repo, "init", "-b", "main")
-	run(t, repo, "config", "user.email", "collie@example.com")
-	run(t, repo, "config", "user.name", "Collie Test")
+	run(t, repo, "config", "user.email", "lassie@example.com")
+	run(t, repo, "config", "user.name", "Lassie Test")
 	return repo
 }
 

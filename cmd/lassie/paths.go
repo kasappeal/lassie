@@ -1,4 +1,4 @@
-// Command collie is Collie's control plane: a background service (up, down)
+// Command lassie is Lassie's control plane: a background service (up, down)
 // and a thin client (projects, workflows, run, status, events) talking
 // to it over a Unix socket.
 package main
@@ -27,20 +27,20 @@ type runtimePaths struct {
 }
 
 func deriveRuntimePaths(configHome, dataHome, runtimeDir string) runtimePaths {
-	configDir := filepath.Join(configHome, "collie")
-	dataDir := filepath.Join(dataHome, "collie")
-	runtimeDir = filepath.Join(runtimeDir, "collie")
+	configDir := filepath.Join(configHome, "lassie")
+	dataDir := filepath.Join(dataHome, "lassie")
+	runtimeDir = filepath.Join(runtimeDir, "lassie")
 
 	return runtimePaths{
 		configPath:   filepath.Join(configDir, "config.yaml"),
 		workflowsDir: filepath.Join(configDir, "workflows"),
 		dataDir:      dataDir,
-		database:     filepath.Join(dataDir, "collie.db"),
+		database:     filepath.Join(dataDir, "lassie.db"),
 		worktrees:    filepath.Join(dataDir, "worktrees"),
 		artifacts:    filepath.Join(dataDir, "artifacts"),
-		logFile:      filepath.Join(dataDir, "collie.log"),
-		socket:       filepath.Join(runtimeDir, "collie.sock"),
-		pidFile:      filepath.Join(runtimeDir, "collie.pid"),
+		logFile:      filepath.Join(dataDir, "lassie.log"),
+		socket:       filepath.Join(runtimeDir, "lassie.sock"),
+		pidFile:      filepath.Join(runtimeDir, "lassie.pid"),
 		uiAddr:       defaultUIAddr,
 	}
 }

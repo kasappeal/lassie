@@ -1,4 +1,4 @@
-module github.com/kasappeal/Collie/site
+module github.com/kasappeal/lassie/site
 
 go 1.27.4
 

@@ -20,7 +20,7 @@ func TestEmbeddedPrompts(t *testing.T) {
 			t.Errorf("protocol missing %q", fragment)
 		}
 	}
-	if !strings.Contains(protocol, "collie coordinator select-workflow --run run-1") {
+	if !strings.Contains(protocol, "lassie coordinator select-workflow --run run-1") {
 		t.Errorf("protocol must carry the concrete command with the run id, got %.120q", protocol)
 	}
 	if strings.Contains(protocol, "{{") {

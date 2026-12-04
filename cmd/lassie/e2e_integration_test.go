@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // TestMilestoneThreeServiceEndToEnd drives the real service wiring over a
@@ -203,7 +203,7 @@ func TestMilestoneThreeServiceEndToEnd(t *testing.T) {
 func fixtureServicePaths(t *testing.T, root string) runtimePaths {
 	t.Helper()
 
-	configDir := filepath.Join(root, "config", "collie")
+	configDir := filepath.Join(root, "config", "lassie")
 	if err := os.MkdirAll(filepath.Join(configDir, "workflows"), 0o755); err != nil {
 		t.Fatalf("create config directories: %v", err)
 	}

@@ -13,15 +13,15 @@ import (
 	"syscall"
 	"time"
 
-	config "github.com/kasappeal/Collie/internal/adapters/config"
-	fakeexecutor "github.com/kasappeal/Collie/internal/adapters/executor/fake"
-	herdrexecutor "github.com/kasappeal/Collie/internal/adapters/executor/herdr"
-	"github.com/kasappeal/Collie/internal/adapters/git"
-	"github.com/kasappeal/Collie/internal/adapters/httpapi"
-	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
-	workflow "github.com/kasappeal/Collie/internal/adapters/workflow"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	config "github.com/kasappeal/lassie/internal/adapters/config"
+	fakeexecutor "github.com/kasappeal/lassie/internal/adapters/executor/fake"
+	herdrexecutor "github.com/kasappeal/lassie/internal/adapters/executor/herdr"
+	"github.com/kasappeal/lassie/internal/adapters/git"
+	"github.com/kasappeal/lassie/internal/adapters/httpapi"
+	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
+	workflow "github.com/kasappeal/lassie/internal/adapters/workflow"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // chooseExecutor selects the run executor declared by the configuration.
@@ -35,7 +35,7 @@ func chooseExecutor(configSource *app.ConfigSource, store *sqlite.Store, workflo
 	return fakeexecutor.New(artifactsDir)
 }
 
-// serviceHandle is one wired, listening Collie service. It owns everything
+// serviceHandle is one wired, listening Lassie service. It owns everything
 // that needs an orderly shutdown.
 type serviceHandle struct {
 	api        *httpapi.Server
@@ -109,7 +109,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 		store.Close()
 		cleanupListeners()
 		os.Remove(paths.pidFile)
-		return nil, fmt.Errorf("resolve collie binary: %w", err)
+		return nil, fmt.Errorf("resolve lassie binary: %w", err)
 	}
 	executor := chooseExecutor(configSource, store, workflows, paths.artifacts, filepath.Dir(paths.configPath), paths.socket, binaryPath)
 	spawner, _ := executor.(app.StepAgentSpawner)
@@ -246,7 +246,7 @@ func (h *serviceHandle) Stop() error {
 // runServe runs the service in the foreground until the process is signaled.
 func runServe(paths runtimePaths) error {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
-	log.SetPrefix("collie: ")
+	log.SetPrefix("lassie: ")
 
 	handle, err := startService(paths)
 	if err != nil {
@@ -257,7 +257,7 @@ func runServe(paths runtimePaths) error {
 	defer stop()
 
 	log.Printf("serving on %s (data %s)", paths.socket, paths.dataDir)
-	fmt.Printf("collie ui listening on http://%s\n", handle.uiAddr)
+	fmt.Printf("lassie ui listening on http://%s\n", handle.uiAddr)
 
 	var serveErr error
 	remaining := 2

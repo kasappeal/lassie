@@ -6,6 +6,7 @@ on:
     paths:
       - site/**
       - docs/**
+      - assets/**
       - README.md
       - CONTRIBUTING.md
       - .github/workflows/pages.yml

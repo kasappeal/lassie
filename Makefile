@@ -16,4 +16,4 @@ check:
 install:
 	go mod download
 	mkdir -p $(HOME)/.local/bin
-	go build -o $(HOME)/.local/bin/collie ./cmd/collie
+	go build -o $(HOME)/.local/bin/lassie ./cmd/lassie

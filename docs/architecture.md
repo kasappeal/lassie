@@ -1,17 +1,17 @@
 # Architecture
 
-How Collie works, layer by layer: what is deterministic, where judgment lives, and why each boundary is where it is. Terms are defined in the [glossary](glossary.md).
+How Lassie works, layer by layer: what is deterministic, where judgment lives, and why each boundary is where it is. Terms are defined in the [glossary](glossary.md).
 
 ## The one-sentence version
 
-Collie is a deterministic control plane that owns state, spawns LLM agents as workers and managers, validates everything they claim, and records everything that happens — so that judgment can be delegated without giving up auditability, crash recovery, or safety.
+Lassie is a deterministic control plane that owns state, spawns LLM agents as workers and managers, validates everything they claim, and records everything that happens — so that judgment can be delegated without giving up auditability, crash recovery, or safety.
 
 ## Layers
 
 Dependencies point inward only. The domain knows nothing about adapters; adapters know nothing about each other; `cmd` wires them together.
 
 ```text
-cmd/collie/                 the binary: service lifecycle, thin CLI
+cmd/lassie/                 the binary: service lifecycle, thin CLI
 internal/
 ├── domain/                 entities, lifecycle rules, prompt templates
 ├── app/                    use cases + ports (the contracts adapters fulfill)
@@ -43,13 +43,13 @@ Use cases and **ports** — the interfaces adapters fulfill and the app consumes
 - `StepAgentSpawner`, `AgentMessenger`, `StepWatcher`, `StepCommandRunner`, `StepTabCloser` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker, run a deterministic command step, and close a step's execution tab once the step succeeds.
 - `BuildBriefing` — the single builder of run facts, shared by the socket API (when it existed) and the executors that inject facts into prompts.
 
-The **coordinator service** (`internal/app/coordinator.go`) implements the contract verbs: every call is validated against the state machine and recorded as exactly one event. Settlements (succeeded, failed, cancelled) happen here, and an `OnSettled` hook (wired to the scheduler in `cmd`) offers freed capacity back to the queue — one of the reactive triggers (alongside submission and `collie reload` raising `max_parallel_runs`); nothing polls.
+The **coordinator service** (`internal/app/coordinator.go`) implements the contract verbs: every call is validated against the state machine and recorded as exactly one event. Settlements (succeeded, failed, cancelled) happen here, and an `OnSettled` hook (wired to the scheduler in `cmd`) offers freed capacity back to the queue — one of the reactive triggers (alongside submission and `lassie reload` raising `max_parallel_runs`); nothing polls.
 
 **Live configuration** (`internal/app/config_source.go`, `internal/app/reload.go`): `ConfigSource` holds the active `domain.Config` for new submissions and catalog reads while pinning an in-memory per-run snapshot when the scheduler claims a run and releasing it on terminal settlement or cancellation. `ConfigReloader` validates `config.yaml`, coordinator prompt files, and all workflow definitions on disk before atomically swapping the active configuration and updating scheduler capacity.
 
 ### Adapters
 
-**Herdr executor** (`adapters/executor/herdr`) — the real environment. Every run is coordinated: spawn the coordinator session in the run workspace's first tab (`coordinator`), deliver the briefing (protocol + injected run facts + persona), and supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`. The coordinator drives agent steps through the contract (when `report-step --status succeeded` records a step's success, `StepTabCloser` closes the worker's tab when `close_tabs` is enabled; the coordinator's own tab and failed or waiting step tabs are never closed); command steps are executed and settled by Collie itself — the coordinator starts them but never judges them.
+**Herdr executor** (`adapters/executor/herdr`) — the real environment. Every run is coordinated: spawn the coordinator session in the run workspace's first tab (`coordinator`), deliver the briefing (protocol + injected run facts + persona), and supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`. The coordinator drives agent steps through the contract (when `report-step --status succeeded` records a step's success, `StepTabCloser` closes the worker's tab when `close_tabs` is enabled; the coordinator's own tab and failed or waiting step tabs are never closed); command steps are executed and settled by Lassie itself — the coordinator starts them but never judges them.
 
 **Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...`. When a project configures `step_script`, the executor does not use `herdr agent start` (it can only type the bare harness name, which the tab's shell resolves through its own `PATH`): it types `step_script <absolute-harness-path> <launch-args...>` into the tab, waits until Herdr detects the agent as ready, and names it with `herdr agent rename`. Command steps go through the same script as `step_script /bin/bash -c <command>`, so every process of a run executes in the same environment.
 
@@ -62,7 +62,7 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 ## Life of a coordinated run
 
 ```text
-collie run "task"
+lassie run "task"
   └─ POST /v1/runs            → run queued (no workflow), worktree created from HEAD
   └─ scheduler claims (CAS)   → running, run_started event
   └─ setup_script (optional)  → runs once in the run directory; non-zero fails the run
@@ -89,23 +89,23 @@ Failure paths: a dead coordinator is replaced (handoff from the event log) up to
 
 | Concern | Owner | Why |
 | --- | --- | --- |
-| State transitions, capacity, recovery, retry circuit breaker (`max_attempts`) | Collie (deterministic) | crash-safe, auditable, no guessing |
-| Initial task title and slug derivation, slug / ID-prefix run resolution | Collie (deterministic) | immediate human-readable identifiers without waiting on an LLM |
+| State transitions, capacity, recovery, retry circuit breaker (`max_attempts`) | Lassie (deterministic) | crash-safe, auditable, no guessing |
+| Initial task title and slug derivation, slug / ID-prefix run resolution | Lassie (deterministic) | immediate human-readable identifiers without waiting on an LLM |
 | Which workflow fits the task (and concise triage title) | coordinator (LLM) | judgment |
 | How a worker is briefed | coordinator (LLM) | briefing quality is most of the work |
 | Whether work is done | coordinator (LLM), verified against the diff | trust is earned by verification |
 | What "done" means | the workflow author (step intents) | intent belongs to the plan |
-| Outcome records | Collie (server-side artifacts) | agents never need write privileges |
+| Outcome records | Lassie (server-side artifacts) | agents never need write privileges |
 
 ## Prompt sources
 
-Collie's own prompt texts live in `internal/prompts/*.md`, embedded into the binary at build time: the built-in coordinator persona and the coordinator protocol. Project-level personas come from the `coordinators:` registry (`prompt` or `prompt_file`); a referenced persona replaces the persona layer only — the protocol layer is code-owned and travels with every briefing, never overridable.
+Lassie's own prompt texts live in `internal/prompts/*.md`, embedded into the binary at build time: the built-in coordinator persona and the coordinator protocol. Project-level personas come from the `coordinators:` registry (`prompt` or `prompt_file`); a referenced persona replaces the persona layer only — the protocol layer is code-owned and travels with every briefing, never overridable.
 
 ## Testing discipline
 
 Two groups, enforced by build tags:
 
 - **Unit tests** (default) run with no external tools. Every adapter keeps its external interaction behind a small interface, and tests feed canned responses — the fakes encode the real CLI's observed contract, which is why the real-herdr end-to-end test exists to keep them honest.
-- **Integration tests** (`-tags integration`) talk to real `git`; the Herdr end-to-end test additionally requires `COLLIE_E2E_HERDR=1` and drives real pi sessions: preselected `-w` runs driven by a real LLM through the coordinator loop, and a triaged run driven through the same loop.
+- **Integration tests** (`-tags integration`) talk to real `git`; the Herdr end-to-end test additionally requires `LASSIE_E2E_HERDR=1` and drives real pi sessions: preselected `-w` runs driven by a real LLM through the coordinator loop, and a triaged run driven through the same loop.
 
 `make check` is the minimum bar; `make test` is the full suite.

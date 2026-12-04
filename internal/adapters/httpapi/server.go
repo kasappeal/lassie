@@ -1,4 +1,4 @@
-// Package httpapi exposes Collie's HTTP API over a Unix socket listener. It
+// Package httpapi exposes Lassie's HTTP API over a Unix socket listener. It
 // maps HTTP requests onto application use cases and defines its own wire
 // format so domain types stay transport-agnostic.
 package httpapi
@@ -13,8 +13,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // RunSubmitter is the slice of run submission the API needs.

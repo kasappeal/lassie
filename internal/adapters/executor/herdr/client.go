@@ -45,7 +45,7 @@ type Client struct {
 
 // Workspace is a Herdr workspace and the pane and tab it was born with: the
 // first tab's pane, the natural home for long-lived sessions like the
-// coordinator. RootTab is set when Collie created or opened the workspace;
+// coordinator. RootTab is set when Lassie created or opened the workspace;
 // a workspace found by label carries no tab, because its first tab may have
 // been closed.
 type Workspace struct {
@@ -230,7 +230,7 @@ func (c Client) OpenWorktree(ctx context.Context, sourceID, worktreePath, label 
 }
 
 // RenameWorkspace changes a workspace's display label. Naming is cosmetic:
-// Collie's state never depends on it.
+// Lassie's state never depends on it.
 func (c Client) RenameWorkspace(ctx context.Context, workspaceID, label string) error {
 	if _, err := c.runnerOrDefault().Output(ctx, "workspace", "rename", workspaceID, label); err != nil {
 		return fmt.Errorf("rename workspace %q: %w", workspaceID, err)
@@ -433,7 +433,7 @@ func (c Client) PaneExit(ctx context.Context, paneID string, timeout time.Durati
 	runner := c.runnerOrDefault()
 
 	output, err := runner.Output(ctx, "pane", "wait-output", paneID,
-		"--regex", `COLLIE-EXIT:(\d+)`, "--timeout", fmt.Sprint(timeout.Milliseconds()))
+		"--regex", `LASSIE-EXIT:(\d+)`, "--timeout", fmt.Sprint(timeout.Milliseconds()))
 	if err != nil {
 		return 0, "", fmt.Errorf("wait for command exit in pane %q: %w", paneID, err)
 	}
@@ -442,7 +442,7 @@ func (c Client) PaneExit(ctx context.Context, paneID string, timeout time.Durati
 		return 0, "", fmt.Errorf("parse pane wait response: %w", err)
 	}
 	var exitCode int
-	if _, err := fmt.Sscanf(result.MatchedLine, "COLLIE-EXIT:%d", &exitCode); err != nil {
+	if _, err := fmt.Sscanf(result.MatchedLine, "LASSIE-EXIT:%d", &exitCode); err != nil {
 		return 0, "", fmt.Errorf("parse exit sentinel %q: %w", result.MatchedLine, err)
 	}
 	return exitCode, result.Read.Text, nil

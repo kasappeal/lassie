@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kasappeal/Collie/internal/adapters/persistence/sqlite"
-	"github.com/kasappeal/Collie/internal/app"
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
+	"github.com/kasappeal/lassie/internal/app"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func TestRunSubmitterSubmit(t *testing.T) {
@@ -34,15 +34,15 @@ func TestRunSubmitterSubmit(t *testing.T) {
 			inspectInfo: domain.GitInfo{CommitSHA: "abc123def", Branch: "main"},
 			createInfo: domain.WorktreeInfo{
 				Path:      filepath.Join(dir, "worktrees", "run-1"),
-				Branch:    "collie/run-1",
+				Branch:    "lassie/run-1",
 				CommitSHA: "abc123def",
 			},
 		}
-		projects := projectConfig("collie", domain.WorktreeAuto)
+		projects := projectConfig("lassie", domain.WorktreeAuto)
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		submission, err := submitter.Submit(ctx, "lassie", "quick-fix", input)
 		run := submission.Run
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
@@ -72,8 +72,8 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetTaskRun() unexpected error: %v", err)
 		}
-		if stored.Project != "collie" || stored.BaseCommit != "abc123def" {
-			t.Errorf("stored run = %+v, want project collie and base abc123def", stored)
+		if stored.Project != "lassie" || stored.BaseCommit != "abc123def" {
+			t.Errorf("stored run = %+v, want project lassie and base abc123def", stored)
 		}
 
 		events, err := store.TaskRunEvents(ctx, run.ID)
@@ -93,11 +93,11 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{inspectErr: fmt.Errorf("project path %q: %w", "/project", app.ErrNotAGitRepository)}
-		projects := projectConfig("collie", domain.WorktreeAuto)
+		projects := projectConfig("lassie", domain.WorktreeAuto)
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		submission, err := submitter.Submit(ctx, "lassie", "quick-fix", input)
 		run := submission.Run
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
@@ -126,11 +126,11 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{inspectErr: fmt.Errorf("project path %q: %w", "/project", app.ErrNotAGitRepository)}
-		projects := projectConfig("collie", domain.WorktreeAlways)
+		projects := projectConfig("lassie", domain.WorktreeAlways)
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		_, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		_, err := submitter.Submit(ctx, "lassie", "quick-fix", input)
 		if !errors.Is(err, app.ErrNotAGitRepository) {
 			t.Fatalf("Submit() error = %v, want app.ErrNotAGitRepository", err)
 		}
@@ -143,11 +143,11 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{}
-		projects := projectConfig("collie", domain.WorktreeNever)
+		projects := projectConfig("lassie", domain.WorktreeNever)
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		submission, err := submitter.Submit(ctx, "lassie", "quick-fix", input)
 		run := submission.Run
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
@@ -175,17 +175,17 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{}
-		projects := projectConfig("collie", domain.WorktreeNever)
+		projects := projectConfig("lassie", domain.WorktreeNever)
 
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
-		if _, err := submitter.Submit(ctx, "collie", "quick-fix", input); err != nil {
+		if _, err := submitter.Submit(ctx, "lassie", "quick-fix", input); err != nil {
 			t.Fatalf("first Submit() unexpected error: %v", err)
 		}
 
 		submitter = app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-2", "task-2", "step-2", "event-2"))
-		_, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		_, err := submitter.Submit(ctx, "lassie", "quick-fix", input)
 		if !errors.Is(err, app.ErrProjectActiveRun) {
 			t.Fatalf("second Submit() error = %v, want app.ErrProjectActiveRun", err)
 		}
@@ -195,14 +195,14 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{}
-		projects := projectConfig("collie", domain.WorktreeNever)
+		projects := projectConfig("lassie", domain.WorktreeNever)
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
 		if _, err := submitter.Submit(ctx, "unknown", "quick-fix", input); !errors.Is(err, app.ErrProjectNotFound) {
 			t.Errorf("Submit() error = %v, want app.ErrProjectNotFound", err)
 		}
-		if _, err := submitter.Submit(ctx, "collie", "missing", input); !errors.Is(err, app.ErrWorkflowNotFound) {
+		if _, err := submitter.Submit(ctx, "lassie", "missing", input); !errors.Is(err, app.ErrWorkflowNotFound) {
 			t.Errorf("Submit() error = %v, want app.ErrWorkflowNotFound", err)
 		}
 	})
@@ -214,15 +214,15 @@ func TestRunSubmitterSubmit(t *testing.T) {
 			inspectInfo: domain.GitInfo{CommitSHA: "abc123def", Branch: "main"},
 			createInfo: domain.WorktreeInfo{
 				Path:      filepath.Join(dir, "worktrees", "run-1"),
-				Branch:    "collie/run-1",
+				Branch:    "lassie/run-1",
 				CommitSHA: "abc123def",
 			},
 		}
-		projects := projectConfig("collie", domain.WorktreeAuto)
+		projects := projectConfig("lassie", domain.WorktreeAuto)
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		submission, err := submitter.Submit(ctx, "collie", "", "Fix the count of changes")
+		submission, err := submitter.Submit(ctx, "lassie", "", "Fix the count of changes")
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
 		}
@@ -246,14 +246,14 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{}
-		projects := projectConfig("collie", domain.WorktreeNever)
-		allowed := projects.Projects["collie"]
+		projects := projectConfig("lassie", domain.WorktreeNever)
+		allowed := projects.Projects["lassie"]
 		allowed.Workflows = []string{"quick-fix"}
-		projects.Projects["collie"] = allowed
+		projects.Projects["lassie"] = allowed
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		submission, err := submitter.Submit(ctx, "lassie", "quick-fix", input)
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
 		}
@@ -281,14 +281,14 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{}
-		projects := projectConfig("collie", domain.WorktreeNever)
-		allowlisted := projects.Projects["collie"]
+		projects := projectConfig("lassie", domain.WorktreeNever)
+		allowlisted := projects.Projects["lassie"]
 		allowlisted.Workflows = []string{"other-plan"}
-		projects.Projects["collie"] = allowlisted
+		projects.Projects["lassie"] = allowlisted
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		submission, err := submitter.Submit(ctx, "lassie", "quick-fix", input)
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
 		}
@@ -301,11 +301,11 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{}
-		projects := projectConfig("collie", domain.WorktreeNever)
+		projects := projectConfig("lassie", domain.WorktreeNever)
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		if _, err := submitter.Submit(ctx, "collie", "quick-fix", ""); !errors.Is(err, app.ErrTaskInputRequired) {
+		if _, err := submitter.Submit(ctx, "lassie", "quick-fix", ""); !errors.Is(err, app.ErrTaskInputRequired) {
 			t.Fatalf("Submit() error = %v, want ErrTaskInputRequired", err)
 		}
 	})
@@ -314,11 +314,11 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{}
-		projects := projectConfig("collie", domain.WorktreeNever)
+		projects := projectConfig("lassie", domain.WorktreeNever)
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		submission, err := submitter.Submit(ctx, "collie", "", "Fix the count of changes: it only shows changed programs")
+		submission, err := submitter.Submit(ctx, "lassie", "", "Fix the count of changes: it only shows changed programs")
 		if err != nil {
 			t.Fatalf("Submit() unexpected error: %v", err)
 		}
@@ -333,7 +333,7 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		submitter2 := app.NewRunSubmitter(store2, gitClient, workflows, projects,
 			filepath.Join(dir2, "worktrees"), sequentialIDs("run-2", "task-2", "step-2", "event-2"))
 
-		submission2, err := submitter2.Submit(ctx, "collie", "quick-fix", "Long detailed multi-line prompt\nwith steps", "  Custom Concise Title  ")
+		submission2, err := submitter2.Submit(ctx, "lassie", "quick-fix", "Long detailed multi-line prompt\nwith steps", "  Custom Concise Title  ")
 		if err != nil {
 			t.Fatalf("Submit(explicit title) unexpected error: %v", err)
 		}
@@ -347,7 +347,7 @@ func TestRunSubmitterSubmit(t *testing.T) {
 func openTestStore(t *testing.T, dir string) *sqlite.Store {
 	t.Helper()
 
-	store, err := sqlite.Open(context.Background(), filepath.Join(dir, "collie.db"))
+	store, err := sqlite.Open(context.Background(), filepath.Join(dir, "lassie.db"))
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}

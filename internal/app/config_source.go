@@ -3,7 +3,7 @@ package app
 import (
 	"sync"
 
-	"github.com/kasappeal/Collie/internal/domain"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // ConfigSource holds the active global configuration and pins an immutable
