@@ -1,5 +1,5 @@
-// Command collie is Collie's control plane: a background service (serve, up,
-// down) and a thin client (projects, workflows, run, status, events) talking
+// Command collie is Collie's control plane: a background service (up, down)
+// and a thin client (projects, workflows, run, status, events) talking
 // to it over a Unix socket.
 package main
 

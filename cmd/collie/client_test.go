@@ -565,6 +565,13 @@ func TestEmbeddedUIServer(t *testing.T) {
 		}
 	})
 
+	t.Run("dispatch rejects removed serve command", func(t *testing.T) {
+		err := dispatch([]string{"serve"})
+		if err == nil || !strings.Contains(err.Error(), `unknown command "serve"`) {
+			t.Fatalf("dispatch(serve) error = %v, want unknown command error", err)
+		}
+	})
+
 	t.Run("startService serves GET / and GET /v1/runs over TCP and shuts down cleanly on Stop", func(t *testing.T) {
 		root := t.TempDir()
 		paths := deriveRuntimePaths(filepath.Join(root, "config"), filepath.Join(root, "data"), filepath.Join(root, "run"))
