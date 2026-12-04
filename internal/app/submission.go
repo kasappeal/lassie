@@ -101,8 +101,10 @@ type SubmitRequest struct {
 // Submit resolves the workflow, prepares the execution environment declared by
 // the project's worktree mode, and stores the run. An empty workflow name is
 // a coordinated run: no workflow is selected, the run's coordinator triages
-// among the project's allowlisted workflows. The worktree is created during
-// submission so the run starts from the captured base commit.
+// among the project's allowlisted workflows. A named workflow is preselected
+// at submission and the run is still coordinated; the coordinator skips
+// triage. The worktree is created during submission so the run starts from
+// the captured base commit.
 func (s RunSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string, title ...string) (Submission, error) {
 	explicitTitle := ""
 	if len(title) > 0 {
@@ -154,7 +156,7 @@ func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submiss
 			}
 			if !allowlisted {
 				warnings = append(warnings, fmt.Sprintf(
-					"workflow %q is not in project %q's allowlist; the project coordinator will not triage it",
+					"workflow %q is outside project %q's allowlist; triage among the allowlist could not choose it",
 					workflowName, project))
 			}
 		}

@@ -414,20 +414,6 @@ func (c Client) Submit(ctx context.Context, target, text string) error {
 	return nil
 }
 
-// Read returns the agent's recent terminal output: the transcript tail the
-// agent itself produced. The CLI prints plain text (ANSI stripped), so the
-// output is used verbatim.
-func (c Client) Read(ctx context.Context, target string, lines int) (string, error) {
-	runner := c.runnerOrDefault()
-
-	output, err := runner.Output(ctx, "agent", "read", target,
-		"--source", "recent-unwrapped", "--lines", fmt.Sprint(lines))
-	if err != nil {
-		return "", fmt.Errorf("read agent %q: %w", target, err)
-	}
-	return string(output), nil
-}
-
 // RunPaneCommand submits a shell command to a pane's shell. The pane must be
 // at a shell prompt; the command is visible in the terminal as it runs.
 func (c Client) RunPaneCommand(ctx context.Context, paneID, command string) error {

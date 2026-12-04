@@ -136,6 +136,9 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	if closer, ok := executor.(app.StepTabCloser); ok {
 		coordinatorService.Tabs = closer
 	}
+	if fakeExecutor, ok := executor.(*fakeexecutor.Executor); ok {
+		fakeExecutor.Coordinator = coordinatorService
+	}
 
 	ctx := context.Background()
 	if err := scheduler.Reconcile(ctx); err != nil {

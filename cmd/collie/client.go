@@ -319,8 +319,8 @@ func fetchRun(paths runtimePaths, runID string) (runEntry, error) {
 func runRunCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	project := flags.String("project", "", "run against this registered project instead of the one containing the working directory")
-	workflowName := flags.String("workflow", "", "run this workflow directly instead of letting the coordinator triage")
-	flags.StringVar(workflowName, "w", "", "run this workflow directly instead of letting the coordinator triage")
+	workflowName := flags.String("workflow", "", "preselect this workflow: the run is still coordinated; the coordinator skips triage")
+	flags.StringVar(workflowName, "w", "", "preselect this workflow: the run is still coordinated; the coordinator skips triage")
 	title := flags.String("title", "", "concise task title (defaults to a title derived from the task input)")
 	asJSON := flags.Bool("json", false, "print the raw API response")
 	if err := flags.Parse(args); err != nil {

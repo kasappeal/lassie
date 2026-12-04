@@ -41,7 +41,7 @@ Submits a task and returns immediately once the run is created.
 
 | Flag | Meaning |
 | --- | --- |
-| `-w`, `--workflow <name>` | run this workflow directly, step by step, without a coordinator |
+| `-w`, `--workflow <name>` | preselect this workflow: the run is still coordinated; the coordinator skips triage |
 | `--project <name>` | run against a registered project other than the one containing the working directory (the longest registered path containing the cwd wins by default) |
 | `--title <title>` | override the initial concise task title (when omitted, Collie derives a title and kebab-case slug deterministically from the task input) |
 | `--json` | print the raw API response |
@@ -50,8 +50,8 @@ The task input is all remaining words, joined with spaces. Submission creates th
 
 Behavior by invocation:
 
-- **Coordinated** (no `-w`): no workflow at submission; the coordinator spawns in its Herdr tab, is briefed, and triages among the project's allowlist while `collie run` returns immediately. Step into the session any time with `collie attach <run-id> [--takeover]`. A workflow outside the project allowlist cannot be triaged; direct runs may still use it with a warning.
-- **Direct** (`-w`): the workflow is known immediately; no coordinator. The run executes step by step; each step's agent is prompted directly and its own words become the step summary.
+- **Triage** (no `-w`): no workflow at submission; the coordinator spawns in its Herdr tab, is briefed, and triages among the project's allowlist while `collie run` returns immediately. Step into the session any time with `collie attach <run-id> [--takeover]`.
+- **Preselected** (`-w`): the workflow is fixed by the user at submission; the coordinator still spawns and drives every step, but skips triage — `select-workflow` is rejected because a workflow is already selected. A workflow outside the project allowlist may be preselected, with a warning in the submission response.
 
 ### `collie ps [--project <name>] [--status <status>] [--json]`
 
@@ -67,7 +67,7 @@ Without `--json`, prints one tab-separated line per run: `<id>\t<status>\t<proje
 
 ### `collie status <run-id> [--json]`
 
-The run header (state, project, workflow, title, slug) and the per-step table (state, error, result summary), plus the run's execution metadata (session identifiers, settings). Any command accepting `<run-id>` (`status`, `events`, `attach`, `answer`, `cancel`, `delete`) accepts the full run ID, the task slug (matching the newest run with that slug), or a unique run ID prefix of at least 6 characters.
+The run header (state, project, workflow, title, slug) and the per-step table (state, error, result summary). Any command accepting `<run-id>` (`status`, `events`, `attach`, `answer`, `cancel`, `delete`) accepts the full run ID, the task slug (matching the newest run with that slug), or a unique run ID prefix of at least 6 characters.
 
 ### `collie events <run-id> [--json]`
 
@@ -75,14 +75,14 @@ The append-only event history — the complete chronological truth: every transi
 
 ### `collie attach <run-id> [--takeover]`
 
-Connects your terminal to the run's current agent session (for coordinated runs: the coordinator, always the latest session after splits).
+Connects your terminal to the run's coordinator session — the latest coordinator, handoff replacements included (step workers are not attach targets).
 
 - `--takeover` moves the session out of Herdr's window into this terminal.
 - Fails cleanly when the run has no attachable session yet.
 
 ### `collie answer <run-id> <reply...>`
 
-Delivers your reply to a **coordinated** run in `waiting_for_user`. The reply travels to the coordinator as a new prompt ("The user answered your question: … — Continue the run"), the run returns to `running`, and a `user_answered` event is recorded. Direct runs cannot be resumed this way (their executor has returned); the remedy is a new run.
+Delivers your reply to a run in `waiting_for_user`. The reply travels to the coordinator as a new prompt ("The user answered your question: … — Continue the run"), the run returns to `running`, and a `user_answered` event is recorded. Every run is coordinated, so every waiting run can be resumed this way; a run whose coordinator session was never persisted (e.g. interrupted between start and session creation) is rejected.
 
 ### `collie cancel <run-id>`
 

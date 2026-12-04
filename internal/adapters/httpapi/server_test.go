@@ -387,6 +387,7 @@ func TestServerRoutes(t *testing.T) {
 			`<textarea id="new-run-input" class="composer-input" rows="2" aria-label="Task prompt"`,
 			`id="waiting-answer-input-highlight" class="composer-highlight" aria-hidden="true"`,
 			`id="waiting-answer-input" class="composer-input" rows="2" aria-label="Answer for coordinator"`,
+			`placeholder="Type your answer for the coordinator…"`,
 			"renderComposerMarkdownHTML",
 			"autoGrowComposer",
 			"syncNewRunComposer",
@@ -479,6 +480,7 @@ func TestServerRoutes(t *testing.T) {
 			`id="theme-icon-moon"`,
 			"window.confirm",
 			`>Cancel Run</button>`,
+			"requires coordinated run",
 		} {
 			if strings.Contains(body, unwanted) {
 				t.Errorf("GET / body unexpectedly contains %q", unwanted)
@@ -1252,7 +1254,7 @@ const waitingRun = {
   project: "collie",
   workflow: "quick-fix",
   status: "waiting_for_user",
-  metadata: { role: "coordinator" },
+  metadata: { agent_name: "collie-run-1" },
   task: { title: "Waiting run", slug: "waiting-run", input: "Prompt" },
   steps: []
 };
@@ -1302,6 +1304,10 @@ const drawerHTML = elements["drawer-body"].innerHTML;
 const restoredTa = elements["waiting-answer-input"];
 assert(drawerHTML.includes('id="waiting-answer-input-highlight" class="composer-highlight" aria-hidden="true"'),
   "renderDrawer should include waiting composer highlight layer");
+assert(drawerHTML.includes('placeholder="Type your answer for the coordinator…"'),
+  "a waiting run should render the coordinator answer placeholder: " + drawerHTML);
+assert(!drawerHTML.includes('requires coordinated run'),
+  "a waiting run must not claim a coordinator-less run is possible: " + drawerHTML);
 assert(restoredTa.value === "\nDraft **markdown** reply",
   "renderDrawer should programmatically restore leading-newline draft on new textarea element, got " + JSON.stringify(restoredTa.value));
 assert(restoredTa.scrollTop === 140 && waitingHl.scrollTop === 140,
@@ -1647,7 +1653,7 @@ assert(badgeHTML.includes("<span class=\"json-badge\"><span class=\"json-key\">s
 const waitingRun = Object.assign({}, run, {
   id: "01a21e0c-bd67-7551-929c-waiting00001",
   status: "waiting_for_user",
-  metadata: { role: "coordinator" }
+  metadata: { agent_name: "collie-run-1" }
 });
 const waitingEvents = [
   {

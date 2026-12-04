@@ -2621,7 +2621,6 @@ main {
       const reason = isRecovered
         ? `Run interrupted by service restart (${recoveryReason}). Send an answer to resume the coordinator.`
         : (evData.reason || "This run is waiting for your input to continue.");
-      const isCoordinated = run.metadata && run.metadata.role === "coordinator";
 
       waitingHTML = `
         <section class="waiting-section">
@@ -2629,7 +2628,7 @@ main {
           <form id="waiting-answer-form" class="waiting-form">
             <div class="composer-wrap">
               <div id="waiting-answer-input-highlight" class="composer-highlight" aria-hidden="true"></div>
-              <textarea id="waiting-answer-input" class="composer-input" rows="2" aria-label="Answer for coordinator" placeholder="${isCoordinated ? "Type your answer for the coordinator…" : "Type your answer (requires coordinated run)…"}" required>${escapeHTML(savedAnswerText)}</textarea>
+              <textarea id="waiting-answer-input" class="composer-input" rows="2" aria-label="Answer for coordinator" placeholder="Type your answer for the coordinator…" required>${escapeHTML(savedAnswerText)}</textarea>
             </div>
             <div class="waiting-actions">
               ${isRecovered ? `<button type="button" id="waiting-resume-btn" aria-disabled="false">Resume Run</button>` : ""}
