@@ -1757,7 +1757,8 @@ main {
     selectedStepByRun: {},
     newRunSubmitting: false,
     answerSubmitting: false,
-    messageSubmitting: false
+    messageSubmitting: false,
+    rerunSubmitting: false
   };
 
   function escapeHTML(val) {
@@ -2062,6 +2063,20 @@ main {
     const hasText = val.trim().length > 0;
     const isBusy = Boolean(state && state.messageSubmitting);
     setButtonDisabledState(sendBtn, isBusy || !hasText);
+  }
+
+  function syncFailedRerunComposer() {
+    const ta = document.getElementById("failed-rerun-input");
+    const highlightEl = document.getElementById("failed-rerun-input-highlight");
+    const submitBtn = document.getElementById("failed-rerun-btn");
+    const val = ta ? String(ta.value || "") : "";
+    if (highlightEl) {
+      highlightEl.innerHTML = renderComposerMarkdownHTML(val);
+    }
+    autoGrowComposer(ta, highlightEl, true);
+    const hasText = val.trim().length > 0;
+    const isBusy = Boolean(state && state.rerunSubmitting);
+    setButtonDisabledState(submitBtn, isBusy || !hasText);
   }
 
   function shortID(id) {
@@ -2702,6 +2717,14 @@ main {
     const hadMessageFocus = messageInput && document.activeElement === messageInput;
     const messageSelStart = hadMessageFocus ? messageInput.selectionStart : null;
     const messageSelEnd = hadMessageFocus ? messageInput.selectionEnd : null;
+    const rerunInput = document.getElementById("failed-rerun-input");
+    const savedRerunText = rerunInput ? rerunInput.value : null;
+    const savedRerunScrollTop = rerunInput ? (rerunInput.scrollTop || 0) : 0;
+    const savedRerunScrollLeft = rerunInput ? (rerunInput.scrollLeft || 0) : 0;
+    const hadRerunFocus = rerunInput && document.activeElement === rerunInput;
+    const rerunSelStart = hadRerunFocus ? rerunInput.selectionStart : null;
+    const rerunSelEnd = hadRerunFocus ? rerunInput.selectionEnd : null;
+    const rerunDraft = savedRerunText === null ? String((run.task && run.task.input) || "") : savedRerunText;
 
     // Remember open <details> elements before re-render
     const bodyEl = document.getElementById("drawer-body");
@@ -2760,7 +2783,7 @@ main {
 
     // 1b. Running-or-settled inline message form
     let runningHTML = "";
-    const settledMessage = ["succeeded", "failed", "cancelled"].includes(run.status);
+    const settledMessage = ["succeeded", "cancelled"].includes(run.status);
     const hasCoordinatorSession = Boolean(run.metadata && run.metadata.agent_name);
     if (run.status === "running" || (settledMessage && hasCoordinatorSession)) {
       const messageReason = settledMessage
@@ -2777,6 +2800,25 @@ main {
             </div>
             <div class="waiting-actions">
               <button type="submit" id="running-send-btn" class="amber" disabled aria-disabled="true" title="Send message (Ctrl+Enter / ⌘+Enter; Enter for newline)">Send Message</button>
+            </div>
+          </form>
+        </section>
+      `;
+    }
+
+    // 1c. Failed-run re-run prompt form
+    let failedHTML = "";
+    if (run.status === "failed") {
+      failedHTML = `
+        <section class="waiting-section">
+          <div class="waiting-reason">This run failed. Edit the prompt and re-run it as a new run.</div>
+          <form id="failed-rerun-form" class="waiting-form">
+            <div class="composer-wrap">
+              <div id="failed-rerun-input-highlight" class="composer-highlight" aria-hidden="true"></div>
+              <textarea id="failed-rerun-input" class="composer-input" rows="2" aria-label="Prompt for the re-run" placeholder="Describe what the new run should do…" required>${escapeHTML(rerunDraft)}</textarea>
+            </div>
+            <div class="waiting-actions">
+              <button type="submit" id="failed-rerun-btn" class="amber" disabled aria-disabled="true" title="Re-run (Ctrl+Enter / ⌘+Enter; Enter for newline)">Re-run</button>
             </div>
           </form>
         </section>
@@ -2830,7 +2872,7 @@ main {
       </section>
     `;
 
-    const composerHTML = waitingHTML + runningHTML;
+    const composerHTML = waitingHTML + failedHTML + runningHTML;
     bodyEl.innerHTML = run.status === "waiting_for_user"
       ? topBadgesHTML + composerHTML + infoHTML + pipelineHTML + ledgerHTML
       : topBadgesHTML + infoHTML + pipelineHTML + composerHTML + ledgerHTML;
@@ -3032,6 +3074,80 @@ main {
       });
     }
 
+    // Bind failed-run re-run form submission
+    const rerunForm = document.getElementById("failed-rerun-form");
+    if (rerunForm) {
+      const ta = document.getElementById("failed-rerun-input");
+      const highlightEl = document.getElementById("failed-rerun-input-highlight");
+      const submitBtn = document.getElementById("failed-rerun-btn");
+
+      if (ta) {
+        ta.value = rerunDraft;
+        ta.scrollTop = savedRerunScrollTop;
+        ta.scrollLeft = savedRerunScrollLeft;
+      }
+
+      syncFailedRerunComposer();
+
+      if (ta) {
+        ta.addEventListener("input", syncFailedRerunComposer);
+        ta.addEventListener("scroll", () => {
+          if (highlightEl) {
+            highlightEl.scrollTop = ta.scrollTop;
+            highlightEl.scrollLeft = ta.scrollLeft;
+          }
+        });
+        ta.addEventListener("keydown", handleFailedRerunKeydown);
+      }
+
+      const submitRerun = async () => {
+        const input = ta ? String(ta.value || "").trim() : "";
+        if (!input || state.rerunSubmitting) return;
+        state.rerunSubmitting = true;
+        syncFailedRerunComposer();
+        if (submitBtn) submitBtn.textContent = "Re-running…";
+        try {
+          const payload = { project: run.project, input };
+          if (run.workflow) payload.workflow = run.workflow;
+          const res = await fetch("/v1/runs", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showToast(data.error || `Re-run failed (${res.status})`);
+            state.rerunSubmitting = false;
+            syncFailedRerunComposer();
+            if (submitBtn) submitBtn.textContent = "Re-run";
+            return;
+          }
+          const liveTa = document.getElementById("failed-rerun-input") || ta;
+          if (liveTa) {
+            liveTa.value = "";
+            liveTa.scrollTop = 0;
+            liveTa.scrollLeft = 0;
+          }
+          state.rerunSubmitting = false;
+          syncFailedRerunComposer();
+          if (submitBtn) submitBtn.textContent = "Re-run";
+          showToast(`Re-run started as ${shortID(data.id)}`);
+          await pollAll();
+          if (data.id) selectRun(data.id);
+        } catch (err) {
+          showToast("Network error starting the re-run");
+          state.rerunSubmitting = false;
+          syncFailedRerunComposer();
+          if (submitBtn) submitBtn.textContent = "Re-run";
+        }
+      };
+
+      rerunForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        await submitRerun();
+      });
+    }
+
     // Restore focus if the user was typing an answer
     if (hadAnswerFocus) {
       const newTa = document.getElementById("waiting-answer-input");
@@ -3050,6 +3166,17 @@ main {
         newTa.focus();
         if (messageSelStart !== null && messageSelEnd !== null) {
           newTa.setSelectionRange(messageSelStart, messageSelEnd);
+        }
+      }
+    }
+
+    // Restore focus if the user was editing a re-run prompt
+    if (hadRerunFocus) {
+      const newTa = document.getElementById("failed-rerun-input");
+      if (newTa) {
+        newTa.focus();
+        if (rerunSelStart !== null && rerunSelEnd !== null) {
+          newTa.setSelectionRange(rerunSelStart, rerunSelEnd);
         }
       }
     }
@@ -3540,6 +3667,10 @@ main {
     handleComposerKeydown(e, "running-send-btn", "running-message-form");
   }
 
+  function handleFailedRerunKeydown(e) {
+    handleComposerKeydown(e, "failed-rerun-btn", "failed-rerun-form");
+  }
+
   function handleComposerWindowResize() {
     const newRunModal = document.getElementById("new-run-modal");
     if (newRunModal && !newRunModal.hidden) {
@@ -3551,6 +3682,9 @@ main {
     }
     if (drawer && !drawer.hidden && document.getElementById("running-message-input")) {
       syncRunningMessageComposer();
+    }
+    if (drawer && !drawer.hidden && document.getElementById("failed-rerun-input")) {
+      syncFailedRerunComposer();
     }
   }
   window.addEventListener("resize", handleComposerWindowResize);

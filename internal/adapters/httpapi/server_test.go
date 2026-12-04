@@ -1141,10 +1141,13 @@ assert(messageSubmitCount === 2 && disabledMessageCmdEnter.defaultPrevented, "di
 				"syncNewRunComposer",
 				"syncWaitingAnswerComposer",
 				"syncRunningMessageComposer",
+				"syncFailedRerunComposer",
 				"handleComposerKeydown",
 				"handleWaitingAnswerKeydown",
 				"handleRunningMessageKeydown",
+				"handleFailedRerunKeydown",
 				"handleComposerWindowResize",
+				"shortID",
 				"formatTimestamp",
 				"stateIconSVG",
 				"statusBadgeHTML",
@@ -1331,7 +1334,8 @@ const state = {
   selectedStepByRun: {},
   newRunSubmitting: false,
   answerSubmitting: false,
-  messageSubmitting: false
+  messageSubmitting: false,
+  rerunSubmitting: false
 };
 
 const elements = {
@@ -1488,6 +1492,7 @@ document.activeElement = waitingTa;
 // Simulate fresh DOM nodes created on renderDrawer innerHTML replacement (where browser HTML parser strips a leading newline from <textarea>)
 let submitHandler = null;
 let messageSubmitHandler = null;
+let rerunSubmitHandler = null;
 Object.defineProperty(elements["drawer-body"], "innerHTML", {
   get() { return this._html || ""; },
   set(html) {
@@ -1550,6 +1555,43 @@ Object.defineProperty(elements["drawer-body"], "innerHTML", {
         }
       };
     }
+    if (status === "failed") {
+      const match = html.match(/id="failed-rerun-input"[^>]*>([\s\S]*?)<\/textarea>/);
+      const rawDraft = match ? match[1] : "";
+      const draft = rawDraft
+        .replace(/&#39;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/&gt;/g, ">")
+        .replace(/&lt;/g, "<")
+        .replace(/&amp;/g, "&");
+      elements["failed-rerun-input"] = {
+        value: draft,
+        _scrollHeight: null,
+        get scrollHeight() {
+          if (this._scrollHeight !== null) return this._scrollHeight;
+          return this.value ? 300 : 40;
+        },
+        set scrollHeight(v) { this._scrollHeight = v; },
+        scrollTop: 0,
+        scrollLeft: 0,
+        offsetWidth: 400,
+        clientWidth: 400,
+        selectionStart: 0,
+        selectionEnd: 0,
+        focused: false,
+        style: {},
+        addEventListener() {},
+        focus() { this.focused = true; },
+        setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; }
+      };
+      elements["failed-rerun-input-highlight"] = { innerHTML: "", scrollTop: 0, scrollLeft: 0, style: {} };
+      elements["failed-rerun-btn"] = makeButton();
+      elements["failed-rerun-form"] = {
+        addEventListener(ev, fn) {
+          if (ev === "submit") rerunSubmitHandler = fn;
+        }
+      };
+    }
   }
 });
 
@@ -1577,8 +1619,12 @@ assert(restoredTa.focused === true && restoredTa.selectionStart === 7 && restore
 // Simulate drawer re-render while answer POST is in flight, then verify live #waiting-answer-input is cleared
 const pendingFetches = [];
 const fetch = (url, opts) => new Promise(resolve => { pendingFetches.push({ url, opts, resolve }); });
-const showToast = () => {};
-const pollAll = async () => {};
+const toastMessages = [];
+const showToast = (msg) => { toastMessages.push(msg); };
+let pollAllCalls = 0;
+const pollAll = async () => { pollAllCalls += 1; };
+const selectedRunCalls = [];
+const selectRun = async (id) => { selectedRunCalls.push(id); };
 assert(typeof submitHandler === "function", "renderDrawer should bind submit handler on #waiting-answer-form");
 (async () => {
   const submitPromise = submitHandler({ preventDefault() {} });
@@ -1718,6 +1764,8 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
     "a settled run must not render the running placeholder: " + settledHTML);
   assert(!settledHTML.includes('id="waiting-answer-form"'),
     "a settled run must not render the waiting answer composer");
+  assert(!settledHTML.includes('id="failed-rerun-form"'),
+    "a succeeded run must not render the failed-run re-run composer: " + settledHTML);
   assert(typeof messageSubmitHandler === "function", "renderDrawer should bind submit handler on a settled #running-message-form");
 
   const settledTa = elements["running-message-input"];
@@ -1745,7 +1793,7 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
     id: "run-set-2",
     project: "lassie",
     workflow: "quick-fix",
-    status: "failed",
+    status: "cancelled",
     task: { title: "Settled run without session", slug: "settled-run-2", input: "Prompt" },
     steps: []
   };
@@ -1758,6 +1806,174 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
   const settledNoAgentHTML = elements["drawer-body"].innerHTML;
   assert(!settledNoAgentHTML.includes("running-message-form"),
     "a settled run without a coordinator session must not render the message composer: " + settledNoAgentHTML);
+
+  // A cancelled run with a coordinator session keeps the settled message composer and gets no re-run composer
+  const cancelledRun = {
+    id: "run-can-1",
+    project: "lassie",
+    workflow: "quick-fix",
+    status: "cancelled",
+    metadata: { agent_name: "lassie-run-1" },
+    task: { title: "Cancelled run", slug: "cancelled-run", input: "Prompt" },
+    steps: []
+  };
+  state.runs = [cancelledRun];
+  state.selectedRunId = cancelledRun.id;
+  state.eventsByRun[cancelledRun.id] = [];
+  document.activeElement = null;
+  state.lastDrawerSig = "";
+  renderDrawer();
+  const cancelledHTML = elements["drawer-body"].innerHTML;
+  assert(cancelledHTML.includes('id="running-message-form"'),
+    "a cancelled run with a coordinator session should keep the settled message composer: " + cancelledHTML);
+  assert(!cancelledHTML.includes('id="failed-rerun-form"'),
+    "a cancelled run must not render the failed-run re-run composer: " + cancelledHTML);
+
+  // 7. Failed-run re-run composer: rendered instead of the settled message composer, prefilled with the task input,
+  // auto-grows and highlights like the other drawer composers, keeps the draft on failure, toasts and selects the new run on success
+  const failedRun = {
+    id: "run-fail-1",
+    project: "lassie",
+    workflow: "quick-fix",
+    status: "failed",
+    metadata: { agent_name: "lassie-run-1" },
+    task: { title: "Failed run", slug: "failed-run", input: "Original **task** prompt" },
+    steps: []
+  };
+  state.runs = [failedRun];
+  state.selectedRunId = failedRun.id;
+  state.eventsByRun[failedRun.id] = [];
+  document.activeElement = null;
+  state.lastDrawerSig = "";
+  renderDrawer();
+  const failedHTML = elements["drawer-body"].innerHTML;
+  assert(failedHTML.includes('id="failed-rerun-form"') && failedHTML.includes('id="failed-rerun-input"'),
+    "a failed run should render the re-run composer: " + failedHTML);
+  assert(failedHTML.includes("This run failed. Edit the prompt and re-run it as a new run."),
+    "a failed run should explain the re-run composer: " + failedHTML);
+  assert(elements["failed-rerun-input"].value === "Original **task** prompt",
+    "the re-run composer should be prefilled with the run's task input, got " + JSON.stringify(elements["failed-rerun-input"].value));
+  assert(!failedHTML.includes('id="running-message-form"'),
+    "a failed run must not render the settled message composer even with a coordinator session: " + failedHTML);
+  assert(failedHTML.indexOf("Step Pipeline Graph") < failedHTML.indexOf('id="failed-rerun-form"') &&
+    failedHTML.indexOf('id="failed-rerun-form"') < failedHTML.indexOf("Events log"),
+    "a failed run should render the re-run composer in the settled composer position: " + failedHTML);
+  assert(elements["failed-rerun-btn"].disabled === false,
+    "the re-run button should be enabled for a prefilled prompt");
+  assert(elements["failed-rerun-input"].style.height === "300px" && elements["failed-rerun-input-highlight"].style.height === "300px",
+    "the re-run composer should auto-grow to its content, got " + JSON.stringify(elements["failed-rerun-input"].style));
+  assert(elements["failed-rerun-input-highlight"].innerHTML.includes('<span class="md-bold">'),
+    "the re-run composer should render live Markdown highlighting for the prefilled prompt");
+
+  // Slack keyboard semantics: Ctrl+Enter submits, Shift+Enter/Enter stay newlines, and the disabled button guards submit
+  const rerunEnterEv = { key: "Enter", ctrlKey: true, preventDefault() { this.defaultPrevented = true; } };
+  handleFailedRerunKeydown(rerunEnterEv);
+  assert(rerunEnterEv.defaultPrevented, "Ctrl+Enter in the re-run composer should submit the form");
+  const rerunShiftEv = { key: "Enter", shiftKey: true, preventDefault() { this.defaultPrevented = true; } };
+  handleFailedRerunKeydown(rerunShiftEv);
+  assert(!rerunShiftEv.defaultPrevented, "Shift+Enter in the re-run composer should insert a newline, not submit");
+  const rerunPlainEv = { key: "Enter", preventDefault() { this.defaultPrevented = true; } };
+  handleFailedRerunKeydown(rerunPlainEv);
+  assert(!rerunPlainEv.defaultPrevented, "plain Enter in the re-run composer should insert a newline, not submit");
+
+  // Window resize re-syncs the open re-run composer to the updated 40vh cap
+  elements["failed-rerun-input"].scrollHeight = 460;
+  window.innerHeight = 500; // 40vh = 200px
+  handleComposerWindowResize();
+  assert(elements["failed-rerun-input"].style.height === "200px" && elements["failed-rerun-input-highlight"].style.height === "200px",
+    "window resize should re-clamp the open re-run composer to the updated 40vh (200px)");
+  window.innerHeight = 800;
+
+  // Draft, scroll, focus, and caret survive a drawer re-render
+  const rerunTa = elements["failed-rerun-input"];
+  rerunTa.value = "Edited **prompt** for retry";
+  rerunTa.scrollHeight = 460;
+  rerunTa.scrollTop = 90;
+  rerunTa.selectionStart = 2;
+  rerunTa.selectionEnd = 6;
+  document.activeElement = rerunTa;
+  state.lastDrawerSig = "";
+  renderDrawer();
+  const rerunTa2 = elements["failed-rerun-input"];
+  assert(rerunTa2 !== rerunTa, "re-render should replace #failed-rerun-input element");
+  assert(rerunTa2.value === "Edited **prompt** for retry",
+    "renderDrawer should restore the re-run draft on the new textarea, got " + JSON.stringify(rerunTa2.value));
+  assert(rerunTa2.scrollTop === 90 && elements["failed-rerun-input-highlight"].scrollTop === 90,
+    "renderDrawer should restore saved scrollTop on the re-run textarea and highlight layer");
+  assert(rerunTa2.focused === true && rerunTa2.selectionStart === 2 && rerunTa2.selectionEnd === 6,
+    "renderDrawer should restore focus and selection range on #failed-rerun-input");
+
+  assert(typeof rerunSubmitHandler === "function", "renderDrawer should bind submit handler on #failed-rerun-form");
+
+  // Empty/whitespace-only input never posts
+  const rerunTa3 = elements["failed-rerun-input"];
+  rerunTa3.value = "  \n\t ";
+  rerunSubmitHandler({ preventDefault() {} });
+  assert(pendingFetches.length === 0, "a whitespace-only re-run prompt must not POST /v1/runs");
+
+  // A failed request keeps the draft and toasts the error
+  const rerunTa4 = elements["failed-rerun-input"];
+  rerunTa4.value = "  Edited **prompt** for retry  ";
+  const rerunSubmit = rerunSubmitHandler({ preventDefault() {} });
+  assert(state.rerunSubmitting === true, "rerunSubmitting should be true while POST is in flight");
+  assert(elements["failed-rerun-btn"].disabled === true, "the re-run button should disable while in flight");
+  const rerunRequest = pendingFetches.shift();
+  assert(rerunRequest && rerunRequest.url === "/v1/runs" && rerunRequest.opts.method === "POST",
+    "the re-run composer should POST /v1/runs, got " + JSON.stringify(rerunRequest));
+  const rerunPayload = JSON.parse(rerunRequest.opts.body);
+  assert(rerunPayload.project === "lassie" && rerunPayload.input === "Edited **prompt** for retry" && rerunPayload.workflow === "quick-fix",
+    "the re-run payload should carry project, trimmed input, and the run's workflow, got " + JSON.stringify(rerunPayload));
+  rerunRequest.resolve({ ok: false, status: 500, json: async () => ({ error: "storage unavailable" }) });
+  await rerunSubmit;
+  assert(elements["failed-rerun-input"].value === "  Edited **prompt** for retry  ",
+    "a failed re-run request should keep the draft, got " + JSON.stringify(elements["failed-rerun-input"].value));
+  assert(state.rerunSubmitting === false, "rerunSubmitting should reset after a failed re-run request");
+  assert(elements["failed-rerun-btn"].disabled === false, "the re-run button should re-enable after a failed re-run request");
+  assert(toastMessages.includes("storage unavailable"),
+    "a failed re-run request should toast the server error, got " + JSON.stringify(toastMessages));
+
+  // A successful request clears the draft, toasts, polls, and selects the new run
+  toastMessages.length = 0;
+  const rerunTa5 = elements["failed-rerun-input"];
+  rerunTa5.value = "Try again";
+  const rerunSuccess = rerunSubmitHandler({ preventDefault() {} });
+  const rerunSuccessRequest = pendingFetches.shift();
+  rerunSuccessRequest.resolve({ ok: true, json: async () => ({ id: "run-new-1" }) });
+  await rerunSuccess;
+  assert(elements["failed-rerun-input"].value === "", "a started re-run should clear the draft");
+  assert(toastMessages.includes("Re-run started as run-new-1"),
+    "a started re-run should toast the new run id, got " + JSON.stringify(toastMessages));
+  assert(pollAllCalls > 0, "a started re-run should poll for the new run");
+  assert(selectedRunCalls.includes("run-new-1"),
+    "a started re-run should select the new run, got " + JSON.stringify(selectedRunCalls));
+  assert(state.rerunSubmitting === false, "rerunSubmitting should reset after a started re-run");
+
+  // A run without a workflow posts no workflow field
+  const failedNoWorkflowRun = {
+    id: "run-fail-2",
+    project: "lassie",
+    workflow: "",
+    status: "failed",
+    task: { title: "Failed run without workflow", slug: "failed-run-2", input: "Prompt" },
+    steps: []
+  };
+  state.runs = [failedNoWorkflowRun];
+  state.selectedRunId = failedNoWorkflowRun.id;
+  state.eventsByRun[failedNoWorkflowRun.id] = [];
+  document.activeElement = null;
+  state.lastDrawerSig = "";
+  renderDrawer();
+  const rerunNoWorkflowTa = elements["failed-rerun-input"];
+  rerunNoWorkflowTa.value = "Retry without workflow";
+  const rerunNoWorkflow = rerunSubmitHandler({ preventDefault() {} });
+  const rerunNoWorkflowRequest = pendingFetches.shift();
+  const rerunNoWorkflowPayload = JSON.parse(rerunNoWorkflowRequest.opts.body);
+  assert(rerunNoWorkflowPayload.project === "lassie" && rerunNoWorkflowPayload.input === "Retry without workflow",
+    "a re-run without a workflow should still carry project and input, got " + JSON.stringify(rerunNoWorkflowPayload));
+  assert(!Object.prototype.hasOwnProperty.call(rerunNoWorkflowPayload, "workflow"),
+    "a re-run of a run without a workflow must not send a workflow field, got " + JSON.stringify(rerunNoWorkflowPayload));
+  rerunNoWorkflowRequest.resolve({ ok: true, json: async () => ({ id: "run-new-2" }) });
+  await rerunNoWorkflow;
 })().catch(err => { console.error(err); process.exit(1); });
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
