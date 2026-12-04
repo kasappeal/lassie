@@ -619,12 +619,39 @@ main {
 }
 
 /* Pipeline DAG row (used in Detail Drawer) */
+.dag-row-wrap {
+  position: relative;
+}
+.dag-row-wrap::before,
+.dag-row-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 22px;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity .15s;
+}
+.dag-row-wrap::before {
+  left: 0;
+  background: linear-gradient(to right, var(--surface), transparent);
+}
+.dag-row-wrap::after {
+  right: 0;
+  background: linear-gradient(to left, var(--surface), transparent);
+}
+.dag-row-wrap.fade-left::before,
+.dag-row-wrap.fade-right::after {
+  opacity: 1;
+}
 .dag-row {
   display: flex;
   align-items: stretch;
   gap: 0;
   overflow-x: auto;
-  padding: 4px 2px;
+  padding: 10px 2px 17px;
 }
 .dag-node {
   flex: 0 0 185px;
@@ -2443,11 +2470,13 @@ main {
     const steps = run.steps || [];
     if (steps.length === 0) {
       return `
-        <div class="dag-row">
-          <div class="dag-node s-${escapeHTML(run.status)}">
-            <div class="dag-node-head">
-              <span class="dag-step-id">${run.workflow ? escapeHTML(run.workflow) : "coordinator triage"}</span>
-              ${stateIconSVG(run.status)}
+        <div class="dag-row-wrap">
+          <div class="dag-row">
+            <div class="dag-node s-${escapeHTML(run.status)}">
+              <div class="dag-node-head">
+                <span class="dag-step-id">${run.workflow ? escapeHTML(run.workflow) : "coordinator triage"}</span>
+                ${stateIconSVG(run.status)}
+              </div>
             </div>
           </div>
         </div>
@@ -2483,7 +2512,20 @@ main {
         `);
       }
     });
-    return `<div class="dag-row">${parts.join("")}</div>`;
+    return `<div class="dag-row-wrap"><div class="dag-row">${parts.join("")}</div></div>`;
+  }
+
+  function syncDAGRowFades(row) {
+    const wrap = row.parentElement;
+    if (!wrap || !wrap.classList.contains("dag-row-wrap")) return;
+    const max = row.scrollWidth - row.clientWidth;
+    const overflowing = max > 1;
+    wrap.classList.toggle("fade-left", overflowing && row.scrollLeft > 1);
+    wrap.classList.toggle("fade-right", overflowing && row.scrollLeft < max - 1);
+  }
+
+  function syncAllDAGRowFades() {
+    document.querySelectorAll(".dag-row").forEach(syncDAGRowFades);
   }
 
   function renderSelectedStepDetailHTML(run) {
@@ -2721,6 +2763,13 @@ main {
         }
       });
     });
+
+    // Sync pipeline graph overflow fades and track horizontal scrolling
+    bodyEl.querySelectorAll(".dag-row").forEach(row => {
+      syncDAGRowFades(row);
+      row.addEventListener("scroll", () => syncDAGRowFades(row), { passive: true });
+    });
+    syncAllDAGRowFades();
 
     // Bind details toggle tracking
     bodyEl.querySelectorAll("details[data-detail-key]").forEach(d => {
@@ -3312,6 +3361,7 @@ main {
     }
   }
   window.addEventListener("resize", handleComposerWindowResize);
+  window.addEventListener("resize", syncAllDAGRowFades);
 
   newRunInputEl.addEventListener("input", syncNewRunComposer);
   newRunInputEl.addEventListener("scroll", () => {
