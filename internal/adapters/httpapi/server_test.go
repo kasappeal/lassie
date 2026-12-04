@@ -388,12 +388,19 @@ func TestServerRoutes(t *testing.T) {
 			`id="waiting-answer-input-highlight" class="composer-highlight" aria-hidden="true"`,
 			`id="waiting-answer-input" class="composer-input" rows="2" aria-label="Answer for coordinator"`,
 			`placeholder="Type your answer for the coordinator…"`,
+			`id="running-message-input-highlight"`,
+			`id="running-message-input" class="composer-input" rows="2" aria-label="Message for coordinator"`,
+			`placeholder="Message the coordinator…"`,
+			`id="running-message-form"`,
+			`id="running-send-btn"`,
 			"renderComposerMarkdownHTML",
 			"autoGrowComposer",
 			"syncNewRunComposer",
 			"syncWaitingAnswerComposer",
+			"syncRunningMessageComposer",
 			"handleNewRunInputKeydown",
 			"handleWaitingAnswerKeydown",
+			"handleRunningMessageKeydown",
 			`aria-label="Cancel Run"`,
 			`id="drawer-cancel-btn"`,
 			`class="danger drawer-cancel-btn"`,
@@ -652,6 +659,25 @@ const seqNewQuestion = [
 const gotNewQuestion = findLatestNeedsUserEvent(seqNewQuestion);
 assert(gotNewQuestion && gotNewQuestion.id === "e3" && gotNewQuestion.data.reason === "New question?",
   "expected latest unanswered run_needs_user (e3), got " + JSON.stringify(gotNewQuestion));
+
+// 4. [run_needs_user, user_messaged, user_answered] -> still null (a message never resolves a wait)
+const seqMessagedThenAnswered = [
+  { id: "e1", type: "run_needs_user", data: { reason: "Which approach?", door: "manager" } },
+  { id: "e2", type: "user_messaged", data: { message: "Skip the retry" } },
+  { id: "e3", type: "user_answered", data: { answer: "Approach B" } }
+];
+const gotMessagedThenAnswered = findLatestNeedsUserEvent(seqMessagedThenAnswered);
+assert(gotMessagedThenAnswered === null,
+  "user_messaged must be transparent to the answered wait, got " + JSON.stringify(gotMessagedThenAnswered));
+
+// 5. [run_needs_user, user_messaged] -> still returns the run_needs_user
+const seqMessagedOnly = [
+  { id: "e1", type: "run_needs_user", data: { reason: "Which approach?", door: "manager" } },
+  { id: "e2", type: "user_messaged", data: { message: "Skip the retry" } }
+];
+const gotMessagedOnly = findLatestNeedsUserEvent(seqMessagedOnly);
+assert(gotMessagedOnly && gotMessagedOnly.id === "e1" && gotMessagedOnly.type === "run_needs_user",
+  "user_messaged must not resolve an open wait, got " + JSON.stringify(gotMessagedOnly));
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
@@ -773,6 +799,7 @@ assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
 				"handleComposerKeydown",
 				"handleNewRunInputKeydown",
 				"handleWaitingAnswerKeydown",
+				"handleRunningMessageKeydown",
 			} {
 				src, err := extractJSFunction(body, fnName)
 				if err != nil {
@@ -803,12 +830,22 @@ const newRunForm = {
 const answerForm = {
   requestSubmit() { answerSubmitCount++; }
 };
+let messageSubmitCount = 0;
+const messageSendBtn = {
+  disabled: false,
+  getAttribute(k) { return k === "aria-disabled" ? (this.disabled ? "true" : "false") : null; }
+};
+const messageForm = {
+  requestSubmit() { messageSubmitCount++; }
+};
 const document = {
   getElementById(id) {
     if (id === "modal-submit-btn") return submitBtn;
     if (id === "new-run-form") return newRunForm;
     if (id === "waiting-send-btn") return sendBtn;
     if (id === "waiting-answer-form") return answerForm;
+    if (id === "running-send-btn") return messageSendBtn;
+    if (id === "running-message-form") return messageForm;
     return null;
   }
 };
@@ -837,6 +874,10 @@ const plainAnswerEnter = makeEvent({});
 handleWaitingAnswerKeydown(plainAnswerEnter);
 assert(answerSubmitCount === 0 && !plainAnswerEnter.defaultPrevented, "plain Enter should allow native newline in waiting answer");
 
+const plainMessageEnter = makeEvent({});
+handleRunningMessageKeydown(plainMessageEnter);
+assert(messageSubmitCount === 0 && !plainMessageEnter.defaultPrevented, "plain Enter should allow native newline in running message");
+
 // 2. Shift+Enter, Ctrl+Shift+Enter, Cmd+Shift+Enter, and Alt+Enter do not submit and do not prevent default (insert newline)
 const shiftEnter = makeEvent({ shiftKey: true });
 handleNewRunInputKeydown(shiftEnter);
@@ -845,6 +886,10 @@ assert(newRunSubmitCount === 0 && !shiftEnter.defaultPrevented, "Shift+Enter sho
 const shiftAnswerEnter = makeEvent({ shiftKey: true });
 handleWaitingAnswerKeydown(shiftAnswerEnter);
 assert(answerSubmitCount === 0 && !shiftAnswerEnter.defaultPrevented, "Shift+Enter should allow native newline in waiting answer");
+
+const shiftMessageEnter = makeEvent({ shiftKey: true });
+handleRunningMessageKeydown(shiftMessageEnter);
+assert(messageSubmitCount === 0 && !shiftMessageEnter.defaultPrevented, "Shift+Enter should allow native newline in running message");
 
 const ctrlShiftEnter = makeEvent({ ctrlKey: true, shiftKey: true });
 handleNewRunInputKeydown(ctrlShiftEnter);
@@ -862,6 +907,10 @@ const altAnswerEnter = makeEvent({ altKey: true });
 handleWaitingAnswerKeydown(altAnswerEnter);
 assert(answerSubmitCount === 0 && !altAnswerEnter.defaultPrevented, "Alt+Enter in waiting composer should allow newline without submitting");
 
+const altMessageEnter = makeEvent({ altKey: true });
+handleRunningMessageKeydown(altMessageEnter);
+assert(messageSubmitCount === 0 && !altMessageEnter.defaultPrevented, "Alt+Enter in running message should allow newline without submitting");
+
 // 3. Ctrl+Enter submits
 const ctrlEnter = makeEvent({ ctrlKey: true });
 handleNewRunInputKeydown(ctrlEnter);
@@ -870,6 +919,10 @@ assert(newRunSubmitCount === 1 && ctrlEnter.defaultPrevented, "Ctrl+Enter should
 const ctrlAnswerEnter = makeEvent({ ctrlKey: true });
 handleWaitingAnswerKeydown(ctrlAnswerEnter);
 assert(answerSubmitCount === 1 && ctrlAnswerEnter.defaultPrevented, "Ctrl+Enter should submit waiting answer");
+
+const ctrlMessageEnter = makeEvent({ ctrlKey: true });
+handleRunningMessageKeydown(ctrlMessageEnter);
+assert(messageSubmitCount === 1 && ctrlMessageEnter.defaultPrevented, "Ctrl+Enter should submit running message");
 
 // 4. Cmd+Enter (metaKey) submits
 const cmdEnter = makeEvent({ metaKey: true });
@@ -880,6 +933,10 @@ const cmdAnswerEnter = makeEvent({ metaKey: true });
 handleWaitingAnswerKeydown(cmdAnswerEnter);
 assert(answerSubmitCount === 2 && cmdAnswerEnter.defaultPrevented, "Cmd+Enter should submit waiting answer");
 
+const cmdMessageEnter = makeEvent({ metaKey: true });
+handleRunningMessageKeydown(cmdMessageEnter);
+assert(messageSubmitCount === 2 && cmdMessageEnter.defaultPrevented, "Cmd+Enter should submit running message");
+
 // 5. IME composition (isComposing or keyCode === 229) never submits and does not prevent default
 const composingEnter = makeEvent({ isComposing: true });
 handleNewRunInputKeydown(composingEnter);
@@ -888,6 +945,10 @@ assert(newRunSubmitCount === 2 && !composingEnter.defaultPrevented, "composing p
 const composingCtrlEnter = makeEvent({ ctrlKey: true, isComposing: true });
 handleWaitingAnswerKeydown(composingCtrlEnter);
 assert(answerSubmitCount === 2 && !composingCtrlEnter.defaultPrevented, "composing Ctrl+Enter should not submit");
+
+const composingMessageCtrlEnter = makeEvent({ ctrlKey: true, isComposing: true });
+handleRunningMessageKeydown(composingMessageCtrlEnter);
+assert(messageSubmitCount === 2 && !composingMessageCtrlEnter.defaultPrevented, "composing Ctrl+Enter in running message should not submit");
 
 const composingCmdEnter = makeEvent({ metaKey: true, isComposing: true });
 handleNewRunInputKeydown(composingCmdEnter);
@@ -900,6 +961,10 @@ assert(newRunSubmitCount === 2 && !ime229Enter.defaultPrevented, "IME keyCode 22
 const ime229CtrlEnter = makeEvent({ ctrlKey: true, keyCode: 229 });
 handleWaitingAnswerKeydown(ime229CtrlEnter);
 assert(answerSubmitCount === 2 && !ime229CtrlEnter.defaultPrevented, "IME keyCode 229 Ctrl+Enter should not submit");
+
+const ime229MessageCtrlEnter = makeEvent({ ctrlKey: true, keyCode: 229 });
+handleRunningMessageKeydown(ime229MessageCtrlEnter);
+assert(messageSubmitCount === 2 && !ime229MessageCtrlEnter.defaultPrevented, "IME keyCode 229 Ctrl+Enter in running message should not submit");
 
 // 6. Disabled submit button refuses Ctrl/Cmd+Enter-submit (prevents default newline and does not submit)
 submitBtn.disabled = true;
@@ -919,6 +984,15 @@ assert(answerSubmitCount === 2 && disabledAnswerCtrlEnter.defaultPrevented, "dis
 const disabledAnswerCmdEnter = makeEvent({ metaKey: true });
 handleWaitingAnswerKeydown(disabledAnswerCmdEnter);
 assert(answerSubmitCount === 2 && disabledAnswerCmdEnter.defaultPrevented, "disabled send button should refuse Cmd+Enter submit and prevent default");
+
+messageSendBtn.disabled = true;
+const disabledMessageCtrlEnter = makeEvent({ ctrlKey: true });
+handleRunningMessageKeydown(disabledMessageCtrlEnter);
+assert(messageSubmitCount === 2 && disabledMessageCtrlEnter.defaultPrevented, "disabled message button should refuse Ctrl+Enter submit and prevent default");
+
+const disabledMessageCmdEnter = makeEvent({ metaKey: true });
+handleRunningMessageKeydown(disabledMessageCmdEnter);
+assert(messageSubmitCount === 2 && disabledMessageCmdEnter.defaultPrevented, "disabled message button should refuse Cmd+Enter submit and prevent default");
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
