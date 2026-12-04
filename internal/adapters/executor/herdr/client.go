@@ -328,6 +328,53 @@ func (c Client) StartAgent(ctx context.Context, name, paneID string, launchArgs 
 	return nil
 }
 
+// StartAgentThrough launches pi in a pane through a step script instead of
+// `herdr agent start`, which can only type the bare `pi` name (the pane's
+// shell resolves it through its own PATH and would skip the script). The
+// wrapped command is typed into the pane, Herdr detects pi on its own, and
+// the agent gets its name once it is ready for input.
+func (c Client) StartAgentThrough(ctx context.Context, name, paneID, script string, launchArgs []string, timeout time.Duration) error {
+	runner := c.runnerOrDefault()
+
+	harness := "pi"
+	if path, err := exec.LookPath("pi"); err == nil {
+		harness = path
+	}
+	words := append([]string{script, harness}, launchArgs...)
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		quoted[i] = shellQuote(word)
+	}
+	if _, err := runner.Output(ctx, "pane", "run", paneID, strings.Join(quoted, " ")); err != nil {
+		return fmt.Errorf("launch agent %q through %q: %w", name, script, err)
+	}
+
+	deadline := time.Now().Add(timeout)
+	for {
+		if output, err := runner.Output(ctx, "agent", "get", paneID); err == nil {
+			if result, err := decodeJSON[agentStatusResult](output); err == nil && result.state() == "idle" {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("agent %q did not become ready through %q within %s", name, script, timeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(agentReadyPollInterval):
+		}
+	}
+
+	if _, err := runner.Output(ctx, "agent", "rename", paneID, name); err != nil {
+		return fmt.Errorf("name agent %q: %w", name, err)
+	}
+	return nil
+}
+
+// agentReadyPollInterval is how often StartAgentThrough checks for the agent.
+const agentReadyPollInterval = 500 * time.Millisecond
+
 // Prompt submits a prompt and waits until the agent reaches one of the
 // requested states, returning the state Herdr reported.
 func (c Client) Prompt(ctx context.Context, target, text string, until ...string) (string, error) {

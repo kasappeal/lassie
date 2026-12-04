@@ -1636,18 +1636,18 @@ func TestExecutorCloseTabs(t *testing.T) {
 	})
 }
 
-func TestExecutorHarnessScript(t *testing.T) {
+func TestExecutorStepScript(t *testing.T) {
 	ctx := context.Background()
 
-	projectsWithHarnessScript := func() domain.Config {
+	projectsWithStepScript := func() domain.Config {
 		cfg := executorProjects()
 		project := cfg.Projects["demo"]
-		project.HarnessScript = "/project/.collie/harness.sh"
+		project.StepScript = "/project/.collie/step.sh"
 		cfg.Projects["demo"] = project
 		return cfg
 	}
 
-	t.Run("direct run passes harness_script environment to tab create and closes initial root tab", func(t *testing.T) {
+	t.Run("direct run passes step_script environment to tab create and closes initial root tab", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
 		if err != nil {
@@ -1661,42 +1661,59 @@ func TestExecutorHarnessScript(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w5B","label":"🐶 the validation error"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
 			{output: `{"id":"x","result":{"type":"tab_created","root_pane":{"pane_id":"w5B:p2"}}}`},
 			{output: `{"id":"x","result":{"type":"ok"}}`},
-			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+			{output: `{"id":"x","result":{"type":"pane_result"}}`},
+			{err: errors.New("agent_not_found")},
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
 			promptResponse("done"),
 			transcriptResponse("Done in sandbox."),
 		}}
 		artifacts := filepath.Join(dir, "artifacts")
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projectsWithHarnessScript(), nil, "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projectsWithStepScript(), nil, "", "sock", "collie")
 
 		if _, err := executor.Execute(ctx, run, "/worktree"); err != nil {
 			t.Fatalf("Execute() unexpected error: %v", err)
 		}
 
 		tabCall := runner.calls[2].args
-		shimsDir := filepath.Join(dir, "shims")
 		if !containsAll(tabCall, []string{
 			"tab", "create", "--workspace", "w5B", "--cwd", "/worktree", "--label", "implement",
-			"COLLIE_HARNESS_SCRIPT=/project/.collie/harness.sh",
+			"COLLIE_STEP_SCRIPT=/project/.collie/step.sh",
 			"COLLIE_PROJECT=demo",
 			"COLLIE_PROJECT_PATH=/project",
 			"COLLIE_ROLE=worker",
 			"COLLIE_RUN_DIR=/worktree",
 			"COLLIE_RUN_ID=run-1",
 		}) {
-			t.Errorf("tab create args = %v, want harness_script env vars", tabCall)
+			t.Errorf("tab create args = %v, want step_script env vars", tabCall)
 		}
 		if got := strings.Join(runner.calls[3].args, " "); got != "tab close w5B:t1" {
 			t.Errorf("call[3] = %q, want tab close w5B:t1", got)
 		}
-		if got := flagValue(runner.calls[4].args, "--pane"); got != "w5B:p2" {
-			t.Errorf("agent start pane = %q, want w5B:p2", got)
+		// pi is typed into the pane through the step script, not started by
+		// `herdr agent start`, which would bypass the script.
+		launch := runner.calls[4].args
+		if got := strings.Join(launch[:3], " "); got != "pane run w5B:p2" {
+			t.Errorf("call[4] = %q, want pane run w5B:p2", got)
 		}
-		if _, err := filepath.EvalSymlinks(filepath.Join(shimsDir, "pi")); err != nil {
-			t.Errorf("expected pi shim in %s: %v", shimsDir, err)
+		if cmd := launch[len(launch)-1]; !strings.HasPrefix(cmd, "'/project/.collie/step.sh' '") || !strings.HasSuffix(cmd, "pi'") {
+			t.Errorf("launch command = %q, want the step script wrapping pi", cmd)
+		}
+		// Not detected yet, then ready: the executor waits before naming.
+		if got := strings.Join(runner.calls[5].args, " ") + " | " + strings.Join(runner.calls[6].args, " "); got != "agent get w5B:p2 | agent get w5B:p2" {
+			t.Errorf("readiness polling = %q", got)
+		}
+		if got := strings.Join(runner.calls[7].args, " "); got != "agent rename w5B:p2 collie-run1" {
+			t.Errorf("call[7] = %q, want agent rename w5B:p2 collie-run1", got)
+		}
+		for _, call := range runner.calls {
+			if len(call.args) > 1 && call.args[0] == "agent" && call.args[1] == "start" {
+				t.Errorf("unexpected herdr agent start with a step script: %v", call.args)
+			}
 		}
 	})
 
-	t.Run("StartStepAgent and coordinator pass role-specific harness_script environment", func(t *testing.T) {
+	t.Run("StartStepAgent and coordinator pass role-specific step_script environment", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
 		if err != nil {
@@ -1709,10 +1726,12 @@ func TestExecutorHarnessScript(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"🐶 the validation error"}]}}`},
 			{output: `{"id":"x","result":{"type":"tab_list","tabs":[]}}`},
 			{output: `{"id":"x","result":{"type":"tab_created","root_pane":{"pane_id":"w5B:p3"}}}`},
-			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+			{output: `{"id":"x","result":{"type":"pane_result"}}`},
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
 		}}
 		artifacts := filepath.Join(dir, "artifacts")
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projectsWithHarnessScript(), nil, "", "sock", "collie")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, projectsWithStepScript(), nil, "", "sock", "collie")
 
 		session, err := executor.StartStepAgent(ctx, run, "implement")
 		if err != nil {
@@ -1723,7 +1742,7 @@ func TestExecutorHarnessScript(t *testing.T) {
 		}
 		tabCall := runner.calls[2].args
 		if !containsAll(tabCall, []string{
-			"COLLIE_HARNESS_SCRIPT=/project/.collie/harness.sh",
+			"COLLIE_STEP_SCRIPT=/project/.collie/step.sh",
 			"COLLIE_ROLE=worker",
 			"COLLIE_STEP_ID=implement",
 			"COLLIE_RUN_DIR=/project",
@@ -1770,4 +1789,43 @@ func TestExecutorHarnessScript(t *testing.T) {
 			t.Errorf("agent start args = %v, want pinned model-v1 and low thinking", startArgs)
 		}
 	})
+}
+
+func TestRunStepCommandThroughStepScript(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := sqlite.Open(ctx, filepath.Join(dir, "collie.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	cfg := executorProjects()
+	project := cfg.Projects["demo"]
+	project.StepScript = "/project/.collie/step.sh"
+	cfg.Projects["demo"] = project
+
+	run := newExecutorRun(t, store, nil)
+	definition := domain.WorkflowStep{ID: "verify", Type: domain.StepTypeCommand, Run: "echo 'it''s' && make test"}
+	runner := &fakeRunner{responses: []response{
+		{output: `{"id":"x","result":{"type":"workspace_list","workspaces":[{"workspace_id":"w5B","label":"🐶 the validation error"}]}}`},
+		{output: `{"id":"x","result":{"type":"tab_list","tabs":[{"tab_id":"w5B:t1","number":1}]}}`},
+		{output: `{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w5B:p1","tab_id":"w5B:t1"}]}}`},
+		{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t4"}}}`},
+		{output: `{"id":"x","result":{"type":"pane_result"}}`},
+		{output: `{"id":"x","result":{"type":"pane_wait_result","matched_line":"COLLIE-EXIT:0","read":{"text":"ok"}}}`},
+	}}
+	executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), cfg, nil, "", "sock", "collie")
+
+	if exitCode, _, err := executor.RunStepCommand(ctx, run, definition); err != nil || exitCode != 0 {
+		t.Fatalf("RunStepCommand() = (%d, %v), want (0, nil)", exitCode, err)
+	}
+	if !containsAll(runner.calls[3].args, []string{"COLLIE_STEP_SCRIPT=/project/.collie/step.sh", "COLLIE_ROLE=worker", "COLLIE_STEP_ID=verify"}) {
+		t.Errorf("tab create args = %v, want step_script env vars", runner.calls[3].args)
+	}
+	args := runner.calls[4].args
+	want := `'/project/.collie/step.sh' /bin/bash -c 'echo '\''it'\'''\''s'\'' && make test'` + "; printf '\nCOLLIE-EXIT:%s\n' \"$?\""
+	if got := args[len(args)-1]; got != want {
+		t.Errorf("submitted command =\n%s\nwant\n%s", got, want)
+	}
 }

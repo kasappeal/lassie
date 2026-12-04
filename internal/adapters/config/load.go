@@ -28,7 +28,7 @@ type fileDefaults struct {
 	Model          string                   `yaml:"model"`
 	Thinking       string                   `yaml:"thinking"`
 	SetupScript    string                   `yaml:"setup_script"`
-	HarnessScript  string                   `yaml:"harness_script"`
+	StepScript     string                   `yaml:"step_script"`
 	TeardownScript string                   `yaml:"teardown_script"`
 	Coordinator    *fileCoordinatorDefaults `yaml:"coordinator"`
 }
@@ -50,7 +50,7 @@ type fileProject struct {
 	Coordinator    string   `yaml:"coordinator"`
 	Workflows      []string `yaml:"workflows"`
 	SetupScript    string   `yaml:"setup_script"`
-	HarnessScript  string   `yaml:"harness_script"`
+	StepScript     string   `yaml:"step_script"`
 	TeardownScript string   `yaml:"teardown_script"`
 }
 
@@ -134,7 +134,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 	}
 
 	defaultSetupScript := resolveScriptPath(configDir, raw.Defaults.SetupScript)
-	defaultHarnessScript := resolveScriptPath(configDir, raw.Defaults.HarnessScript)
+	defaultStepScript := resolveScriptPath(configDir, raw.Defaults.StepScript)
 	defaultTeardownScript := resolveScriptPath(configDir, raw.Defaults.TeardownScript)
 
 	projects := make(map[string]domain.Project, len(raw.Projects))
@@ -144,9 +144,9 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		if project.SetupScript != "" {
 			setupScript = resolveScriptPath(projectPath, project.SetupScript)
 		}
-		harnessScript := defaultHarnessScript
-		if project.HarnessScript != "" {
-			harnessScript = resolveScriptPath(projectPath, project.HarnessScript)
+		stepScript := defaultStepScript
+		if project.StepScript != "" {
+			stepScript = resolveScriptPath(projectPath, project.StepScript)
 		}
 		teardownScript := defaultTeardownScript
 		if project.TeardownScript != "" {
@@ -159,7 +159,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 			Coordinator:    project.Coordinator,
 			Workflows:      project.Workflows,
 			SetupScript:    setupScript,
-			HarnessScript:  harnessScript,
+			StepScript:     stepScript,
 			TeardownScript: teardownScript,
 		}
 	}
@@ -175,7 +175,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 			Model:          raw.Defaults.Model,
 			Thinking:       raw.Defaults.Thinking,
 			SetupScript:    defaultSetupScript,
-			HarnessScript:  defaultHarnessScript,
+			StepScript:     defaultStepScript,
 			TeardownScript: defaultTeardownScript,
 			Coordinator:    coordinatorDefaults,
 		},

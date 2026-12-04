@@ -18,7 +18,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **`setup_script`** — an optional user script run once when a run starts executing in its run directory, before the coordinator or any step runs. Configured in `defaults.setup_script` (relative to `config.yaml` or absolute) and optionally overridden per project in `projects.<name>.setup_script` (relative to `projects.<name>.path` or absolute).
 
-**`harness_script`** — an optional user script that wraps how every harness session (coordinator and step workers) is launched, e.g. to place the harness inside a sandbox (`bwrap`, `podman`, `devcontainer`) or pass custom flags. Configured in `defaults.harness_script` and optionally overridden in `projects.<name>.harness_script`.
+**`step_script`** — an optional user script that wraps every process Collie launches for a run: the coordinator session, every agent step, and every command step (despite the name, the coordinator goes through it too). It receives the program and its arguments and runs them, e.g. inside a sandbox (`bwrap`, `podman`, `devcontainer`). Configured in `defaults.step_script` and optionally overridden in `projects.<name>.step_script`.
 
 **`teardown_script`** — an optional user script run once when a run reaches a terminal state (`succeeded`, `failed`, `cancelled`). Configured in `defaults.teardown_script` and optionally overridden in `projects.<name>.teardown_script`.
 

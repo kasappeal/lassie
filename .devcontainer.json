@@ -1,0 +1,11 @@
+{
+  "name": "collie-dev",
+  "image": "golang:1.27.4-trixie",
+  "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "containerEnv": {
+    "HOST_UID": "${localEnv:HOST_UID:1000}",
+    "HOST_GID": "${localEnv:HOST_GID:1000}"
+  },
+  "postCreateCommand": "apt-get update -qq && apt-get install -y -qq --no-install-recommends gh >/dev/null && groupadd -o -g \"$HOST_GID\" dev && useradd -m -o -u \"$HOST_UID\" -g \"$HOST_GID\" dev && runuser -u dev -- env PATH=\"$PATH\" go mod download"
+}

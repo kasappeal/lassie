@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kasappeal/Collie/internal/adapters/executor/herdr"
 )
@@ -307,4 +308,38 @@ func (r *fakeRunner) Output(ctx context.Context, args ...string) (string, error)
 	next := r.responses[0]
 	r.responses = r.responses[1:]
 	return next.output, next.err
+}
+
+func TestStartAgentThrough(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("types the quoted step script command and names the ready agent", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"pane_result"}}`},
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
+		}}
+		err := herdr.NewClient(runner).StartAgentThrough(ctx, "collie-a", "w1:p1", "/my scripts/step.sh", []string{"--model", "it's/m"}, time.Second)
+		if err != nil {
+			t.Fatalf("StartAgentThrough() unexpected error: %v", err)
+		}
+		cmd := runner.calls[0].args[len(runner.calls[0].args)-1]
+		if !strings.HasPrefix(cmd, `'/my scripts/step.sh' '`) || !strings.HasSuffix(cmd, `pi' '--model' 'it'\''s/m'`) {
+			t.Errorf("launch command = %q, want every word single-quoted", cmd)
+		}
+		if got := strings.Join(runner.calls[2].args, " "); got != "agent rename w1:p1 collie-a" {
+			t.Errorf("rename call = %q", got)
+		}
+	})
+
+	t.Run("fails when the agent never becomes ready", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"pane_result"}}`},
+			{err: errors.New("agent_not_found")},
+		}}
+		err := herdr.NewClient(runner).StartAgentThrough(ctx, "collie-a", "w1:p1", "/step.sh", nil, time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "did not become ready") {
+			t.Fatalf("StartAgentThrough() error = %v, want a readiness timeout", err)
+		}
+	})
 }
