@@ -400,12 +400,19 @@ func TestServerRoutes(t *testing.T) {
 			`id="waiting-answer-input-highlight" class="composer-highlight" aria-hidden="true"`,
 			`id="waiting-answer-input" class="composer-input" rows="2" aria-label="Answer for coordinator"`,
 			`placeholder="Type your answer for the coordinator…"`,
+			`id="running-message-input-highlight"`,
+			`id="running-message-input" class="composer-input" rows="2" aria-label="Message for coordinator"`,
+			`placeholder="Message the coordinator…"`,
+			`id="running-message-form"`,
+			`id="running-send-btn"`,
 			"renderComposerMarkdownHTML",
 			"autoGrowComposer",
 			"syncNewRunComposer",
 			"syncWaitingAnswerComposer",
+			"syncRunningMessageComposer",
 			"handleNewRunInputKeydown",
 			"handleWaitingAnswerKeydown",
+			"handleRunningMessageKeydown",
 			`aria-label="Cancel Run"`,
 			`id="drawer-cancel-btn"`,
 			`class="danger drawer-cancel-btn"`,
@@ -690,6 +697,25 @@ const seqNewQuestion = [
 const gotNewQuestion = findLatestNeedsUserEvent(seqNewQuestion);
 assert(gotNewQuestion && gotNewQuestion.id === "e3" && gotNewQuestion.data.reason === "New question?",
   "expected latest unanswered run_needs_user (e3), got " + JSON.stringify(gotNewQuestion));
+
+// 4. [run_needs_user, user_messaged, user_answered] -> still null (a message never resolves a wait)
+const seqMessagedThenAnswered = [
+  { id: "e1", type: "run_needs_user", data: { reason: "Which approach?", door: "manager" } },
+  { id: "e2", type: "user_messaged", data: { message: "Skip the retry" } },
+  { id: "e3", type: "user_answered", data: { answer: "Approach B" } }
+];
+const gotMessagedThenAnswered = findLatestNeedsUserEvent(seqMessagedThenAnswered);
+assert(gotMessagedThenAnswered === null,
+  "user_messaged must be transparent to the answered wait, got " + JSON.stringify(gotMessagedThenAnswered));
+
+// 5. [run_needs_user, user_messaged] -> still returns the run_needs_user
+const seqMessagedOnly = [
+  { id: "e1", type: "run_needs_user", data: { reason: "Which approach?", door: "manager" } },
+  { id: "e2", type: "user_messaged", data: { message: "Skip the retry" } }
+];
+const gotMessagedOnly = findLatestNeedsUserEvent(seqMessagedOnly);
+assert(gotMessagedOnly && gotMessagedOnly.id === "e1" && gotMessagedOnly.type === "run_needs_user",
+  "user_messaged must not resolve an open wait, got " + JSON.stringify(gotMessagedOnly));
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
@@ -811,6 +837,7 @@ assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
 				"handleComposerKeydown",
 				"handleNewRunInputKeydown",
 				"handleWaitingAnswerKeydown",
+				"handleRunningMessageKeydown",
 			} {
 				src, err := extractJSFunction(body, fnName)
 				if err != nil {
@@ -841,12 +868,22 @@ const newRunForm = {
 const answerForm = {
   requestSubmit() { answerSubmitCount++; }
 };
+let messageSubmitCount = 0;
+const messageSendBtn = {
+  disabled: false,
+  getAttribute(k) { return k === "aria-disabled" ? (this.disabled ? "true" : "false") : null; }
+};
+const messageForm = {
+  requestSubmit() { messageSubmitCount++; }
+};
 const document = {
   getElementById(id) {
     if (id === "modal-submit-btn") return submitBtn;
     if (id === "new-run-form") return newRunForm;
     if (id === "waiting-send-btn") return sendBtn;
     if (id === "waiting-answer-form") return answerForm;
+    if (id === "running-send-btn") return messageSendBtn;
+    if (id === "running-message-form") return messageForm;
     return null;
   }
 };
@@ -875,6 +912,10 @@ const plainAnswerEnter = makeEvent({});
 handleWaitingAnswerKeydown(plainAnswerEnter);
 assert(answerSubmitCount === 0 && !plainAnswerEnter.defaultPrevented, "plain Enter should allow native newline in waiting answer");
 
+const plainMessageEnter = makeEvent({});
+handleRunningMessageKeydown(plainMessageEnter);
+assert(messageSubmitCount === 0 && !plainMessageEnter.defaultPrevented, "plain Enter should allow native newline in running message");
+
 // 2. Shift+Enter, Ctrl+Shift+Enter, Cmd+Shift+Enter, and Alt+Enter do not submit and do not prevent default (insert newline)
 const shiftEnter = makeEvent({ shiftKey: true });
 handleNewRunInputKeydown(shiftEnter);
@@ -883,6 +924,10 @@ assert(newRunSubmitCount === 0 && !shiftEnter.defaultPrevented, "Shift+Enter sho
 const shiftAnswerEnter = makeEvent({ shiftKey: true });
 handleWaitingAnswerKeydown(shiftAnswerEnter);
 assert(answerSubmitCount === 0 && !shiftAnswerEnter.defaultPrevented, "Shift+Enter should allow native newline in waiting answer");
+
+const shiftMessageEnter = makeEvent({ shiftKey: true });
+handleRunningMessageKeydown(shiftMessageEnter);
+assert(messageSubmitCount === 0 && !shiftMessageEnter.defaultPrevented, "Shift+Enter should allow native newline in running message");
 
 const ctrlShiftEnter = makeEvent({ ctrlKey: true, shiftKey: true });
 handleNewRunInputKeydown(ctrlShiftEnter);
@@ -900,6 +945,10 @@ const altAnswerEnter = makeEvent({ altKey: true });
 handleWaitingAnswerKeydown(altAnswerEnter);
 assert(answerSubmitCount === 0 && !altAnswerEnter.defaultPrevented, "Alt+Enter in waiting composer should allow newline without submitting");
 
+const altMessageEnter = makeEvent({ altKey: true });
+handleRunningMessageKeydown(altMessageEnter);
+assert(messageSubmitCount === 0 && !altMessageEnter.defaultPrevented, "Alt+Enter in running message should allow newline without submitting");
+
 // 3. Ctrl+Enter submits
 const ctrlEnter = makeEvent({ ctrlKey: true });
 handleNewRunInputKeydown(ctrlEnter);
@@ -908,6 +957,10 @@ assert(newRunSubmitCount === 1 && ctrlEnter.defaultPrevented, "Ctrl+Enter should
 const ctrlAnswerEnter = makeEvent({ ctrlKey: true });
 handleWaitingAnswerKeydown(ctrlAnswerEnter);
 assert(answerSubmitCount === 1 && ctrlAnswerEnter.defaultPrevented, "Ctrl+Enter should submit waiting answer");
+
+const ctrlMessageEnter = makeEvent({ ctrlKey: true });
+handleRunningMessageKeydown(ctrlMessageEnter);
+assert(messageSubmitCount === 1 && ctrlMessageEnter.defaultPrevented, "Ctrl+Enter should submit running message");
 
 // 4. Cmd+Enter (metaKey) submits
 const cmdEnter = makeEvent({ metaKey: true });
@@ -918,6 +971,10 @@ const cmdAnswerEnter = makeEvent({ metaKey: true });
 handleWaitingAnswerKeydown(cmdAnswerEnter);
 assert(answerSubmitCount === 2 && cmdAnswerEnter.defaultPrevented, "Cmd+Enter should submit waiting answer");
 
+const cmdMessageEnter = makeEvent({ metaKey: true });
+handleRunningMessageKeydown(cmdMessageEnter);
+assert(messageSubmitCount === 2 && cmdMessageEnter.defaultPrevented, "Cmd+Enter should submit running message");
+
 // 5. IME composition (isComposing or keyCode === 229) never submits and does not prevent default
 const composingEnter = makeEvent({ isComposing: true });
 handleNewRunInputKeydown(composingEnter);
@@ -926,6 +983,10 @@ assert(newRunSubmitCount === 2 && !composingEnter.defaultPrevented, "composing p
 const composingCtrlEnter = makeEvent({ ctrlKey: true, isComposing: true });
 handleWaitingAnswerKeydown(composingCtrlEnter);
 assert(answerSubmitCount === 2 && !composingCtrlEnter.defaultPrevented, "composing Ctrl+Enter should not submit");
+
+const composingMessageCtrlEnter = makeEvent({ ctrlKey: true, isComposing: true });
+handleRunningMessageKeydown(composingMessageCtrlEnter);
+assert(messageSubmitCount === 2 && !composingMessageCtrlEnter.defaultPrevented, "composing Ctrl+Enter in running message should not submit");
 
 const composingCmdEnter = makeEvent({ metaKey: true, isComposing: true });
 handleNewRunInputKeydown(composingCmdEnter);
@@ -938,6 +999,10 @@ assert(newRunSubmitCount === 2 && !ime229Enter.defaultPrevented, "IME keyCode 22
 const ime229CtrlEnter = makeEvent({ ctrlKey: true, keyCode: 229 });
 handleWaitingAnswerKeydown(ime229CtrlEnter);
 assert(answerSubmitCount === 2 && !ime229CtrlEnter.defaultPrevented, "IME keyCode 229 Ctrl+Enter should not submit");
+
+const ime229MessageCtrlEnter = makeEvent({ ctrlKey: true, keyCode: 229 });
+handleRunningMessageKeydown(ime229MessageCtrlEnter);
+assert(messageSubmitCount === 2 && !ime229MessageCtrlEnter.defaultPrevented, "IME keyCode 229 Ctrl+Enter in running message should not submit");
 
 // 6. Disabled submit button refuses Ctrl/Cmd+Enter-submit (prevents default newline and does not submit)
 submitBtn.disabled = true;
@@ -957,6 +1022,15 @@ assert(answerSubmitCount === 2 && disabledAnswerCtrlEnter.defaultPrevented, "dis
 const disabledAnswerCmdEnter = makeEvent({ metaKey: true });
 handleWaitingAnswerKeydown(disabledAnswerCmdEnter);
 assert(answerSubmitCount === 2 && disabledAnswerCmdEnter.defaultPrevented, "disabled send button should refuse Cmd+Enter submit and prevent default");
+
+messageSendBtn.disabled = true;
+const disabledMessageCtrlEnter = makeEvent({ ctrlKey: true });
+handleRunningMessageKeydown(disabledMessageCtrlEnter);
+assert(messageSubmitCount === 2 && disabledMessageCtrlEnter.defaultPrevented, "disabled message button should refuse Ctrl+Enter submit and prevent default");
+
+const disabledMessageCmdEnter = makeEvent({ metaKey: true });
+handleRunningMessageKeydown(disabledMessageCmdEnter);
+assert(messageSubmitCount === 2 && disabledMessageCmdEnter.defaultPrevented, "disabled message button should refuse Cmd+Enter submit and prevent default");
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
@@ -985,8 +1059,10 @@ assert(answerSubmitCount === 2 && disabledAnswerCmdEnter.defaultPrevented, "disa
 				"autoGrowComposer",
 				"syncNewRunComposer",
 				"syncWaitingAnswerComposer",
+				"syncRunningMessageComposer",
 				"handleComposerKeydown",
 				"handleWaitingAnswerKeydown",
+				"handleRunningMessageKeydown",
 				"handleComposerWindowResize",
 				"formatTimestamp",
 				"stateIconSVG",
@@ -1173,7 +1249,8 @@ const state = {
   openDetailsKeys: new Set(),
   selectedStepByRun: {},
   newRunSubmitting: false,
-  answerSubmitting: false
+  answerSubmitting: false,
+  messageSubmitting: false
 };
 
 const elements = {
@@ -1307,33 +1384,62 @@ waitingTa.selectionStart = 7;
 waitingTa.selectionEnd = 19;
 document.activeElement = waitingTa;
 
-// Simulate fresh DOM node created on renderDrawer innerHTML replacement (where browser HTML parser strips a leading newline from <textarea>)
+// Simulate fresh DOM nodes created on renderDrawer innerHTML replacement (where browser HTML parser strips a leading newline from <textarea>)
 let submitHandler = null;
+let messageSubmitHandler = null;
 Object.defineProperty(elements["drawer-body"], "innerHTML", {
   get() { return this._html || ""; },
   set(html) {
     this._html = html;
-    const freshTa = {
-      value: "Draft **markdown** reply", // HTML parser stripped leading \n
-      scrollHeight: 460,
-      scrollTop: 0,
-      scrollLeft: 0,
-      offsetWidth: 400,
-      clientWidth: 400,
-      selectionStart: 0,
-      selectionEnd: 0,
-      focused: false,
-      style: {},
-      addEventListener() {},
-      focus() { this.focused = true; },
-      setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; }
-    };
-    elements["waiting-answer-input"] = freshTa;
-    elements["waiting-answer-form"] = {
-      addEventListener(ev, fn) {
-        if (ev === "submit") submitHandler = fn;
-      }
-    };
+    const status = state.runs[0] && state.runs[0].status;
+    if (status === "waiting_for_user") {
+      const freshTa = {
+        value: "Draft **markdown** reply", // HTML parser stripped leading \n
+        scrollHeight: 460,
+        scrollTop: 0,
+        scrollLeft: 0,
+        offsetWidth: 400,
+        clientWidth: 400,
+        selectionStart: 0,
+        selectionEnd: 0,
+        focused: false,
+        style: {},
+        addEventListener() {},
+        focus() { this.focused = true; },
+        setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; }
+      };
+      elements["waiting-answer-input"] = freshTa;
+      elements["waiting-answer-form"] = {
+        addEventListener(ev, fn) {
+          if (ev === "submit") submitHandler = fn;
+        }
+      };
+    }
+    if (status === "running") {
+      const freshMessageTa = {
+        value: "",
+        scrollHeight: 40,
+        scrollTop: 0,
+        scrollLeft: 0,
+        offsetWidth: 400,
+        clientWidth: 400,
+        selectionStart: 0,
+        selectionEnd: 0,
+        focused: false,
+        style: {},
+        addEventListener() {},
+        focus() { this.focused = true; },
+        setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; }
+      };
+      elements["running-message-input"] = freshMessageTa;
+      elements["running-message-input-highlight"] = { innerHTML: "", scrollTop: 0, scrollLeft: 0, style: {} };
+      elements["running-send-btn"] = makeButton();
+      elements["running-message-form"] = {
+        addEventListener(ev, fn) {
+          if (ev === "submit") messageSubmitHandler = fn;
+        }
+      };
+    }
   }
 });
 
@@ -1356,8 +1462,8 @@ assert(restoredTa.focused === true && restoredTa.selectionStart === 7 && restore
   "renderDrawer should restore focus and selection range on #waiting-answer-input");
 
 // Simulate drawer re-render while answer POST is in flight, then verify live #waiting-answer-input is cleared
-let resolveFetch = null;
-const fetch = () => new Promise(resolve => { resolveFetch = resolve; });
+const pendingFetches = [];
+const fetch = (url, opts) => new Promise(resolve => { pendingFetches.push({ url, opts, resolve }); });
 const showToast = () => {};
 const pollAll = async () => {};
 assert(typeof submitHandler === "function", "renderDrawer should bind submit handler on #waiting-answer-form");
@@ -1372,10 +1478,94 @@ assert(typeof submitHandler === "function", "renderDrawer should bind submit han
   assert(liveTaDuringFlight !== restoredTa, "re-render during flight should replace #waiting-answer-input element");
   assert(liveTaDuringFlight.value === "\nDraft **markdown** reply", "draft should still be present while in flight");
 
-  resolveFetch({ ok: true, json: async () => ({}) });
+  pendingFetches.shift().resolve({ ok: true, json: async () => ({}) });
   await submitPromise;
   assert(elements["waiting-answer-input"].value === "" && elements["waiting-answer-input"].scrollTop === 0,
     "submitAnswer should clear the live #waiting-answer-input even if drawer re-rendered while POST was in flight");
+})().catch(err => { console.error(err); process.exit(1); });
+
+// 5. Running-run composer: rendered only for running runs, resize re-sync, draft/focus preservation, submit clears the live textarea, failure keeps the draft
+const runningRun = {
+  id: "run-run-1",
+  project: "collie",
+  workflow: "quick-fix",
+  status: "running",
+  metadata: { agent_name: "collie-run-1" },
+  task: { title: "Running run", slug: "running-run", input: "Prompt" },
+  steps: []
+};
+state.runs = [runningRun];
+state.selectedRunId = runningRun.id;
+state.eventsByRun[runningRun.id] = [];
+document.activeElement = null;
+state.lastDrawerSig = "";
+renderDrawer();
+const runningHTML = elements["drawer-body"].innerHTML;
+assert(runningHTML.includes('id="running-message-form"') && runningHTML.includes('placeholder="Message the coordinator…"'),
+  "a running run should render the inline message composer: " + runningHTML);
+assert(!runningHTML.includes('id="waiting-answer-form"'),
+  "a running run must not render the waiting answer composer");
+assert(elements["running-send-btn"].disabled === true,
+  "running message send button should start disabled on an empty composer");
+
+// Window resize re-syncs the open running composer to the updated 40vh cap
+window.innerHeight = 500; // 40vh = 200px
+handleComposerWindowResize();
+assert(elements["running-message-input"].style.height === "200px" && elements["running-message-input-highlight"].style.height === "200px",
+  "window resize should re-clamp the open running composer to updated 40vh (200px)");
+window.innerHeight = 800;
+
+const runningTa = elements["running-message-input"];
+runningTa.value = "\nSkip the retry";
+runningTa.scrollHeight = 300;
+runningTa.scrollTop = 55;
+runningTa.selectionStart = 3;
+runningTa.selectionEnd = 8;
+document.activeElement = runningTa;
+state.lastDrawerSig = "";
+renderDrawer();
+const runningTa2 = elements["running-message-input"];
+assert(runningTa2 !== runningTa, "re-render should replace #running-message-input element");
+assert(runningTa2.value === "\nSkip the retry",
+  "renderDrawer should restore the running message draft on the new textarea, got " + JSON.stringify(runningTa2.value));
+assert(runningTa2.scrollTop === 55 && elements["running-message-input-highlight"].scrollTop === 55,
+  "renderDrawer should restore saved scrollTop on the running message textarea and highlight layer");
+assert(runningTa2.focused === true && runningTa2.selectionStart === 3 && runningTa2.selectionEnd === 8,
+  "renderDrawer should restore focus and selection range on #running-message-input");
+
+assert(typeof messageSubmitHandler === "function", "renderDrawer should bind submit handler on #running-message-form");
+(async () => {
+  const submitPromise = messageSubmitHandler({ preventDefault() {} });
+  assert(state.messageSubmitting === true, "messageSubmitting should be true while POST is in flight");
+  assert(elements["running-send-btn"].disabled === true, "running send button should disable while messageSubmitting is true");
+
+  // Trigger a poll re-render while POST is in flight (creates a new live #running-message-input node)
+  state.lastDrawerSig = "";
+  renderDrawer();
+  const liveDuring = elements["running-message-input"];
+  assert(liveDuring !== runningTa2, "re-render during flight should replace #running-message-input element");
+  assert(liveDuring.value === "\nSkip the retry", "message draft should still be present while in flight");
+
+  const request = pendingFetches.shift();
+  assert(request && request.url === "/v1/runs/run-run-1/message" && JSON.parse(request.opts.body).message === "Skip the retry",
+    "submitMessage should POST the trimmed message to the message endpoint, got " + JSON.stringify(request));
+  request.resolve({ ok: true, json: async () => ({ status: "delivered" }) });
+  await submitPromise;
+  assert(elements["running-message-input"].value === "" && elements["running-message-input"].scrollTop === 0,
+    "submitMessage should clear the live #running-message-input even if drawer re-rendered while POST was in flight");
+  assert(state.messageSubmitting === false, "messageSubmitting should reset after delivery");
+
+  // A failed delivery keeps the draft so the user can retry
+  const retryTa = elements["running-message-input"];
+  retryTa.value = "Second try";
+  const failedSubmit = messageSubmitHandler({ preventDefault() {} });
+  const failedRequest = pendingFetches.shift();
+  failedRequest.resolve({ ok: false, status: 409, json: async () => ({ error: "conflict" }) });
+  await failedSubmit;
+  assert(elements["running-message-input"].value === "Second try",
+    "a failed delivery should keep the message draft for retry");
+  assert(state.messageSubmitting === false, "messageSubmitting should reset after a failed delivery");
+  assert(elements["running-send-btn"].disabled === false, "running send button should re-enable after a failed delivery");
 })().catch(err => { console.error(err); process.exit(1); });
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)

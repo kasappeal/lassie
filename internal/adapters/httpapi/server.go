@@ -85,6 +85,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("POST /v1/runs/{id}/steps/{step}/report", server.handleReportStep)
 	mux.HandleFunc("POST /v1/runs/{id}/user-request", server.handleUserRequest)
 	mux.HandleFunc("POST /v1/runs/{id}/answer", server.handleAnswer)
+	mux.HandleFunc("POST /v1/runs/{id}/message", server.handleMessage)
 
 	server.http = &http.Server{Handler: mux}
 	return server

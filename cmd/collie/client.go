@@ -487,6 +487,36 @@ func runAnswerCommand(paths runtimePaths, args []string) error {
 	return nil
 }
 
+// runMessageCommand delivers a mid-run message to a running coordinator: it
+// arrives as a new prompt and the run state does not change.
+func runMessageCommand(paths runtimePaths, args []string) error {
+	flags := flag.NewFlagSet("message", flag.ContinueOnError)
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	rest := flags.Args()
+	if len(rest) < 2 {
+		return fmt.Errorf("usage: collie message <run-id> <message...>")
+	}
+	runID := rest[0]
+	message := strings.Join(rest[1:], " ")
+
+	var response struct {
+		Status string `json:"status"`
+	}
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs/"+runID+"/message", map[string]string{
+		"message": message,
+	}, &response)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("message failed (status %d): %s", status, strings.TrimSpace(string(raw)))
+	}
+	fmt.Printf("delivered to run %s (status %s)\n", runID, response.Status)
+	return nil
+}
+
 // runAttachCommand connects the user's foreground terminal to the run's agent
 // session through Herdr. Takeover moves the session from Herdr's window into
 // the calling terminal.

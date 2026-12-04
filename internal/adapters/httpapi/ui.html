@@ -1709,7 +1709,8 @@ main {
     openDetailsKeys: new Set(),
     selectedStepByRun: {},
     newRunSubmitting: false,
-    answerSubmitting: false
+    answerSubmitting: false,
+    messageSubmitting: false
   };
 
   function escapeHTML(val) {
@@ -1999,6 +2000,20 @@ main {
     const isBusy = Boolean(state && state.answerSubmitting);
     setButtonDisabledState(sendBtn, isBusy || !hasText);
     setButtonDisabledState(resumeBtn, isBusy);
+  }
+
+  function syncRunningMessageComposer() {
+    const ta = document.getElementById("running-message-input");
+    const highlightEl = document.getElementById("running-message-input-highlight");
+    const sendBtn = document.getElementById("running-send-btn");
+    const val = ta ? String(ta.value || "") : "";
+    if (highlightEl) {
+      highlightEl.innerHTML = renderComposerMarkdownHTML(val);
+    }
+    autoGrowComposer(ta, highlightEl);
+    const hasText = val.trim().length > 0;
+    const isBusy = Boolean(state && state.messageSubmitting);
+    setButtonDisabledState(sendBtn, isBusy || !hasText);
   }
 
   function shortID(id) {
@@ -2583,6 +2598,13 @@ main {
     const hadAnswerFocus = answerInput && document.activeElement === answerInput;
     const selStart = hadAnswerFocus ? answerInput.selectionStart : null;
     const selEnd = hadAnswerFocus ? answerInput.selectionEnd : null;
+    const messageInput = document.getElementById("running-message-input");
+    const savedMessageText = messageInput ? messageInput.value : "";
+    const savedMessageScrollTop = messageInput ? (messageInput.scrollTop || 0) : 0;
+    const savedMessageScrollLeft = messageInput ? (messageInput.scrollLeft || 0) : 0;
+    const hadMessageFocus = messageInput && document.activeElement === messageInput;
+    const messageSelStart = hadMessageFocus ? messageInput.selectionStart : null;
+    const messageSelEnd = hadMessageFocus ? messageInput.selectionEnd : null;
 
     // Remember open <details> elements before re-render
     const bodyEl = document.getElementById("drawer-body");
@@ -2639,6 +2661,25 @@ main {
       `;
     }
 
+    // 1b. Running-run inline message form
+    let runningHTML = "";
+    if (run.status === "running") {
+      runningHTML = `
+        <section class="waiting-section">
+          <div class="waiting-reason">The coordinator is running. Messages are delivered to its session as prompts.</div>
+          <form id="running-message-form" class="waiting-form">
+            <div class="composer-wrap">
+              <div id="running-message-input-highlight" class="composer-highlight" aria-hidden="true"></div>
+              <textarea id="running-message-input" class="composer-input" rows="2" aria-label="Message for coordinator" placeholder="Message the coordinator…" required></textarea>
+            </div>
+            <div class="waiting-actions">
+              <button type="submit" id="running-send-btn" class="amber" disabled aria-disabled="true" title="Send message (Ctrl+Enter / ⌘+Enter; Enter for newline)">Send Message</button>
+            </div>
+          </form>
+        </section>
+      `;
+    }
+
     // 2. Task prompt
     const infoHTML = `
       <section>
@@ -2686,7 +2727,7 @@ main {
       </section>
     `;
 
-    bodyEl.innerHTML = topBadgesHTML + waitingHTML + infoHTML + pipelineHTML + ledgerHTML;
+    bodyEl.innerHTML = topBadgesHTML + waitingHTML + runningHTML + infoHTML + pipelineHTML + ledgerHTML;
     bodyEl.scrollTop = prevScroll;
 
     // Detect visual overflow on clamped task prompt and bind Show all toggle
@@ -2808,6 +2849,77 @@ main {
       }
     }
 
+    // Bind running-run message form submission
+    const messageForm = document.getElementById("running-message-form");
+    if (messageForm) {
+      const ta = document.getElementById("running-message-input");
+      const highlightEl = document.getElementById("running-message-input-highlight");
+      const sendBtn = document.getElementById("running-send-btn");
+
+      if (ta) {
+        ta.value = savedMessageText;
+        ta.scrollTop = savedMessageScrollTop;
+        ta.scrollLeft = savedMessageScrollLeft;
+      }
+
+      syncRunningMessageComposer();
+
+      if (ta) {
+        ta.addEventListener("input", syncRunningMessageComposer);
+        ta.addEventListener("scroll", () => {
+          if (highlightEl) {
+            highlightEl.scrollTop = ta.scrollTop;
+            highlightEl.scrollLeft = ta.scrollLeft;
+          }
+        });
+        ta.addEventListener("keydown", handleRunningMessageKeydown);
+      }
+
+      const submitMessage = async () => {
+        const message = (ta ? ta.value : "").trim();
+        if (!message || state.messageSubmitting) return;
+        state.messageSubmitting = true;
+        syncRunningMessageComposer();
+        if (sendBtn) sendBtn.textContent = "Sending…";
+        try {
+          const res = await fetch(`/v1/runs/${encodeURIComponent(run.id)}/message`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showToast(data.error || `Message failed (${res.status})`);
+            state.messageSubmitting = false;
+            syncRunningMessageComposer();
+            if (sendBtn) sendBtn.textContent = "Send Message";
+            return;
+          }
+          const liveTa = document.getElementById("running-message-input") || ta;
+          if (liveTa) {
+            liveTa.value = "";
+            liveTa.scrollTop = 0;
+            liveTa.scrollLeft = 0;
+          }
+          state.messageSubmitting = false;
+          syncRunningMessageComposer();
+          if (sendBtn) sendBtn.textContent = "Send Message";
+          showToast("Message delivered to coordinator");
+          await pollAll();
+        } catch (err) {
+          showToast("Network error delivering message");
+          state.messageSubmitting = false;
+          syncRunningMessageComposer();
+          if (sendBtn) sendBtn.textContent = "Send Message";
+        }
+      };
+
+      messageForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        await submitMessage();
+      });
+    }
+
     // Restore focus if the user was typing an answer
     if (hadAnswerFocus) {
       const newTa = document.getElementById("waiting-answer-input");
@@ -2815,6 +2927,17 @@ main {
         newTa.focus();
         if (selStart !== null && selEnd !== null) {
           newTa.setSelectionRange(selStart, selEnd);
+        }
+      }
+    }
+
+    // Restore focus if the user was typing a message
+    if (hadMessageFocus) {
+      const newTa = document.getElementById("running-message-input");
+      if (newTa) {
+        newTa.focus();
+        if (messageSelStart !== null && messageSelEnd !== null) {
+          newTa.setSelectionRange(messageSelStart, messageSelEnd);
         }
       }
     }
@@ -3301,6 +3424,10 @@ main {
     handleComposerKeydown(e, "waiting-send-btn", "waiting-answer-form");
   }
 
+  function handleRunningMessageKeydown(e) {
+    handleComposerKeydown(e, "running-send-btn", "running-message-form");
+  }
+
   function handleComposerWindowResize() {
     const newRunModal = document.getElementById("new-run-modal");
     if (newRunModal && !newRunModal.hidden) {
@@ -3309,6 +3436,9 @@ main {
     const drawer = document.getElementById("drawer");
     if (drawer && !drawer.hidden && document.getElementById("waiting-answer-input")) {
       syncWaitingAnswerComposer();
+    }
+    if (drawer && !drawer.hidden && document.getElementById("running-message-input")) {
+      syncRunningMessageComposer();
     }
   }
   window.addEventListener("resize", handleComposerWindowResize);

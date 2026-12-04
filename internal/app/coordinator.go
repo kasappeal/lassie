@@ -47,6 +47,12 @@ type UserAnsweredEvent struct {
 	Answer string `json:"answer"`
 }
 
+// UserMessagedEvent records a user message delivered to a running
+// coordinator session. The run state does not change.
+type UserMessagedEvent struct {
+	Message string `json:"message"`
+}
+
 // CoordinatorBriefing is the run facts layer of a coordinator briefing, plus
 // everything a fresh coordinator needs to take over an existing run: the
 // step states and the event history.
@@ -835,6 +841,36 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 	return s.saveRun(ctx, run, "user_answered", payload)
 }
 
+// Message delivers a user message to a running coordinator session. Unlike
+// Answer it does not change the run state: the message is prompt delivery
+// into the live session, recorded as one user_messaged event.
+func (s *CoordinatorService) Message(ctx context.Context, runID, message string) error {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Status != domain.RunRunning {
+		return fmt.Errorf("%w: status %q", ErrRunNotRunning, run.Status)
+	}
+
+	if s.messenger == nil {
+		return fmt.Errorf("no agent messenger configured")
+	}
+	agentName := run.Metadata["agent_name"]
+	if agentName == "" {
+		return fmt.Errorf("run %s has no coordinator session to message", run.ID)
+	}
+	if err := s.messenger.Deliver(ctx, agentName, userMessagePrompt(message)); err != nil {
+		return fmt.Errorf("deliver message to coordinator: %w", err)
+	}
+
+	payload, err := json.Marshal(UserMessagedEvent{Message: message})
+	if err != nil {
+		return fmt.Errorf("encode user messaged event: %w", err)
+	}
+	return s.saveRun(ctx, run, "user_messaged", payload)
+}
+
 func (s *CoordinatorService) loadRun(ctx context.Context, runID string) (domain.TaskRun, error) {
 	run, err := loadRunFor(ctx, s.repos, runID)
 	if err != nil {
@@ -989,6 +1025,12 @@ func NeedsUserOutcome(reason, agentName, door string) ExecutionOutcome {
 // arrived and why: resume is prompt delivery, so context travels with it.
 func answerMessage(answer string) string {
 	return "The user answered your question: " + answer + "\nContinue the run with this answer."
+}
+
+// userMessagePrompt frames a mid-run user message so the coordinator
+// understands what arrived: prompt delivery with context, no state change.
+func userMessagePrompt(message string) string {
+	return "The user sent you a message: " + message + "\nContinue the run with this in mind."
 }
 
 // metadataAgentKey namespaces per-step agent sessions in the run metadata.

@@ -20,6 +20,7 @@ type RunCoordinatorAPI interface {
 	ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error
 	RequestUser(ctx context.Context, runID, question, stepID string) error
 	Answer(ctx context.Context, runID, answer string) error
+	Message(ctx context.Context, runID, message string) error
 }
 
 func (s *Server) coordinatorAvailable(w http.ResponseWriter, r *http.Request) bool {
@@ -180,6 +181,30 @@ func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "running"})
+}
+
+type messageRequest struct {
+	Message string `json:"message"`
+}
+
+func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	var body messageRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeMessage(w, http.StatusBadRequest, "decode request: "+err.Error())
+		return
+	}
+	if body.Message == "" {
+		writeMessage(w, http.StatusBadRequest, "message is required")
+		return
+	}
+	if err := s.coordinator.Message(r.Context(), r.PathValue("id"), body.Message); err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "delivered"})
 }
 
 // writeCoordinatorError maps coordinator contract violations to HTTP
