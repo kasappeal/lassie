@@ -124,7 +124,7 @@ func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submiss
 	workflowName := req.Workflow
 	taskInput := req.Input
 	if taskInput == "" {
-		return Submission{}, fmt.Errorf("task input is required")
+		return Submission{}, fmt.Errorf("%w", ErrTaskInputRequired)
 	}
 
 	taskTitle := domain.DeriveTaskTitle(req.Title)
