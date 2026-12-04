@@ -469,8 +469,10 @@ func TestRunCoordinatorReportStepRewindValidation(t *testing.T) {
 }
 
 type fakeClientCoordinator struct {
-	deleted   []string
-	deleteErr error
+	deleted    []string
+	deleteErr  error
+	messages   []string
+	messageErr error
 }
 
 func (f *fakeClientCoordinator) Cancel(ctx context.Context, runID string) error { return nil }
@@ -495,6 +497,10 @@ func (f *fakeClientCoordinator) RequestUser(ctx context.Context, runID, question
 }
 func (f *fakeClientCoordinator) Answer(ctx context.Context, runID, answer string) error {
 	return nil
+}
+func (f *fakeClientCoordinator) Message(ctx context.Context, runID, message string) error {
+	f.messages = append(f.messages, message)
+	return f.messageErr
 }
 
 func TestRunDeleteCommand(t *testing.T) {
@@ -553,6 +559,63 @@ func TestRunDeleteCommand(t *testing.T) {
 		}
 		if err := runDeleteCommand(paths, []string{"a", "b"}); err == nil || err.Error() != "usage: collie delete <run-id>" {
 			t.Fatalf("runDeleteCommand(a, b) error = %v, want usage error", err)
+		}
+	})
+}
+
+func TestRunMessageCommand(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "collie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+
+	coordinator := &fakeClientCoordinator{}
+	projects := domain.Config{
+		Version: 1,
+		Projects: map[string]domain.Project{
+			"collie": {Name: "collie", Path: "/project"},
+		},
+	}
+	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, projects, nil, coordinator)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+	paths := runtimePaths{socket: socket}
+
+	t.Run("delivers a message to a running run", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := runMessageCommand(paths, []string{"run-1", "Skip", "the", "retry"}); err != nil {
+				t.Fatalf("runMessageCommand() unexpected error: %v", err)
+			}
+		})
+
+		if output != "delivered to run run-1 (status delivered)\n" {
+			t.Errorf("stdout = %q, want the delivered status line", output)
+		}
+		if len(coordinator.messages) != 1 || coordinator.messages[0] != "Skip the retry" {
+			t.Errorf("messages = %v, want [Skip the retry]", coordinator.messages)
+		}
+	})
+
+	t.Run("reports error when the run is not running", func(t *testing.T) {
+		coordinator.messageErr = fmt.Errorf("%w: status %q", app.ErrRunNotRunning, "waiting_for_user")
+		defer func() { coordinator.messageErr = nil }()
+
+		err := runMessageCommand(paths, []string{"run-2", "hi"})
+		if err == nil || !strings.Contains(err.Error(), "message failed (status 409)") {
+			t.Fatalf("runMessageCommand() error = %v, want 409 conflict error", err)
+		}
+	})
+
+	t.Run("rejects missing or extra arguments with usage error", func(t *testing.T) {
+		if err := runMessageCommand(paths, []string{"run-1"}); err == nil || err.Error() != "usage: collie message <run-id> <message...>" {
+			t.Fatalf("runMessageCommand(run-1) error = %v, want usage error", err)
 		}
 	})
 }

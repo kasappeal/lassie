@@ -37,6 +37,7 @@ Runs:
   events <run-id> [--json]       the append-only event history
   attach <run-id> [--takeover]   step into the run's agent session
   answer <run-id> <reply...>     resume a waiting coordinated run
+  message <run-id> <message...>  message a running coordinated run
   cancel <run-id>                stop a queued, running, or waiting run
   delete <run-id>                remove a settled run and its worktree/artifacts
 
@@ -93,6 +94,8 @@ func dispatch(args []string) error {
 		return runEventsCommand(paths, rest)
 	case "answer":
 		return runAnswerCommand(paths, rest)
+	case "message":
+		return runMessageCommand(paths, rest)
 	case "cancel":
 		return runCancelCommand(paths, rest)
 	case "delete":
