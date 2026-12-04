@@ -487,8 +487,8 @@ func runAnswerCommand(paths runtimePaths, args []string) error {
 	return nil
 }
 
-// runMessageCommand delivers a mid-run message to a running coordinator: it
-// arrives as a new prompt and the run state does not change.
+// runMessageCommand delivers a message to a running or settled run's
+// coordinator: it arrives as a new prompt and the run state does not change.
 func runMessageCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("message", flag.ContinueOnError)
 	if err := flags.Parse(args); err != nil {

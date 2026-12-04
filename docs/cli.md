@@ -67,7 +67,7 @@ The run header (state, project, workflow, title, slug) and the per-step table (s
 
 ### `collie events <run-id> [--json]`
 
-The append-only event history — the complete chronological truth: every transition, spawn, triage decision, report, and human answer, plus mid-run messages to the coordinator, with payloads.
+The append-only event history — the complete chronological truth: every transition, spawn, triage decision, report, and human answer, plus user messages to the coordinator, with payloads.
 
 ### `collie attach <run-id> [--takeover]`
 
@@ -82,7 +82,7 @@ Delivers your reply to a run in `waiting_for_user`. The reply travels to the coo
 
 ### `collie message <run-id> <message...>`
 
-Delivers a mid-run message to a `running` run's coordinator. It travels to the coordinator session as a new prompt ("The user sent you a message: … — Continue the run"), the run state and step states do not change, and a `user_messaged` event is recorded. `queued`, `waiting_for_user` (use `collie answer`), and settled runs are rejected with a conflict; a run whose coordinator session was never persisted is rejected as well.
+Delivers a message to a run's coordinator. For a `running` run it travels to the coordinator session as a new prompt ("The user sent you a message: … — Continue the run"); for a settled run (`succeeded`, `failed`, `cancelled`) the prompt says the run has settled ("The run has settled as … — Answer from what you already know…"), so the coordinator answers from what it knows instead of running commands or editing the worktree. In both cases the run state and step states do not change, and a `user_messaged` event is recorded. `queued` and `waiting_for_user` (use `collie answer`) are rejected with a conflict; a run whose coordinator session was never persisted is rejected as well.
 
 ### `collie cancel <run-id>`
 
