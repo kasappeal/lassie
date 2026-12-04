@@ -21,6 +21,10 @@ collie coordinator wait-step --run {{RUN_ID}} --step <step>
 
 collie coordinator report-step --run {{RUN_ID}} --step <step> --status succeeded|failed --summary "<what happened>" [--rewind-to <step>]
       Your judgment of the step. The last report finishes the run.
+      A finished run is settled: its sandbox is torn down, so no shell
+      command works any more and its worktree must not be edited. If the
+      user messages you afterwards, answer from what you already know;
+      further work needs a new run.
       --status failed ends the run as failed unless --rewind-to <earlier-step>
       rewinds the plan back to that step (valid only with --status failed,
       bounded by the target step's max_attempts circuit breaker).
