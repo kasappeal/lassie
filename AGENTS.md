@@ -8,5 +8,4 @@
   - [docs/cli.md](docs/cli.md) and [docs/http-api.md](docs/http-api.md) — every command, flag, and endpoint; document CLI/API changes here.
 - Work on one agreed task at a time. Implement, test, explain, and stop for review before starting the next task.
 - Keep each change limited to the current task. Do not add speculative features or unrelated refactors.
-- Do not create Git commits unless the user explicitly asks.
 - Doc changes accompany the code they describe: a behavior change without its doc update is an incomplete change.
