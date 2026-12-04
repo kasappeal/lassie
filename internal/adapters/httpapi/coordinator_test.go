@@ -243,6 +243,21 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		if recorder.Code != http.StatusConflict {
 			t.Errorf("status = %d body %s, want 409 for a non-running run", recorder.Code, recorder.Body.String())
 		}
+
+		coordinator.messageErr = nil
+		recorder = httptest.NewRecorder()
+		request = httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/message",
+			bytes.NewReader([]byte(`{"message":"why did it fail?"}`)))
+		server.Handler().ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK || len(coordinator.messages) != 3 || coordinator.messages[2] != "why did it fail?" {
+			t.Fatalf("status = %d body %s messages = %v, want a settled run accepted", recorder.Code, recorder.Body.String(), coordinator.messages)
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decode settled message response: %v", err)
+		}
+		if response["status"] != "delivered" {
+			t.Errorf("status = %q, want delivered", response["status"])
+		}
 	})
 
 	t.Run("delete run calls coordinator and returns deleted status", func(t *testing.T) {
