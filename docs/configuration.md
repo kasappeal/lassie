@@ -98,6 +98,8 @@ Execution timing:
 - `setup_script` runs **once** when a claimed run starts executing (`queued → running`), before the coordinator or any step runs. A non-zero exit fails the run immediately (and still invokes `teardown_script` so partial setup resources can be cleaned up).
 - `teardown_script` runs **once** when a started run settles to a terminal state (`succeeded`, `failed`, or `cancelled`). Moving to `waiting_for_user` does **not** run `teardown_script`, because the run and its sessions remain live for `collie attach` and `collie answer`; cancelling a run that is still `queued` (and never ran `setup_script`) also skips `teardown_script`.
 
+A settled run's coordinator tab stays open so its session can be read, but everything `teardown_script` removed is gone. A `step_script` session that routed shell commands into a container has nothing left to route them into: the coordinator protocol tells the coordinator to answer questions about a settled run instead of running commands or editing its worktree, and a step script whose sandbox is gone should say so rather than report the sandbox runtime's own error.
+
 ### Step script (`step_script`)
 
 When `step_script` is configured on a project (or inherited from `defaults`), Collie launches every process of a run through that script: the coordinator session, every agent step, and every command step. The script receives the program to run and its arguments, and must eventually `exec` them (directly, or inside a sandbox or container):
