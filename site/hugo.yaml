@@ -50,12 +50,12 @@ params:
     Describe a task. A Lassie coordinator agent picks your workflow, briefs
     coding agents in isolated git worktrees, and verifies their work.
   navbar:
-    displayTitle: true
+    displayTitle: false
     displayLogo: true
     logo:
-      path: branding/lassie-mark.svg
-      dark: branding/lassie-mark-negative-color.svg
-      width: 28
+      path: branding/lassie-logo.svg
+      dark: branding/lassie-logo-negative.svg
+      width: 80
       height: 28
   footer:
     displayCopyright: false
