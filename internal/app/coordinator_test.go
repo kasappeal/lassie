@@ -1171,6 +1171,126 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			t.Fatalf("Answer() error = %v, want ErrRunNotWaiting", err)
 		}
 	})
+
+	t.Run("message delivers to a running run's coordinator without a state change", func(t *testing.T) {
+		dir := t.TempDir()
+		messenger := &fakeMessenger{}
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+		run := storeRunningRun(t, store, domain.RunRunning)
+		run.Metadata["agent_name"] = "collie-coordinator"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save metadata: %v", err)
+		}
+
+		if err := svc.Message(ctx, "run-1", "Skip the retry, rewind instead"); err != nil {
+			t.Fatalf("Message(): %v", err)
+		}
+
+		want := "collie-coordinator|The user sent you a message: Skip the retry, rewind instead\nContinue the run with this in mind."
+		if len(messenger.delivered) != 1 || messenger.delivered[0] != want {
+			t.Fatalf("delivered = %+v, want one framed message", messenger.delivered)
+		}
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunRunning {
+			t.Errorf("run status = %q, want still running", run.Status)
+		}
+		events, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		last := events[len(events)-1]
+		if last.Type != "user_messaged" {
+			t.Errorf("last event = %q, want user_messaged", last.Type)
+		}
+		var payload app.UserMessagedEvent
+		if err := json.Unmarshal(last.Data, &payload); err != nil {
+			t.Fatalf("decode event: %v", err)
+		}
+		if payload.Message != "Skip the retry, rewind instead" {
+			t.Errorf("payload = %+v, want the user's message", payload)
+		}
+	})
+
+	t.Run("messaging a non-running run is a conflict", func(t *testing.T) {
+		for _, status := range []domain.RunStatus{domain.RunWaitingForUser, domain.RunCancelled} {
+			dir := t.TempDir()
+			messenger := &fakeMessenger{}
+			svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+			run := storeRunningRun(t, store, domain.RunRunning)
+			run.Status = status
+			run.Metadata["agent_name"] = "collie-coordinator"
+			if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
+				t.Fatalf("save run: %v", err)
+			}
+
+			if err := svc.Message(ctx, "run-1", "hi"); !errors.Is(err, app.ErrRunNotRunning) {
+				t.Fatalf("Message() error = %v, want ErrRunNotRunning for %q", err, status)
+			}
+			if len(messenger.delivered) != 0 {
+				t.Errorf("delivered = %+v, want nothing delivered", messenger.delivered)
+			}
+		}
+	})
+
+	t.Run("a running run without a coordinator session cannot be messaged", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, &fakeMessenger{})
+		storeRunningRun(t, store, domain.RunRunning)
+
+		if err := svc.Message(ctx, "run-1", "hi"); err == nil || !strings.Contains(err.Error(), "no coordinator session") {
+			t.Fatalf("Message() error = %v, want the missing-coordinator-session guard", err)
+		}
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunRunning {
+			t.Errorf("run status = %q, want still running", run.Status)
+		}
+		events, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		for _, event := range events {
+			if event.Type == "user_messaged" {
+				t.Errorf("unexpected user_messaged event: %+v", event)
+			}
+		}
+	})
+
+	t.Run("a failed delivery leaves the run untouched", func(t *testing.T) {
+		dir := t.TempDir()
+		messenger := &fakeMessenger{err: errors.New("session gone")}
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+		run := storeRunningRun(t, store, domain.RunRunning)
+		run.Metadata["agent_name"] = "collie-coordinator"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save metadata: %v", err)
+		}
+
+		if err := svc.Message(ctx, "run-1", "hi"); err == nil {
+			t.Fatal("Message() unexpected nil error")
+		}
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunRunning {
+			t.Errorf("run status = %q, want still running", run.Status)
+		}
+		events, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		for _, event := range events {
+			if event.Type == "user_messaged" {
+				t.Errorf("unexpected user_messaged event: %+v", event)
+			}
+		}
+	})
 }
 
 // fakeCommander is the deterministic command runner for service tests.
