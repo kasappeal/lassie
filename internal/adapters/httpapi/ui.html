@@ -922,10 +922,13 @@ main {
   overflow-wrap: anywhere;
   word-break: break-word;
   box-sizing: border-box;
+  scrollbar-gutter: stable;
+}
+#new-run-input,
+#new-run-input-highlight {
   height: max(120px, 40vh);
   min-height: max(120px, 40vh);
   max-height: max(120px, 40vh);
-  scrollbar-gutter: stable;
 }
 .composer-highlight {
   position: absolute;
@@ -1986,7 +1989,7 @@ main {
     btn.setAttribute("aria-disabled", disabled ? "true" : "false");
   }
 
-  function autoGrowComposer(ta, highlightEl) {
+  function autoGrowComposer(ta, highlightEl, growWithContent) {
     if (!ta) return;
     if (!ta.style) ta.style = {};
     const savedScrollTop = ta.scrollTop || 0;
@@ -1997,7 +2000,8 @@ main {
       maxPx = Math.max(120, Math.round(window.innerHeight * 0.4));
     }
     const scrollH = typeof ta.scrollHeight === "number" && ta.scrollHeight > 0 ? ta.scrollHeight : 0;
-    const targetH = maxPx;
+    const minPx = 64;
+    const targetH = growWithContent ? Math.min(maxPx, Math.max(minPx, scrollH)) : maxPx;
     ta.style.height = targetH + "px";
     ta.style.overflowY = scrollH > maxPx ? "auto" : "hidden";
     ta.scrollTop = savedScrollTop;
@@ -2039,7 +2043,7 @@ main {
     if (highlightEl) {
       highlightEl.innerHTML = renderComposerMarkdownHTML(val);
     }
-    autoGrowComposer(ta, highlightEl);
+    autoGrowComposer(ta, highlightEl, true);
     const hasText = val.trim().length > 0;
     const isBusy = Boolean(state && state.answerSubmitting);
     setButtonDisabledState(sendBtn, isBusy || !hasText);
@@ -2054,7 +2058,7 @@ main {
     if (highlightEl) {
       highlightEl.innerHTML = renderComposerMarkdownHTML(val);
     }
-    autoGrowComposer(ta, highlightEl);
+    autoGrowComposer(ta, highlightEl, true);
     const hasText = val.trim().length > 0;
     const isBusy = Boolean(state && state.messageSubmitting);
     setButtonDisabledState(sendBtn, isBusy || !hasText);
@@ -2826,7 +2830,10 @@ main {
       </section>
     `;
 
-    bodyEl.innerHTML = topBadgesHTML + waitingHTML + runningHTML + infoHTML + pipelineHTML + ledgerHTML;
+    const composerHTML = waitingHTML + runningHTML;
+    bodyEl.innerHTML = run.status === "waiting_for_user"
+      ? topBadgesHTML + composerHTML + infoHTML + pipelineHTML + ledgerHTML
+      : topBadgesHTML + infoHTML + pipelineHTML + composerHTML + ledgerHTML;
     bodyEl.scrollTop = prevScroll;
 
     // Detect visual overflow on clamped task prompt and bind Show all toggle
