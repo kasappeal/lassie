@@ -20,6 +20,7 @@ Submit a run.
 
 - `workflow` empty (or omitted): a **coordinated** run — no workflow at submission, the coordinator triages.
 - `workflow` set: the workflow is **preselected** — the run is still coordinated; the coordinator skips triage. The workflow must exist; outside the project allowlist this only produces a warning (returned in the response).
+- `input` is required: a missing or empty `input` returns `400`.
 - `title` empty (or omitted): Collie deterministically derives `task.title` (first clause/line, max 60 characters) and `task.slug` (lowercase kebab-case, max 40 characters) from `input`.
 
 `201` with the run (id, state, task with `id`, `title`, `slug`, `input`, steps, warnings) · `404` unknown project or workflow · `409` the project already has an active run (path-running projects allow one run at a time).

@@ -127,6 +127,7 @@ func TestServerRoutes(t *testing.T) {
 			{fmt.Errorf("%w: missing", app.ErrWorkflowNotFound), http.StatusNotFound},
 			{fmt.Errorf("%w: busy", app.ErrProjectActiveRun), http.StatusConflict},
 			{fmt.Errorf("%w: no git", app.ErrNotAGitRepository), http.StatusBadRequest},
+			{fmt.Errorf("%w: empty", app.ErrTaskInputRequired), http.StatusBadRequest},
 			{errors.New("boom"), http.StatusInternalServerError},
 		}
 		for _, errorCase := range errorCases {
@@ -142,6 +143,17 @@ func TestServerRoutes(t *testing.T) {
 			if recorder.Code != errorCase.wantStatus {
 				t.Errorf("error %v status = %d, want %d", errorCase.err, recorder.Code, errorCase.wantStatus)
 			}
+		}
+
+		// A body without input is rejected as a bad request, not a server error.
+		submitter := &fakeSubmitter{err: fmt.Errorf("%w", app.ErrTaskInputRequired)}
+		server := httpapi.New(submitter, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/v1/runs",
+			bytes.NewReader([]byte(`{"project":"collie"}`)))
+		server.Handler().ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusBadRequest {
+			t.Errorf("body without input status = %d, want %d", recorder.Code, http.StatusBadRequest)
 		}
 	})
 

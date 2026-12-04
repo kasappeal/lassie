@@ -305,8 +305,8 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
 			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
 
-		if _, err := submitter.Submit(ctx, "collie", "quick-fix", ""); err == nil {
-			t.Fatal("Submit() error = nil, want error for empty task input")
+		if _, err := submitter.Submit(ctx, "collie", "quick-fix", ""); !errors.Is(err, app.ErrTaskInputRequired) {
+			t.Fatalf("Submit() error = %v, want ErrTaskInputRequired", err)
 		}
 	})
 
