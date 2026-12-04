@@ -82,7 +82,7 @@ Delivers your reply to a run in `waiting_for_user`. The reply travels to the coo
 
 ### `lassie message <run-id> <message...>`
 
-Delivers a message to a run's coordinator. For a `running` run it travels to the coordinator session as a new prompt ("The user sent you a message: … — Continue the run"); for a settled run (`succeeded`, `failed`, `cancelled`) the prompt says the run has settled ("The run has settled as … — Answer from what you already know…"), so the coordinator answers from what it knows instead of running commands or editing the worktree. In both cases the run state and step states do not change, and a `user_messaged` event is recorded. `queued` and `waiting_for_user` (use `lassie answer`) are rejected with a conflict; a run whose coordinator session was never persisted is rejected as well.
+Delivers a message to a run's coordinator. For a `running` run it travels to the coordinator session as a new prompt ("The user sent you a message: … — Continue the run"); for a settled run (`succeeded`, `failed`, `cancelled`) the prompt says the run has settled ("The run has settled as … — Answer questions about the finished run from what you already know…"): the coordinator answers questions about the finished run from what it knows, the settled worktree must not be edited, and a request for new work is acted on by the coordinator itself — it submits a new run (`lassie run --project …`) and tells you the new run is queued. In both cases the run state and step states do not change, and a `user_messaged` event is recorded. `queued` and `waiting_for_user` (use `lassie answer`) are rejected with a conflict; a run whose coordinator session was never persisted is rejected as well.
 
 ### `lassie cancel <run-id>`
 
