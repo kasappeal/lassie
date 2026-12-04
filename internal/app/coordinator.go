@@ -841,16 +841,20 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 	return s.saveRun(ctx, run, "user_answered", payload)
 }
 
-// Message delivers a user message to a running coordinator session. Unlike
-// Answer it does not change the run state: the message is prompt delivery
-// into the live session, recorded as one user_messaged event.
+// Message delivers a user message to a running or settled coordinator session.
+// Unlike Answer it does not change the run state: the message is prompt
+// delivery into the live session, recorded as one user_messaged event.
 func (s *CoordinatorService) Message(ctx context.Context, runID, message string) error {
 	run, err := s.loadRun(ctx, runID)
 	if err != nil {
 		return err
 	}
-	if run.Status != domain.RunRunning {
-		return fmt.Errorf("%w: status %q", ErrRunNotRunning, run.Status)
+	if !(run.Status == domain.RunRunning || run.Status.IsFinal()) {
+		hint := ""
+		if run.Status == domain.RunWaitingForUser {
+			hint = " (use /answer)"
+		}
+		return fmt.Errorf("%w: status %q%s", ErrRunNotRunning, run.Status, hint)
 	}
 
 	if s.messenger == nil {
@@ -860,7 +864,11 @@ func (s *CoordinatorService) Message(ctx context.Context, runID, message string)
 	if agentName == "" {
 		return fmt.Errorf("run %s has no coordinator session to message", run.ID)
 	}
-	if err := s.messenger.Deliver(ctx, agentName, userMessagePrompt(message)); err != nil {
+	prompt := userMessagePrompt(message)
+	if run.Status.IsFinal() {
+		prompt = settledMessagePrompt(run.Status, message)
+	}
+	if err := s.messenger.Deliver(ctx, agentName, prompt); err != nil {
 		return fmt.Errorf("deliver message to coordinator: %w", err)
 	}
 
@@ -1031,6 +1039,12 @@ func answerMessage(answer string) string {
 // understands what arrived: prompt delivery with context, no state change.
 func userMessagePrompt(message string) string {
 	return "The user sent you a message: " + message + "\nContinue the run with this in mind."
+}
+
+// settledMessagePrompt frames a message to a settled run's coordinator: the
+// session is still open, but the run is finished, so only knowledge answers.
+func settledMessagePrompt(status domain.RunStatus, message string) string {
+	return fmt.Sprintf("The run has settled as %s. The user sent you a message about the finished run: %s\nAnswer from what you already know: do not run shell commands or edit the worktree; further work needs a new run.", status, message)
 }
 
 // metadataAgentKey namespaces per-step agent sessions in the run metadata.

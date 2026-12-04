@@ -1214,8 +1214,57 @@ func TestCoordinatorUserFlow(t *testing.T) {
 		}
 	})
 
+	t.Run("message delivers to a settled run's coordinator without a state change", func(t *testing.T) {
+		for _, status := range []domain.RunStatus{domain.RunSucceeded, domain.RunFailed, domain.RunCancelled} {
+			dir := t.TempDir()
+			messenger := &fakeMessenger{}
+			svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+			run := storeRunningRun(t, store, status)
+			run.Metadata["agent_name"] = "collie-coordinator"
+			if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
+				t.Fatalf("save metadata: %v", err)
+			}
+
+			if err := svc.Message(ctx, "run-1", "Why did the retry fail?"); err != nil {
+				t.Fatalf("Message() for %q: %v", status, err)
+			}
+
+			want := fmt.Sprintf("collie-coordinator|The run has settled as %s. The user sent you a message about the finished run: Why did the retry fail?\nAnswer from what you already know: do not run shell commands or edit the worktree; further work needs a new run.", status)
+			if len(messenger.delivered) != 1 || messenger.delivered[0] != want {
+				t.Fatalf("delivered = %+v, want one settled framing", messenger.delivered)
+			}
+			settled, err := store.GetTaskRun(ctx, "run-1")
+			if err != nil {
+				t.Fatalf("GetTaskRun(): %v", err)
+			}
+			if settled.Status != status {
+				t.Errorf("run status = %q, want still %q", settled.Status, status)
+			}
+			events, err := store.TaskRunEvents(ctx, "run-1")
+			if err != nil {
+				t.Fatalf("TaskRunEvents(): %v", err)
+			}
+			var messaged []domain.Event
+			for _, event := range events {
+				if event.Type == "user_messaged" {
+					messaged = append(messaged, event)
+				}
+			}
+			if len(messaged) != 1 {
+				t.Fatalf("user_messaged events = %d, want exactly one", len(messaged))
+			}
+			var payload app.UserMessagedEvent
+			if err := json.Unmarshal(messaged[0].Data, &payload); err != nil {
+				t.Fatalf("decode event: %v", err)
+			}
+			if payload.Message != "Why did the retry fail?" {
+				t.Errorf("payload = %+v, want the user's message", payload)
+			}
+		}
+	})
+
 	t.Run("messaging a non-running run is a conflict", func(t *testing.T) {
-		for _, status := range []domain.RunStatus{domain.RunWaitingForUser, domain.RunCancelled} {
+		for _, status := range []domain.RunStatus{domain.RunQueued, domain.RunWaitingForUser} {
 			dir := t.TempDir()
 			messenger := &fakeMessenger{}
 			svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
@@ -1226,11 +1275,76 @@ func TestCoordinatorUserFlow(t *testing.T) {
 				t.Fatalf("save run: %v", err)
 			}
 
-			if err := svc.Message(ctx, "run-1", "hi"); !errors.Is(err, app.ErrRunNotRunning) {
+			err := svc.Message(ctx, "run-1", "hi")
+			if !errors.Is(err, app.ErrRunNotRunning) {
 				t.Fatalf("Message() error = %v, want ErrRunNotRunning for %q", err, status)
+			}
+			if status == domain.RunWaitingForUser && !strings.Contains(err.Error(), "(use /answer)") {
+				t.Errorf("Message() error = %v, want the /answer hint for %q", err, status)
 			}
 			if len(messenger.delivered) != 0 {
 				t.Errorf("delivered = %+v, want nothing delivered", messenger.delivered)
+			}
+		}
+	})
+
+	t.Run("a settled run without a coordinator session cannot be messaged", func(t *testing.T) {
+		dir := t.TempDir()
+		messenger := &fakeMessenger{}
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+		storeRunningRun(t, store, domain.RunFailed)
+
+		if err := svc.Message(ctx, "run-1", "hi"); err == nil || !strings.Contains(err.Error(), "no coordinator session") {
+			t.Fatalf("Message() error = %v, want the missing-coordinator-session guard", err)
+		}
+		if len(messenger.delivered) != 0 {
+			t.Errorf("delivered = %+v, want nothing delivered", messenger.delivered)
+		}
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunFailed {
+			t.Errorf("run status = %q, want still failed", run.Status)
+		}
+		events, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		for _, event := range events {
+			if event.Type == "user_messaged" {
+				t.Errorf("unexpected user_messaged event: %+v", event)
+			}
+		}
+	})
+
+	t.Run("a failed delivery to a settled run leaves the run untouched", func(t *testing.T) {
+		dir := t.TempDir()
+		messenger := &fakeMessenger{err: errors.New("session gone")}
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+		run := storeRunningRun(t, store, domain.RunFailed)
+		run.Metadata["agent_name"] = "collie-coordinator"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save metadata: %v", err)
+		}
+
+		if err := svc.Message(ctx, "run-1", "hi"); err == nil || !strings.Contains(err.Error(), "deliver message to coordinator") {
+			t.Fatalf("Message() error = %v, want the delivery failure", err)
+		}
+		settled, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if settled.Status != domain.RunFailed {
+			t.Errorf("run status = %q, want still failed", settled.Status)
+		}
+		events, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		for _, event := range events {
+			if event.Type == "user_messaged" {
+				t.Errorf("unexpected user_messaged event: %+v", event)
 			}
 		}
 	})

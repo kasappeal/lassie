@@ -50,7 +50,7 @@ Run header (id, state, project, base commit, timestamps, task with `id`, `title`
 
 ### `GET /v1/runs/{id}/events`
 
-The append-only event history, ordered: every transition, spawn, triage decision, report, and human answer, plus the user messages delivered mid-run, with JSON payloads.
+The append-only event history, ordered: every transition, spawn, triage decision, report, and human answer, plus the user messages delivered to the coordinator, with JSON payloads.
 
 ### `POST /v1/runs/{id}/cancel`
 
@@ -122,13 +122,13 @@ Delivered to the coordinator session as a new prompt **before** the state change
 
 ### `POST /v1/runs/{id}/message`
 
-A mid-run message to the coordinator (CLI: `collie message`).
+A message to a run's coordinator (CLI: `collie message`).
 
 ```json
 {"message": "Skip the retry, rewind instead"}
 ```
 
-Delivered to the coordinator session as a new prompt, exactly like typed input; the run state and step states do not change, and a `user_messaged` event is recorded. Only `running` runs are accepted, and the run must have a persisted coordinator session. `200` with `{"status": "delivered"}` · `400` for an empty message · `404` for an unknown run · `409` when the run is not `running` (including `waiting_for_user`, which uses `/answer`). A run without a persisted coordinator session is rejected with a server error, like `/answer`.
+Delivered to the coordinator session as a new prompt, exactly like typed input; the run state and step states do not change, and a `user_messaged` event is recorded. `running` runs get the mid-run framing ("The user sent you a message: … — Continue the run"); settled runs (`succeeded`, `failed`, `cancelled`) get the settled framing ("The run has settled as … — Answer from what you already know…"), which tells the coordinator to answer from what it knows without running commands or editing the worktree. The run must have a persisted coordinator session. `200` with `{"status": "delivered"}` · `400` for an empty message · `404` for an unknown run · `409` for `queued` and `waiting_for_user` (the latter uses `/answer`). A run without a persisted coordinator session is rejected with a server error, like `/answer`.
 
 ## Unrelated queries
 

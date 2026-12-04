@@ -2754,16 +2754,22 @@ main {
       `;
     }
 
-    // 1b. Running-run inline message form
+    // 1b. Running-or-settled inline message form
     let runningHTML = "";
-    if (run.status === "running") {
+    const settledMessage = ["succeeded", "failed", "cancelled"].includes(run.status);
+    const hasCoordinatorSession = Boolean(run.metadata && run.metadata.agent_name);
+    if (run.status === "running" || (settledMessage && hasCoordinatorSession)) {
+      const messageReason = settledMessage
+        ? `This run is settled as ${run.status}. Ask the coordinator about the finished run; it answers from what it already knows.`
+        : "The coordinator is running. Messages are delivered to its session as prompts.";
+      const messagePlaceholder = settledMessage ? "Ask about the finished run…" : "Message the coordinator…";
       runningHTML = `
         <section class="waiting-section">
-          <div class="waiting-reason">The coordinator is running. Messages are delivered to its session as prompts.</div>
+          <div class="waiting-reason">${messageReason}</div>
           <form id="running-message-form" class="waiting-form">
             <div class="composer-wrap">
               <div id="running-message-input-highlight" class="composer-highlight" aria-hidden="true"></div>
-              <textarea id="running-message-input" class="composer-input" rows="2" aria-label="Message for coordinator" placeholder="Message the coordinator…" required></textarea>
+              <textarea id="running-message-input" class="composer-input" rows="2" aria-label="Message for coordinator" placeholder="${messagePlaceholder}" required></textarea>
             </div>
             <div class="waiting-actions">
               <button type="submit" id="running-send-btn" class="amber" disabled aria-disabled="true" title="Send message (Ctrl+Enter / ⌘+Enter; Enter for newline)">Send Message</button>
