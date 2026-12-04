@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,8 +89,8 @@ func TestMilestoneThreeServiceEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("events: %v", err)
 		}
-		if fmt.Sprint(types) != "[run_created run_started run_succeeded]" {
-			t.Errorf("event order = %v, want run_created run_started run_succeeded", types)
+		if fmt.Sprint(types) != "[run_created run_started step_started step_agent_started step_reported run_succeeded]" {
+			t.Errorf("event order = %v, want the coordinated stream ending in run_succeeded", types)
 		}
 
 		content, err := os.ReadFile(filepath.Join(paths.artifacts, run.ID, "result.json"))
@@ -120,8 +121,8 @@ func TestMilestoneThreeServiceEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("events: %v", err)
 		}
-		if fmt.Sprint(types) != "[run_created run_started run_failed]" {
-			t.Errorf("event order = %v, want run_created run_started run_failed", types)
+		if fmt.Sprint(types) != "[run_created run_started step_started step_agent_started step_reported run_failed]" {
+			t.Errorf("event order = %v, want the coordinated stream ending in run_failed", types)
 		}
 
 		// Delete the settled run and verify it and its artifacts are removed.
@@ -133,6 +134,30 @@ func TestMilestoneThreeServiceEndToEnd(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(paths.artifacts, run.ID)); !os.IsNotExist(err) {
 			t.Errorf("artifacts directory still exists after delete: %v", err)
+		}
+	})
+
+	t.Run("a coordinated run without -w is triaged by the fake coordinator", func(t *testing.T) {
+		var run runEntry
+		status, raw, err := client.do(http.MethodPost, "/v1/runs", map[string]string{
+			"project": "demo",
+			"input":   "Fix the triaged error",
+		}, &run)
+		if err != nil || status != http.StatusCreated {
+			t.Fatalf("submit without workflow = status %d, raw %s, err %v", status, raw, err)
+		}
+
+		waitUntil(func() bool { return runStatusIs(run.ID, "succeeded") }, 5*time.Second)
+
+		types, err := eventTypes(run.ID)
+		if err != nil {
+			t.Fatalf("events: %v", err)
+		}
+		if !strings.Contains(fmt.Sprint(types), "workflow_selected") {
+			t.Errorf("event types = %v, want workflow_selected from fake triage", types)
+		}
+		if types[len(types)-1] != "run_succeeded" {
+			t.Errorf("last event = %q, want run_succeeded", types[len(types)-1])
 		}
 	})
 

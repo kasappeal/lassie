@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,11 +13,6 @@ import (
 	"github.com/kasappeal/Collie/internal/domain"
 	"github.com/kasappeal/Collie/internal/prompts"
 )
-
-// promptTimeout bounds one agent interaction. A hung agent must not hold a
-// capacity slot forever; the constant is deliberate until a real need for
-// configuration appears.
-const promptTimeout = 15 * time.Minute
 
 var _ app.RunExecutor = Executor{}
 var _ app.StepAgentSpawner = Executor{}
@@ -29,9 +23,9 @@ var _ app.RunWorkspaceNamer = Executor{}
 var _ app.RunWorkspaceCloser = Executor{}
 var _ app.StepTabCloser = Executor{}
 
-// Executor runs task runs through pi sessions inside Herdr tabs. Direct runs
-// drive their steps themselves; coordinated runs spawn a coordinator session
-// and supervise it while the coordinator drives through Collie's API.
+// Executor runs task runs through pi sessions inside Herdr tabs. Every run
+// spawns a coordinator session and supervises it while the coordinator drives
+// through Collie's API.
 type Executor struct {
 	client       Client
 	repos        app.TaskRunRepository
@@ -72,192 +66,16 @@ func (e Executor) configForRun(runID string) domain.Config {
 	return e.projects
 }
 
-// Execute starts or reuses the run's pi session, then works through the
-// remaining agent steps. Infrastructure failures return an error (the run
-// fails); agent-level ambiguity returns NeedsUser (the run waits for its
-// user). Prompts are never sent twice: an existing session is only observed.
+// Execute always coordinates the run: it spawns or reuses the run's
+// coordinator session and supervises it. Infrastructure failures return an
+// error (the run fails); agent-level ambiguity returns NeedsUser (the run
+// waits for its user). Prompts are never sent twice: an existing session is
+// only observed.
 func (e Executor) Execute(ctx context.Context, run domain.TaskRun, runDir string) (app.ExecutionOutcome, error) {
-	if run.Workflow.Name == "" {
-		return e.coordinateRun(ctx, run, runDir)
-	}
 	if run.Metadata == nil {
 		run.Metadata = map[string]string{}
 	}
-
-	outcome := app.ExecutionOutcome{}
-	for position := run.CurrentStep; position < len(run.Steps); position++ {
-		step := &run.Steps[position]
-		definition := e.stepDefinition(run, step.StepID)
-
-		// Agent steps run in a session that matches the step's harness
-		// settings — a model or thinking change splits the conversation,
-		// because a running pi session cannot be retuned remotely. Command
-		// steps run without any session at all.
-		stepOutcome, needsUser, err := e.executeStep(ctx, run, runDir, definition)
-		if err != nil {
-			return app.ExecutionOutcome{}, err
-		}
-		if needsUser != nil {
-			outcome.NeedsUser = needsUser
-			return outcome, nil
-		}
-		outcome.Steps = append(outcome.Steps, *stepOutcome)
-		run.CurrentStep = position + 1
-	}
-	return outcome, nil
-}
-
-// session reuses the persisted Herdr session when it matches the step's
-// harness settings, or creates a fresh one: the workspace, the tab, and the
-// pi agent, launched through the harness adapter. Identifiers and settings
-// are persisted before the first prompt ever is sent.
-func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string, definition domain.WorkflowStep) (sessionInfo, error) {
-	if run.Metadata == nil {
-		run.Metadata = map[string]string{}
-	}
-	model, thinking := e.stepSettings(run, definition)
-	if agentName, ok := run.Metadata["agent_name"]; ok && agentName != "" &&
-		run.Metadata["session_model"] == model && run.Metadata["session_thinking"] == thinking {
-		return sessionInfo{
-			agentName: agentName,
-			paneID:    run.Metadata["pane_id"],
-			reused:    true,
-			model:     model,
-			thinking:  thinking,
-		}, nil
-	}
-
-	launchArgs, err := HarnessLaunchArgs("pi", model, thinking)
-	if err != nil {
-		return sessionInfo{}, fmt.Errorf("resolve launch settings for step %q: %w", definition.ID, err)
-	}
-
-	// Split sessions need their own agent name while the previous session's
-	// agent may still be alive: names are unique among live agents.
-	sessionCount := 0
-	if count := run.Metadata["session_count"]; count != "" {
-		sessionCount, _ = strconv.Atoi(count)
-	}
-	sessionCount++
-	run.Metadata["session_count"] = strconv.Itoa(sessionCount)
-	agentName := agentNameFor(run.ID)
-	if sessionCount > 1 {
-		digits := strings.ReplaceAll(run.ID, "-", "")
-		if len(digits) > 20 {
-			digits = digits[:20]
-		}
-		agentName = "collie-" + digits + fmt.Sprintf("-s%d", sessionCount)
-	}
-
-	env, err := e.workerEnv(run, runDir, "")
-	if err != nil {
-		return sessionInfo{}, err
-	}
-	workspace, paneID, err := e.runPane(ctx, run, runDir, definition.ID, env)
-	if err != nil {
-		return sessionInfo{}, err
-	}
-
-	if err := e.startAgent(ctx, run, agentName, paneID, launchArgs); err != nil {
-		return sessionInfo{}, fmt.Errorf("start agent %q: %w", agentName, err)
-	}
-
-	// The identifiers survive restarts, so a crashed run can always be
-	// attached to; prompts are never replayed. The session settings ride
-	// along, so a later step with different settings knows to split.
-	run.Metadata["executor"] = "herdr"
-	run.Metadata["workspace_id"] = workspace.ID
-	run.Metadata["agent_name"] = agentName
-	run.Metadata["pane_id"] = paneID
-	run.Metadata["session_model"] = model
-	run.Metadata["session_thinking"] = thinking
-	run.Metadata["session_count"] = strconv.Itoa(sessionCount)
-	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
-		ID:        fmt.Sprintf("session-%s-%d", run.ID, sessionCount),
-		TaskRunID: run.ID,
-		Type:      "execution_started",
-		Data:      []byte(`{}`),
-		CreatedAt: time.Now().UTC(),
-	}); err != nil {
-		return sessionInfo{}, fmt.Errorf("persist session identifiers: %w", err)
-	}
-	return sessionInfo{agentName: agentName, paneID: paneID}, nil
-}
-
-func (e Executor) executeStep(ctx context.Context, run domain.TaskRun, runDir string, definition domain.WorkflowStep) (*app.StepOutcome, *app.NeedsUser, error) {
-	if definition.Type == domain.StepTypeCommand {
-		return e.executeCommandStep(ctx, run, definition)
-	}
-
-	session, err := e.session(ctx, run, runDir, definition)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	rendered, err := domain.RenderPrompt(definition.Prompt, e.promptContext(run))
-	if err != nil {
-		return nil, nil, fmt.Errorf("render prompt for step %q: %w", definition.ID, err)
-	}
-	state, err := e.interact(ctx, session, rendered)
-	if err != nil {
-		return nil, nil, err
-	}
-	if state == "blocked" || state == "unknown" {
-		return nil, &app.NeedsUser{
-			Reason:    fmt.Sprintf("agent state %q while running step %q", state, definition.ID),
-			AgentName: session.agentName,
-			Door:      "agent",
-		}, nil
-	}
-
-	// The agent's own words are the outcome: no marker, no file, no extra
-	// contract for guardrailed harnesses to trip over. Judging success or
-	// failure from the work is the coordinator's job (and the user's, when
-	// watching a direct run); a settled turn here means the step concluded.
-	transcript, err := e.client.Read(ctx, session.agentName, 60)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read transcript of step %q: %w", definition.ID, err)
-	}
-	summary := TranscriptSummary(transcript)
-	if summary == "" {
-		return nil, &app.NeedsUser{
-				Reason:    fmt.Sprintf("step %q ended with state %q but the transcript is empty", definition.ID, state),
-				AgentName: session.agentName,
-				Door:      "result",
-			},
-			nil
-	}
-	if err := app.WriteResultArtifact(e.artifactsDir, run.ID, definition.ID, "succeeded", summary); err != nil {
-		return nil, nil, fmt.Errorf("record result of step %q: %w", definition.ID, err)
-	}
-	delete(run.Metadata, "agent_name")
-	delete(run.Metadata, "pane_id")
-	if e.projects.CloseTabsFor(run.Project) && session.paneID != "" {
-		_ = e.client.ClosePane(ctx, session.paneID)
-	}
-
-	return &app.StepOutcome{
-		StepID:  definition.ID,
-		Summary: summary,
-	}, nil, nil
-}
-
-// interact sends the prompt to a fresh session or re-observes an existing
-// one. The prompt timeout bounds a hung agent.
-func (e Executor) interact(ctx context.Context, session sessionInfo, prompt string) (string, error) {
-	interactCtx, cancel := context.WithTimeout(ctx, promptTimeout)
-	defer cancel()
-
-	var state string
-	var err error
-	// pi settles a finished prompt into the "done" state; idle covers agents
-	// that report readiness instead, and blocked/unknown surface trouble.
-	if session.reused {
-		state, err = e.client.Wait(interactCtx, session.agentName, "done", "idle", "blocked", "unknown")
-	} else {
-		state, err = e.client.Prompt(interactCtx, session.agentName, prompt, "done", "idle", "blocked", "unknown")
-	}
-	return state, err
+	return e.coordinateRun(ctx, run, runDir)
 }
 
 func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.WorkflowStep {
@@ -298,18 +116,6 @@ func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
 	}
 }
 
-// agentNameFor derives the Herdr agent name for a run: lowercase letters,
-// digits, and hyphens only, at most 32 characters. The UUID dashes are
-// dropped and the digits truncated to fit; version 7 UUIDs are time-ordered,
-// so truncation stays practically collision-free.
-func agentNameFor(runID string) string {
-	name := "collie-" + strings.ReplaceAll(runID, "-", "")
-	if len(name) > 32 {
-		name = name[:32]
-	}
-	return name
-}
-
 // runTitle resolves the human-readable title for a run's tabs: the explicit or
 // coordinator-refined task title first, then the deterministic derivation from
 // the task input, and finally the run ID.
@@ -334,29 +140,6 @@ func runWorkspaceLabel(run domain.TaskRun) string {
 // capacity slot forever; the constant is deliberate until a real need for
 // configuration appears.
 const commandTimeout = 15 * time.Minute
-
-// executeCommandStep runs a command step in a fresh shell tab of the run's
-// workspace: visible in the terminal, exit code decides, output is the
-// summary. No agent, no judgment.
-func (e Executor) executeCommandStep(ctx context.Context, run domain.TaskRun, definition domain.WorkflowStep) (*app.StepOutcome, *app.NeedsUser, error) {
-	exitCode, summary, err := e.RunStepCommand(ctx, run, definition)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	status := "succeeded"
-	if exitCode != 0 {
-		status = "failed"
-	}
-	if err := app.WriteResultArtifact(e.artifactsDir, run.ID, definition.ID, status, summary); err != nil {
-		return nil, nil, fmt.Errorf("record result of step %q: %w", definition.ID, err)
-	}
-
-	if exitCode != 0 {
-		return nil, nil, fmt.Errorf("step %q failed (exit %d): %s", definition.ID, exitCode, summary)
-	}
-	return &app.StepOutcome{StepID: definition.ID, Summary: summary}, nil, nil
-}
 
 // RunStepCommand runs one command step in a fresh shell tab: the workspace
 // and tab are created, the (templated) command is submitted with the exit
@@ -413,18 +196,6 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// TranscriptSummary extracts the agent's final message from the terminal
-// transcript: the readable text above the trailing shell prompt. Identity is
-// not a concern — the transcript is read from the exact session the executor
-// spawned for this step.
-func TranscriptSummary(transcript string) string {
-	out := strings.Join(summaryLines(transcript), "\n")
-	if len(out) > summaryMaxBytes {
-		out = out[len(out)-summaryMaxBytes:]
-	}
-	return out
-}
-
 const (
 	// summaryMaxBytes bounds a step summary: the verdict fits, the event stays readable.
 	summaryMaxBytes = 800
@@ -467,10 +238,10 @@ func CommandSummary(output string, exitCode int) string {
 	return prefix + "\n" + tail
 }
 
-// summaryLines drops blank lines and trailing whitespace from a transcript.
-func summaryLines(transcript string) []string {
+// summaryLines drops blank lines and trailing whitespace from command output.
+func summaryLines(output string) []string {
 	var text []string
-	for _, line := range strings.Split(strings.TrimSpace(transcript), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
 		trimmed := strings.TrimRight(line, " \t")
 		if strings.TrimSpace(trimmed) == "" {
 			continue
@@ -482,12 +253,7 @@ func summaryLines(transcript string) []string {
 
 type sessionInfo struct {
 	agentName string
-	paneID    string
 	reused    bool
-	// model and thinking are the settings this session was launched with;
-	// empty strings mean the harness defaults.
-	model    string
-	thinking string
 }
 
 // coordinatorBriefing assembles one coordinator message: the protocol with
@@ -522,14 +288,15 @@ func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string
 	fmt.Fprintf(&text, "Task: %s\n", briefing.TaskInput)
 	fmt.Fprintf(&text, "Project: %s (%s)\n", briefing.Project, briefing.ProjectPath)
 	if briefing.Workflow != "" {
-		fmt.Fprintf(&text, "Workflow: %s (already selected)\n", briefing.Workflow)
+		fmt.Fprintf(&text, "Workflow: %s — selected by the user at submission. It is fixed for this run:\n", briefing.Workflow)
+		text.WriteString("do not call select-workflow (it is rejected). Drive the steps below in order.\n")
 	} else {
 		text.WriteString("Workflow: none selected yet — you choose it now from the catalog below.\n")
-	}
-	if len(briefing.Workflows) > 0 {
-		text.WriteString("Workflow catalog:\n")
-		for _, workflow := range briefing.Workflows {
-			fmt.Fprintf(&text, "- %s: %s\n", workflow.ID, workflow.Description)
+		if len(briefing.Workflows) > 0 {
+			text.WriteString("Workflow catalog:\n")
+			for _, workflow := range briefing.Workflows {
+				fmt.Fprintf(&text, "- %s: %s\n", workflow.ID, workflow.Description)
+			}
 		}
 	}
 	text.WriteString("Steps:\n")
@@ -894,7 +661,6 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 	}
 
 	run.Metadata["executor"] = "herdr"
-	run.Metadata["role"] = "coordinator"
 	run.Metadata["workspace_id"] = workspace.ID
 	run.Metadata["agent_name"] = agentName
 	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{

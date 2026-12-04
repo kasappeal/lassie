@@ -49,11 +49,7 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 
 ### Adapters
 
-**Herdr executor** (`adapters/executor/herdr`) — the real environment. Two execution paths in one executor:
-
-- *Direct path* (`run -w`): one session per settings-group in the run's workspace (the first tab is the first step, later sessions open `<step>` tabs), prompts rendered from the workflow, prompts delivered with `herdr agent prompt --wait` until the agent settles, transcript read for the summary, artifact written server-side (and the step's tab closed on success when `close_tabs` is enabled). Command steps skip sessions entirely: `pane run` in a fresh shell tab with an exit-code sentinel, `pane wait-output` for the verdict (closing the tab on exit code `0` when `close_tabs` is enabled).
-- *Coordinated path* (`collie run` with a task): the coordinator drives agent steps through the contract (when `report-step --status succeeded` records a step's success, `StepTabCloser` closes the worker's tab when `close_tabs` is enabled; the coordinator's own tab and failed or waiting step tabs are never closed); command steps are executed and settled by Collie itself — the coordinator starts them but never judges them.
-- *Coordinated path* (`collie run` with a task): spawn the coordinator session in the run workspace's first tab (`coordinator`), deliver the briefing (protocol + injected run facts + persona), supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`.
+**Herdr executor** (`adapters/executor/herdr`) — the real environment. Every run is coordinated: spawn the coordinator session in the run workspace's first tab (`coordinator`), deliver the briefing (protocol + injected run facts + persona), and supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`. The coordinator drives agent steps through the contract (when `report-step --status succeeded` records a step's success, `StepTabCloser` closes the worker's tab when `close_tabs` is enabled; the coordinator's own tab and failed or waiting step tabs are never closed); command steps are executed and settled by Collie itself — the coordinator starts them but never judges them.
 
 **Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...`. When a project configures `step_script`, the executor does not use `herdr agent start` (it can only type the bare harness name, which the tab's shell resolves through its own `PATH`): it types `step_script <absolute-harness-path> <launch-args...>` into the tab, waits until Herdr detects the agent as ready, and names it with `herdr agent rename`. Command steps go through the same script as `step_script /bin/bash -c <command>`, so every process of a run executes in the same environment.
 
@@ -73,7 +69,8 @@ collie run "task"
   └─ executor, coordinated path:
        spawn coordinator      → run workspace's first tab, session persisted BEFORE any prompt
        briefing prompt        → protocol (concrete commands) + run facts + persona
-       coordinator drives:    → select-workflow (triage, snapshot taken, title/slug refined)
+       coordinator drives:    → select-workflow (triage, snapshot taken, title/slug refined;
+                                             skipped when the workflow was preselected with -w)
                               → start-step  (worker spawned with the step's resolved
                                              model and thinking in a fresh worktree
                                              workspace, `<step>` tab, session persisted, briefing delivered)
@@ -109,6 +106,6 @@ Collie's own prompt texts live in `internal/prompts/*.md`, embedded into the bin
 Two groups, enforced by build tags:
 
 - **Unit tests** (default) run with no external tools. Every adapter keeps its external interaction behind a small interface, and tests feed canned responses — the fakes encode the real CLI's observed contract, which is why the real-herdr end-to-end test exists to keep them honest.
-- **Integration tests** (`-tags integration`) talk to real `git`; the Herdr end-to-end test additionally requires `COLLIE_E2E_HERDR=1` and drives real pi sessions: a direct run to `succeeded`, and a coordinated run driven by a real LLM through the whole loop.
+- **Integration tests** (`-tags integration`) talk to real `git`; the Herdr end-to-end test additionally requires `COLLIE_E2E_HERDR=1` and drives real pi sessions: preselected `-w` runs driven by a real LLM through the coordinator loop, and a triaged run driven through the same loop.
 
 `make check` is the minimum bar; `make test` is the full suite.

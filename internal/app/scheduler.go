@@ -29,15 +29,14 @@ type NeedsUser struct {
 	// reached a session.
 	AgentName string
 	// Door records where the ambiguity came from: "agent" (the agent's
-	// state), "result" (missing or invalid structured result), or "manager"
-	// (the coordinator asked). Empty in legacy producers.
+	// state) or "manager" (the coordinator asked). Empty in legacy producers.
 	Door string
 }
 
 // RunNeedsUserEvent explains a waiting_for_user transition in its payload.
 // Door records where the block came from: "manager" when the coordinator
 // judged the situation, "agent" when the executor port reported the agent's
-// blocked state, or "result" for missing or invalid structured results.
+// blocked state, or "max_retries" for the step rewind circuit breaker.
 type RunNeedsUserEvent struct {
 	Reason    string `json:"reason"`
 	AgentName string `json:"agent_name,omitempty"`

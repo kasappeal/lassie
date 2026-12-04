@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,6 +96,28 @@ func storeRunningRun(t *testing.T, store *sqlite.Store, status domain.RunStatus)
 	event := domain.Event{ID: "event-0", TaskRunID: run.ID, Type: "run_created"}
 	if err := store.CreateTaskRun(context.Background(), run, event); err != nil {
 		t.Fatalf("store run: %v", err)
+	}
+	return run
+}
+
+// storePreselectedRun inserts a run whose workflow was selected at
+// submission, with one pending step per snapshot step.
+func storePreselectedRun(t *testing.T, store *sqlite.Store, status domain.RunStatus, workflow domain.WorkflowSnapshot) domain.TaskRun {
+	t.Helper()
+	run := storeRunningRun(t, store, status)
+	run.Workflow = workflow
+	for index, step := range workflow.Steps {
+		run.Steps = append(run.Steps, domain.StepRun{
+			ID:     fmt.Sprintf("step-%d", index+1),
+			RunID:  run.ID,
+			StepID: step.ID,
+			Status: domain.StepPending,
+		})
+	}
+	if err := store.SaveTaskRun(context.Background(), run, domain.Event{
+		ID: "event-preselected", TaskRunID: run.ID, Type: "preselected",
+	}); err != nil {
+		t.Fatalf("save preselected run: %v", err)
 	}
 	return run
 }
@@ -205,6 +228,23 @@ func TestCoordinatorBriefing(t *testing.T) {
 		}
 	})
 
+	t.Run("briefs a preselected run with the workflow and catalog", func(t *testing.T) {
+		dir := t.TempDir()
+		_, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, nil)
+		storePreselectedRun(t, store, domain.RunRunning, describedWorkflows["quick-fix"])
+
+		briefing, err := app.BuildBriefing(ctx, store, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), "run-1")
+		if err != nil {
+			t.Fatalf("BuildBriefing() unexpected error: %v", err)
+		}
+		if briefing.Workflow != "quick-fix" {
+			t.Errorf("workflow = %q, want the preselected workflow", briefing.Workflow)
+		}
+		if len(briefing.Workflows) == 0 {
+			t.Errorf("catalog is empty, want the API layer to keep it populated")
+		}
+	})
+
 	t.Run("without an allowlist the catalog is every workflow", func(t *testing.T) {
 		dir := t.TempDir()
 		_, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig(nil), nil, nil)
@@ -299,6 +339,28 @@ func TestCoordinatorSelectWorkflow(t *testing.T) {
 		err := svc.SelectWorkflow(ctx, "run-1", "two-step", "")
 		if !errors.Is(err, app.ErrWorkflowAlreadySelected) {
 			t.Fatalf("SelectWorkflow() error = %v, want ErrWorkflowAlreadySelected", err)
+		}
+	})
+
+	t.Run("rejects select-workflow on a preselected run", func(t *testing.T) {
+		dir := t.TempDir()
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix", "two-step"}), nil, nil)
+		storePreselectedRun(t, store, domain.RunRunning, describedWorkflows["quick-fix"])
+		before, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+
+		err = svc.SelectWorkflow(ctx, "run-1", "two-step", "")
+		if !errors.Is(err, app.ErrWorkflowAlreadySelected) {
+			t.Fatalf("SelectWorkflow() error = %v, want ErrWorkflowAlreadySelected", err)
+		}
+		after, err := store.TaskRunEvents(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("TaskRunEvents(): %v", err)
+		}
+		if len(after) != len(before) {
+			t.Errorf("events grew from %d to %d, want no new event", len(before), len(after))
 		}
 	})
 
@@ -726,7 +788,6 @@ func TestCoordinatorReportStep(t *testing.T) {
 		}
 
 		// User answers after circuit breaker and coordinator resumes from the target step.
-		run.Metadata["role"] = "coordinator"
 		run.Metadata["agent_name"] = "collie-coordinator"
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-coord", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save coordinator metadata: %v", err)
@@ -1033,7 +1094,6 @@ func TestCoordinatorUserFlow(t *testing.T) {
 		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
 		run := storeRunningRun(t, store, domain.RunRunning)
 		run.Metadata["agent_name"] = "collie-coordinator"
-		run.Metadata["role"] = "coordinator"
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save metadata: %v", err)
 		}
@@ -1085,17 +1145,13 @@ func TestCoordinatorUserFlow(t *testing.T) {
 		}
 	})
 
-	t.Run("direct runs cannot be resumed by answer", func(t *testing.T) {
+	t.Run("a waiting run without a coordinator session cannot be answered", func(t *testing.T) {
 		dir := t.TempDir()
 		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, &fakeMessenger{})
-		run := storeRunningRun(t, store, domain.RunWaitingForUser)
-		run.Metadata["agent_name"] = "collie-direct"
-		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
-			t.Fatalf("save metadata: %v", err)
-		}
+		storeRunningRun(t, store, domain.RunWaitingForUser)
 
-		if err := svc.Answer(ctx, "run-1", "Approach B"); err == nil || !strings.Contains(err.Error(), "not coordinated") {
-			t.Fatalf("Answer() error = %v, want the not-coordinated guard", err)
+		if err := svc.Answer(ctx, "run-1", "Approach B"); err == nil || !strings.Contains(err.Error(), "no coordinator session") {
+			t.Fatalf("Answer() error = %v, want the missing-coordinator-session guard", err)
 		}
 		run, err := store.GetTaskRun(ctx, "run-1")
 		if err != nil {

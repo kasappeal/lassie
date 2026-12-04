@@ -796,6 +796,12 @@ func (s *CoordinatorService) Delete(ctx context.Context, runID string) error {
 	return nil
 }
 
+// Briefing assembles the run facts a coordinator reads: the same briefing the
+// socket API serves, usable in-process by drivers of the coordinator contract.
+func (s *CoordinatorService) Briefing(ctx context.Context, runID string) (CoordinatorBriefing, error) {
+	return BuildBriefing(ctx, s.repos, s.workflows, s.configForRun(runID), runID)
+}
+
 // Answer resumes a waiting run: the answer is delivered to the coordinator
 // session before the state changes, so a failed delivery leaves the run
 // waiting and the user can retry.
@@ -806,13 +812,6 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 	}
 	if run.Status != domain.RunWaitingForUser {
 		return fmt.Errorf("%w: status %q", ErrRunNotWaiting, run.Status)
-	}
-	// Only coordinated runs can resume by answer: their supervision lives in
-	// the executor goroutine that is still watching the coordinator session.
-	// A direct run's executor has already returned, so resuming it would
-	// leave a running run nobody observes.
-	if run.Metadata["role"] != "coordinator" {
-		return fmt.Errorf("run %s is not coordinated; direct runs cannot be resumed by answer (re-run the task)", run.ID)
 	}
 
 	if s.messenger == nil {

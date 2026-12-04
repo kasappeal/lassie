@@ -29,8 +29,8 @@ Service lifecycle:
 
 Runs:
   run [-w <workflow>] [--project <name>] [--title <title>] <task input...>
-                                 submit a task: coordinated by default, -w goes
-                                 directly to a workflow
+                                 submit a task: always coordinated; -w preselects
+                                 the workflow (the coordinator skips triage)
   ps [--project <name>] [--status <status>] [--json]
                                  list runs, newest first
   status <run-id> [--json]       run header, steps, and metadata
