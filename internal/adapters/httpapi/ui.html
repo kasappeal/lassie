@@ -885,6 +885,9 @@ main {
   background: var(--bg);
   border-color: color-mix(in srgb, var(--waiting-amber) 45%, var(--border));
 }
+.running-form .composer-wrap {
+  border-color: var(--border);
+}
 .waiting-actions {
   display: flex;
   align-items: center;
@@ -2765,12 +2768,12 @@ main {
     if (run.status === "running" || (settledMessage && hasCoordinatorSession)) {
       const messageReason = settledMessage
         ? `This run is settled as ${run.status}. Ask the coordinator about the finished run; it answers from what it already knows.`
-        : "The coordinator is running. Messages are delivered to its session as prompts.";
+        : "";
       const messagePlaceholder = settledMessage ? "Ask about the finished run…" : "Message the coordinator…";
       runningHTML = `
         <section class="waiting-section">
-          <div class="waiting-reason">${messageReason}</div>
-          <form id="running-message-form" class="waiting-form">
+          ${messageReason ? `<div class="waiting-reason">${messageReason}</div>` : ""}
+          <form id="running-message-form" class="waiting-form running-form">
             <div class="composer-wrap">
               <div id="running-message-input-highlight" class="composer-highlight" aria-hidden="true"></div>
               <textarea id="running-message-input" class="composer-input" rows="2" aria-label="Message for coordinator" placeholder="${messagePlaceholder}" required></textarea>
