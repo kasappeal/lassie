@@ -531,6 +531,32 @@ func TestServerRoutes(t *testing.T) {
 			t.Errorf("expected #desktop-notif-btn, #theme-toggle-btn, and #keybindings-btn inside #settings-dropdown before #new-run-btn")
 		}
 
+		t.Run("board CSS lets the 5 columns fill the width and scroll when narrow", func(t *testing.T) {
+			cssRule := func(selector string) string {
+				start := strings.Index(body, selector)
+				if start < 0 {
+					t.Fatalf("GET / body missing %q CSS rule", selector)
+				}
+				rest := body[start:]
+				end := strings.Index(rest, "}")
+				if end < 0 {
+					t.Fatalf("GET / body has unterminated %q CSS rule", selector)
+				}
+				return rest[:end]
+			}
+			colRule := cssRule(".col {")
+			if !strings.Contains(colRule, "min-width: 265px;") {
+				t.Errorf(".col rule missing %q: %s", "min-width: 265px;", colRule)
+			}
+			if strings.Contains(colRule, "max-width: 360px;") {
+				t.Errorf(".col rule still caps the column width with %q: %s", "max-width: 360px;", colRule)
+			}
+			boardRule := cssRule("#board-view {")
+			if !strings.Contains(boardRule, "overflow-x: auto;") {
+				t.Errorf("#board-view rule missing %q: %s", "overflow-x: auto;", boardRule)
+			}
+		})
+
 		t.Run("renderBoardView orders the 5 columns and groups failed and cancelled runs together", func(t *testing.T) {
 			columnsSource, err := extractJSConstArray(body, "COLUMNS")
 			if err != nil {
