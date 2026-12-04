@@ -4313,6 +4313,43 @@ assert(state.selectedRunId === "s1" && selectRunCalls === 0, "Escape should clos
 	})
 }
 
+func TestUIServesBrandMark(t *testing.T) {
+	server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{}, nil, nil)
+
+	t.Run("favicon serves the brand mark", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/favicon.svg", nil))
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("GET /favicon.svg status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		if contentType := recorder.Header().Get("Content-Type"); contentType != "image/svg+xml" {
+			t.Errorf("Content-Type = %q, want image/svg+xml", contentType)
+		}
+		if body := recorder.Body.String(); !strings.Contains(body, "<svg") || strings.Contains(body, "<metadata>") {
+			t.Errorf("GET /favicon.svg body = %s, want an SVG without the C2PA metadata block", body)
+		}
+	})
+
+	t.Run("ui links the favicon and the brand to the root", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		body := recorder.Body.String()
+		for _, want := range []string{
+			`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
+			`<a class="brand" href="/">`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("GET / body is missing %q", want)
+			}
+		}
+	})
+}
+
 func extractJSConstArray(htmlSource, constName string) (string, error) {
 	sig := "const " + constName + " ="
 	start := strings.Index(htmlSource, sig)

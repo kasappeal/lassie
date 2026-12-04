@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Lassie</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='15' fill='%23161920' stroke='%238b93ff' stroke-width='3'/%3E%3Cpath d='M42 20A14 14 0 1 0 42 44' fill='none' stroke='%23e6e8ec' stroke-width='6.5' stroke-linecap='round'/%3E%3Ccircle cx='44' cy='32' r='4.5' fill='%23ffc53d'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <script>
 (() => {
   try {
@@ -288,9 +288,10 @@ header.top {
   font-size: 15.5px;
   letter-spacing: -0.01em;
   color: var(--text);
+  text-decoration: none;
   user-select: none;
 }
-.brand svg { width: 26px; height: 26px; flex: none; }
+.brand img { width: 26px; height: 26px; flex: none; }
 
 .notif-badge {
   display: inline-flex;
@@ -1325,14 +1326,10 @@ main {
 <body>
 
 <header class="top">
-  <div class="brand">
-    <svg viewBox="0 0 64 64" aria-hidden="true">
-      <rect x="2" y="2" width="60" height="60" rx="15" fill="#161920" stroke="#8b93ff" stroke-width="3.5"/>
-      <path d="M42 20A14 14 0 1 0 42 44" fill="none" stroke="#e6e8ec" stroke-width="6.5" stroke-linecap="round"/>
-      <circle cx="44" cy="32" r="4.5" fill="#ffc53d"/>
-    </svg>
+  <a class="brand" href="/">
+    <img src="/favicon.svg" alt="" aria-hidden="true">
     <span>Lassie</span>
-  </div>
+  </a>
 
   <button type="button" id="waiting-badge" class="notif-badge" title="Filter runs waiting for your input">
     <span class="notif-dot"></span>
