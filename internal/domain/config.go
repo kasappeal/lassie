@@ -38,7 +38,7 @@ type Defaults struct {
 	Model          string
 	Thinking       string
 	SetupScript    string
-	HarnessScript  string
+	StepScript     string
 	TeardownScript string
 	Coordinator    CoordinatorDefaults
 }
@@ -76,7 +76,7 @@ type Project struct {
 	Coordinator    string
 	Workflows      []string
 	SetupScript    string
-	HarnessScript  string
+	StepScript     string
 	TeardownScript string
 }
 
@@ -184,7 +184,7 @@ func (c Config) Validate() error {
 		}
 		for field, script := range map[string]string{
 			"setup_script":    project.SetupScript,
-			"harness_script":  project.HarnessScript,
+			"step_script":     project.StepScript,
 			"teardown_script": project.TeardownScript,
 		} {
 			if script != "" && !filepath.IsAbs(script) {

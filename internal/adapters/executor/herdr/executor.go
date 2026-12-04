@@ -158,7 +158,7 @@ func (e Executor) session(ctx context.Context, run domain.TaskRun, runDir string
 		return sessionInfo{}, err
 	}
 
-	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
+	if err := e.startAgent(ctx, run, agentName, paneID, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
 
@@ -367,9 +367,12 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 		return 0, "", fmt.Errorf("render command for step %q: %w", definition.ID, err)
 	}
 
-	_, paneID, err := e.runPane(ctx, run, e.stepRunDir(run), definition.ID, map[string]string{
-		"COLLIE_RUN_ID": run.ID,
-	})
+	runDir := e.stepRunDir(run)
+	env, err := e.workerEnv(run, runDir, definition.ID)
+	if err != nil {
+		return 0, "", err
+	}
+	_, paneID, err := e.runPane(ctx, run, runDir, definition.ID, env)
 	if err != nil {
 		return 0, "", err
 	}
@@ -380,7 +383,13 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	// paste, and a trailing newline would push the sentinel onto its own
 	// line, where a leading `;` is a syntax error that eats the whole
 	// buffer and leaves the wait waiting forever.
-	submission := strings.TrimSpace(rendered) + "; printf '\nCOLLIE-EXIT:%s\n' \"$?\""
+	command := strings.TrimSpace(rendered)
+	if script := env["COLLIE_STEP_SCRIPT"]; script != "" {
+		// The step script launches command steps too, so they run wherever
+		// the project's agent sessions run.
+		command = shellQuote(script) + " /bin/bash -c " + shellQuote(command)
+	}
+	submission := command + "; printf '\nCOLLIE-EXIT:%s\n' \"$?\""
 	if err := e.client.RunPaneCommand(commandTimeoutCtx, paneID, submission); err != nil {
 		return 0, "", fmt.Errorf("submit command for step %q: %w", definition.ID, err)
 	}
@@ -397,6 +406,11 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 		_ = e.client.ClosePane(ctx, paneID)
 	}
 	return exitCode, summary, nil
+}
+
+// shellQuote wraps s in single quotes so a POSIX shell reads it as one word.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // TranscriptSummary extracts the agent's final message from the terminal
@@ -704,7 +718,7 @@ func (e Executor) ensureCoordinatorPane(ctx context.Context, run domain.TaskRun,
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
 	}
-	if env["COLLIE_HARNESS_SCRIPT"] == "" {
+	if env["COLLIE_STEP_SCRIPT"] == "" {
 		if created && workspace.RootTab != "" {
 			if err := e.client.RenameTab(ctx, workspace.RootTab, "coordinator"); err != nil {
 				return Workspace{}, "", fmt.Errorf("rename the coordinator tab: %w", err)
@@ -719,7 +733,7 @@ func (e Executor) ensureCoordinatorPane(ctx context.Context, run domain.TaskRun,
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("create coordinator tab for run %q: %w", run.ID, err)
 	}
-	if env["COLLIE_HARNESS_SCRIPT"] != "" && created && workspace.RootTab != "" {
+	if env["COLLIE_STEP_SCRIPT"] != "" && created && workspace.RootTab != "" {
 		_ = e.client.CloseTab(ctx, workspace.RootTab)
 	}
 	return workspace, paneID, nil
@@ -772,7 +786,7 @@ func (e Executor) runPane(ctx context.Context, run domain.TaskRun, cwd, label st
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
 	}
-	if env["COLLIE_HARNESS_SCRIPT"] == "" && created && workspace.RootTab != "" {
+	if env["COLLIE_STEP_SCRIPT"] == "" && created && workspace.RootTab != "" {
 		if err := e.client.RenameTab(ctx, workspace.RootTab, label); err != nil {
 			return Workspace{}, "", fmt.Errorf("rename the first tab of run %q: %w", run.ID, err)
 		}
@@ -782,7 +796,7 @@ func (e Executor) runPane(ctx context.Context, run domain.TaskRun, cwd, label st
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("create the tab of run %q: %w", run.ID, err)
 	}
-	if env["COLLIE_HARNESS_SCRIPT"] != "" && created && workspace.RootTab != "" {
+	if env["COLLIE_STEP_SCRIPT"] != "" && created && workspace.RootTab != "" {
 		_ = e.client.CloseTab(ctx, workspace.RootTab)
 	}
 	return workspace, paneID, nil
@@ -817,7 +831,7 @@ func (e Executor) coordinatorEnv(run domain.TaskRun, runDir string) (map[string]
 		"COLLIE_SOCKET": e.socket,
 		"COLLIE_BIN":    e.binaryPath,
 	}
-	return e.withHarnessScriptEnv(run, runDir, "coordinator", "", env)
+	return e.withStepScriptEnv(run, runDir, "coordinator", "", env)
 }
 
 func (e Executor) workerEnv(run domain.TaskRun, runDir, stepID string) (map[string]string, error) {
@@ -827,41 +841,36 @@ func (e Executor) workerEnv(run domain.TaskRun, runDir, stepID string) (map[stri
 	if stepID != "" {
 		env["COLLIE_STEP_ID"] = stepID
 	}
-	return e.withHarnessScriptEnv(run, runDir, "worker", stepID, env)
+	return e.withStepScriptEnv(run, runDir, "worker", stepID, env)
 }
 
-func (e Executor) withHarnessScriptEnv(run domain.TaskRun, runDir, role, stepID string, env map[string]string) (map[string]string, error) {
+func (e Executor) withStepScriptEnv(run domain.TaskRun, runDir, role, stepID string, env map[string]string) (map[string]string, error) {
 	project, ok := e.configForRun(run.ID).Projects[run.Project]
-	if !ok || project.HarnessScript == "" {
+	if !ok || project.StepScript == "" {
 		return env, nil
 	}
-	shimsDir := e.shimsDir()
-	realHarness, err := ensureHarnessShim(shimsDir, "pi")
-	if err != nil {
-		return nil, err
-	}
-	origPath := os.Getenv("PATH")
 	env["COLLIE_ROLE"] = role
 	env["COLLIE_PROJECT"] = run.Project
 	env["COLLIE_PROJECT_PATH"] = project.Path
 	env["COLLIE_RUN_DIR"] = runDir
-	env["COLLIE_HARNESS_SCRIPT"] = project.HarnessScript
-	env["COLLIE_REAL_HARNESS"] = realHarness
-	env["COLLIE_ORIG_PATH"] = origPath
-	if origPath != "" {
-		env["PATH"] = shimsDir + string(os.PathListSeparator) + origPath
-	} else {
-		env["PATH"] = shimsDir
-	}
+	env["COLLIE_STEP_SCRIPT"] = project.StepScript
 	if stepID != "" {
 		env["COLLIE_STEP_ID"] = stepID
 	}
 	return env, nil
 }
 
-func (e Executor) shimsDir() string {
-	return filepath.Join(filepath.Dir(e.artifactsDir), "shims")
+// startAgent installs pi in the pane. With a step script, pi is launched
+// through the script; otherwise Herdr starts it directly.
+func (e Executor) startAgent(ctx context.Context, run domain.TaskRun, name, paneID string, launchArgs []string) error {
+	if project, ok := e.configForRun(run.ID).Projects[run.Project]; ok && project.StepScript != "" {
+		return e.client.StartAgentThrough(ctx, name, paneID, project.StepScript, launchArgs, agentStartTimeout)
+	}
+	return e.client.StartAgent(ctx, name, paneID, launchArgs)
 }
+
+// agentStartTimeout bounds how long a step script may take to bring pi up.
+const agentStartTimeout = 60 * time.Second
 
 // coordinatorSession reuses the persisted coordinator session after a
 // restart, or creates the workspace, tab, and agent and persists their
@@ -880,7 +889,7 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
+	if err := e.startAgent(ctx, run, agentName, paneID, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
@@ -914,7 +923,7 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
+	if err := e.startAgent(ctx, run, agentName, paneID, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
@@ -1002,7 +1011,7 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 		return app.StepSession{}, err
 	}
 	agentName := stepAgentName(run.ID, stepID, stepAttemptsFor(run, stepID))
-	if err := e.client.StartAgent(ctx, agentName, paneID, launchArgs); err != nil {
+	if err := e.startAgent(ctx, run, agentName, paneID, launchArgs); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
 	return app.StepSession{AgentName: agentName, WorkspaceID: workspace.ID, PaneID: paneID}, nil

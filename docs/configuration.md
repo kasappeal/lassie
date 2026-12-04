@@ -33,7 +33,7 @@ defaults:
   model:                      # fallback model for steps and coordinators
   thinking:                   # fallback thinking level for steps and coordinators
   setup_script:               # optional default setup script (relative to config.yaml or absolute)
-  harness_script:             # optional default harness launch script (relative to config.yaml or absolute)
+  step_script:                # optional default step script (relative to config.yaml or absolute)
   teardown_script:            # optional default teardown script (relative to config.yaml or absolute)
   coordinator:
     harness: pi
@@ -57,7 +57,7 @@ projects:
     workflows: [quick-fix]                # optional allowlist for triage
     worktree: true                        # optional, see below
     setup_script: .collie/setup.sh        # optional; relative to project path or absolute
-    harness_script: .collie/harness.sh    # optional; relative to project path or absolute
+    step_script: .collie/step.sh          # optional; relative to project path or absolute
     teardown_script: .collie/teardown.sh  # optional; relative to project path or absolute
 ```
 
@@ -69,11 +69,11 @@ projects:
 - `defaults.harness` — must be `pi`.
 - `defaults.model` — fallback model when a step or coordinator declares none.
 - `defaults.thinking` — fallback thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) when a step or coordinator declares none. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
-- `defaults.setup_script`, `defaults.harness_script`, `defaults.teardown_script` — optional default lifecycle and harness launch scripts inherited by projects that do not declare their own. Relative paths resolve against the directory containing `config.yaml`.
+- `defaults.setup_script`, `defaults.step_script`, `defaults.teardown_script` — optional default lifecycle and step scripts inherited by projects that do not declare their own. Relative paths resolve against the directory containing `config.yaml`.
 - `defaults.coordinator.close_tabs` — whether to close a step's execution tab once the step succeeds (default `true`). The coordinator's own tab and any failed or waiting step tabs are never closed automatically.
 - `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `model`, `thinking`, `max_deaths`, and `close_tabs` are optional and inherit from `defaults.coordinator`. A project referencing a missing id is a configuration error.
 - `projects.<name>.workflows` — the **allowlist**: what this project's coordinator may triage among. Every allowlisted workflow must declare a `description`. Omit the list and the coordinator may choose any registered workflow.
-- `projects.<name>.setup_script`, `projects.<name>.harness_script`, `projects.<name>.teardown_script` — optional per-project overrides for the run lifecycle and harness launch scripts. Unset fields inherit from `defaults`; relative paths resolve against `projects.<name>.path`.
+- `projects.<name>.setup_script`, `projects.<name>.step_script`, `projects.<name>.teardown_script` — optional per-project overrides for the run lifecycle and step scripts. Unset fields inherit from `defaults`; relative paths resolve against `projects.<name>.path`.
 - `projects.<name>.worktree` — where a run executes:
 
 | Setting | Git repository | Non-git directory |
@@ -98,20 +98,25 @@ Execution timing:
 - `setup_script` runs **once** when a claimed run starts executing (`queued → running`), before the coordinator or any step runs. A non-zero exit fails the run immediately (and still invokes `teardown_script` so partial setup resources can be cleaned up).
 - `teardown_script` runs **once** when a started run settles to a terminal state (`succeeded`, `failed`, or `cancelled`). Moving to `waiting_for_user` does **not** run `teardown_script`, because the run and its sessions remain live for `collie attach` and `collie answer`; cancelling a run that is still `queued` (and never ran `setup_script`) also skips `teardown_script`.
 
-### Harness launch script (`harness_script`)
+### Step script (`step_script`)
 
-When `harness_script` is configured on a project (or inherited from `defaults`), Collie launches every agent session (both the coordinator and step workers) through that script:
+When `step_script` is configured on a project (or inherited from `defaults`), Collie launches every process of a run through that script: the coordinator session, every agent step, and every command step. The script receives the program to run and its arguments, and must eventually `exec` them (directly, or inside a sandbox or container):
 
 ```sh
-<harness_script> <real-harness-executable> [launch-flags...]
+<step_script> <program> [args...]
+# agent session (coordinator or agent step):
+<step_script> /path/to/pi --model … --thinking …
+# command step:
+<step_script> /bin/bash -c '<rendered run command>'
 ```
 
-- `$1` is the resolved path to the real harness executable on the host (e.g. `/path/to/pi`), and `"${@:2}"` are the step or coordinator launch flags (`--model`, `--thinking`).
-- `PATH` inside `harness_script` is automatically restored to the service's original `PATH` (without Collie's internal shim directory), so `exec "$@"` or `exec bwrap ... -- "$@"` never recurses.
-- Environment variables provided to `harness_script`:
+- For agent sessions, `$1` is the resolved path to the real harness executable on the host, and `"${@:2}"` are the launch flags (`--model`, `--thinking`).
+- For command steps, the arguments are `/bin/bash -c <command>`; the step's exit code is the script's exit code.
+- Collie types the full command (script, absolute harness path, flags) into the session's terminal, so the shell's own `PATH` setup cannot bypass the script. The script must keep the harness in the foreground of that terminal (`exec "$@"`, or `exec bwrap ... -- "$@"`): Herdr detects the agent there and Collie waits up to 60 seconds for it to be ready.
+- Environment variables provided to `step_script`:
   - `COLLIE_RUN_ID` — the run ID
-  - `COLLIE_ROLE` — `"coordinator"` for the coordinator session, `"worker"` for step agent sessions
-  - `COLLIE_STEP_ID` — the step ID (set when `COLLIE_ROLE=worker` in a coordinated run)
+  - `COLLIE_ROLE` — `"coordinator"` for the coordinator session, `"worker"` for agent and command steps
+  - `COLLIE_STEP_ID` — the step ID (set when `COLLIE_ROLE=worker`)
   - `COLLIE_PROJECT` — the registered project name
   - `COLLIE_PROJECT_PATH` — the project's absolute checkout path
   - `COLLIE_RUN_DIR` — the directory where the session executes (worktree path or project path)
@@ -154,7 +159,7 @@ steps:
 
 ### Command steps
 
-A `type: command` step runs **no agent**: Collie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs), and waits for its exit code — Collie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary — the last lines, plus the earlier `FAIL`/`panic:` lines when it fails, so a long test log still names the failing package; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). When `close_tabs` is enabled, a command step's shell tab is closed automatically on exit code `0`, and kept open on a non-zero exit code for inspection. Command steps run in coordinated runs too: the coordinator starts them, but Collie executes and settles them itself — the coordinator neither briefs nor reports them.
+A `type: command` step runs **no agent**: Collie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs; through the project's [`step_script`](#step-script-step_script) when one is configured), and waits for its exit code — Collie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary — the last lines, plus the earlier `FAIL`/`panic:` lines when it fails, so a long test log still names the failing package; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). When `close_tabs` is enabled, a command step's shell tab is closed automatically on exit code `0`, and kept open on a non-zero exit code for inspection. Command steps run in coordinated runs too: the coordinator starts them, but Collie executes and settles them itself — the coordinator neither briefs nor reports them.
 
 A step's agent session is launched with its resolved settings (`model` falls back to `defaults.model`, `thinking` falls back to `defaults.thinking`), in both direct and coordinated runs. In a direct run, when a later step changes the settings, the run **splits** into a fresh session — a running session cannot be retuned remotely, and the split is honest about that. A coordinated run needs no split: every step already gets its own worker, launched with that step's settings.
 
