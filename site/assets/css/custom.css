@@ -134,17 +134,6 @@ html.dark {
   align-items: center;
   padding-top: 5rem;
 }
-.lp-hero-logo {
-  display: block;
-  width: min(240px, 55%);
-  height: auto;
-  margin-bottom: 2rem;
-}
-.lp-hero-logo img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
 .lp-hero h1 {
   font-size: clamp(2.5rem, 5.2vw, 4rem);
   line-height: 1.02;

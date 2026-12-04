@@ -1,9 +1,9 @@
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/branding/lassie-logo-negative.svg">
   <img alt="Lassie" src="assets/branding/lassie-logo.svg" width="420">
 </picture>
-
-# Lassie
+</p>
 
 **A self-hosted workflow coordinator for developers who already have a favorite coding agent.**
 
