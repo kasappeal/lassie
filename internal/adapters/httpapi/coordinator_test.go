@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/kasappeal/Collie/internal/adapters/httpapi"
@@ -44,6 +45,8 @@ type fakeCoordinator struct {
 	requestErr     error
 	answers        []string
 	answerErr      error
+	messages       []string
+	messageErr     error
 	cancelled      []string
 	cancelErr      error
 	deleted        []string
@@ -110,6 +113,11 @@ func (f *fakeCoordinator) RequestUser(ctx context.Context, runID, question, step
 func (f *fakeCoordinator) Answer(ctx context.Context, runID, answer string) error {
 	f.answers = append(f.answers, answer)
 	return f.answerErr
+}
+
+func (f *fakeCoordinator) Message(ctx context.Context, runID, message string) error {
+	f.messages = append(f.messages, message)
+	return f.messageErr
 }
 
 func TestCoordinatorEndpoints(t *testing.T) {
@@ -200,6 +208,43 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		}
 	})
 
+	t.Run("message delivers to the coordinator without changing the run", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/message",
+			bytes.NewReader([]byte(`{"message":"hi"}`)))
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK || len(coordinator.messages) != 1 || coordinator.messages[0] != "hi" {
+			t.Fatalf("status = %d body %s messages = %v", recorder.Code, recorder.Body.String(), coordinator.messages)
+		}
+		var response map[string]string
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decode message response: %v", err)
+		}
+		if response["status"] != "delivered" {
+			t.Errorf("status = %q, want delivered", response["status"])
+		}
+
+		for _, body := range []string{`{}`, `{"message":""}`} {
+			recorder = httptest.NewRecorder()
+			request = httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/message", bytes.NewReader([]byte(body)))
+			server.Handler().ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "message is required") {
+				t.Errorf("body %s: status = %d body %s, want 400 with message is required", body, recorder.Code, recorder.Body.String())
+			}
+		}
+
+		coordinator.messageErr = fmt.Errorf("%w: status %q", app.ErrRunNotRunning, "queued")
+		defer func() { coordinator.messageErr = nil }()
+		recorder = httptest.NewRecorder()
+		request = httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/message",
+			bytes.NewReader([]byte(`{"message":"hi"}`)))
+		server.Handler().ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusConflict {
+			t.Errorf("status = %d body %s, want 409 for a non-running run", recorder.Code, recorder.Body.String())
+		}
+	})
+
 	t.Run("delete run calls coordinator and returns deleted status", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodDelete, "/v1/runs/run-1", nil)
@@ -245,6 +290,7 @@ func TestCoordinatorEndpoints(t *testing.T) {
 			"/v1/runs/run-1/workflow", "/v1/runs/run-1/steps/implement/start",
 			"/v1/runs/run-1/steps/implement/report",
 			"/v1/runs/run-1/user-request", "/v1/runs/run-1/answer",
+			"/v1/runs/run-1/message",
 		} {
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte(`{broken`)))
