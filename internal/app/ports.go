@@ -9,6 +9,7 @@ import (
 )
 
 var ErrTaskRunNotFound = errors.New("task run not found")
+var ErrTaskInputRequired = errors.New("task input is required")
 var ErrProjectNotFound = errors.New("project not found")
 var ErrNotAGitRepository = errors.New("not a git repository")
 var ErrRunNotClaimed = errors.New("run not claimed")

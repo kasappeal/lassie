@@ -1,0 +1,38 @@
+{{/*
+  Builds the docs section from the repository's own Markdown files (mounted
+  under assets/collie/ in hugo.yaml), so the site never drifts from the
+  committed docs. Each file keeps its content; only the H1 becomes the page
+  title and repository-relative links become site links. The site is for
+  Collie users: contributor docs (glossary, architecture, CONTRIBUTING) and
+  the README's Status and Contributing sections stay on GitHub.
+*/}}
+{{ $repo := "https://github.com/kasappeal/Collie/blob/main/" }}
+{{ $pages := slice
+  (dict "file" "README.md" "path" "introduction" "title" "Introduction")
+  (dict "file" "docs/how-it-works.md" "path" "how-it-works")
+  (dict "file" "docs/configuration.md" "path" "configuration")
+  (dict "file" "docs/cli.md" "path" "cli")
+  (dict "file" "docs/http-api.md" "path" "http-api")
+}}
+{{ range $i, $p := $pages }}
+  {{ with resources.Get (printf "collie/%s" $p.file) }}
+    {{ $raw := .Content }}
+    {{ $h1 := index (findRESubmatch `(?m)^# (.+)$` $raw 1) 0 }}
+    {{ $body := replaceRE `(?m)\A# .+\n` "" $raw 1 }}
+    {{ range slice "Status" "Contributing" }}
+      {{ $body = replaceRE (printf `(?s)\n## %s\n.*?(\n## |\z)` .) "$1" $body }}
+    {{ end }}
+    {{/* docs/x.md and x.md links point at the matching site page */}}
+    {{ $body = replaceRE `\]\((?:docs/)?(how-it-works|configuration|cli|http-api)\.md(#[^)]*)?\)` "](/docs/$1/$2)" $body }}
+    {{ $body = replaceRE `\]\((?:docs/)?(glossary|architecture)\.md(#[^)]*)?\)` (printf "](%sdocs/$1.md$2)" $repo) $body }}
+    {{/* any other repository file links to GitHub */}}
+    {{ $body = replaceRE `\]\(((?:[\w.-]+/)*[\w.-]+\.(?:md|mod|go|yaml|yml|json))(#[^)]*)?\)` (printf "](%s$1$2)" $repo) $body }}
+    {{ $.AddPage (dict
+      "path" $p.path
+      "aliases" (cond (eq $i 0) (slice "/docs/") slice)
+      "title" ($p.title | default (index $h1 1))
+      "weight" (add $i 1)
+      "content" (dict "mediaType" "text/markdown" "value" $body)
+    ) }}
+  {{ end }}
+{{ end }}

@@ -22,7 +22,6 @@ Usage:
   collie <command> [arguments]
 
 Service lifecycle:
-  serve                          run the service in this terminal (used by up)
   up [-d]                        start the service; -d spawns it detached
   down                           stop the service and wait for the drain
   reload [--json]                reload config.yaml and workflow files
@@ -65,8 +64,6 @@ func dispatch(args []string) error {
 	paths := currentRuntimePaths()
 
 	switch command {
-	case "serve":
-		return runServe(paths)
 	case "up":
 		flags := flag.NewFlagSet("up", flag.ContinueOnError)
 		detached := flags.Bool("d", false, "run detached in the background")

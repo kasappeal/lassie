@@ -6,7 +6,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Collie** — the control plane: a background service plus a thin CLI. It owns state, enforces the rules, and drives agents; it never does the engineering work itself.
 
-**Service** — the single background process (`collie serve`, started by `collie up`) that owns the database, spawns sessions, and answers the CLI and API. Only the service touches state.
+**Service** — the single background process (started by `collie up`) that owns the database, spawns sessions, and answers the CLI and API. Only the service touches state.
 
 **Ledger** — the SQLite state plus the append-only event history. Every transition, spawn, report, and human answer is an event; the ledger is the only complete record of what happened and why.
 

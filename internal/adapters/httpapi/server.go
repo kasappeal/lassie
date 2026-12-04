@@ -236,7 +236,7 @@ func writeSubmitError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, app.ErrProjectActiveRun):
 		writeError(w, http.StatusConflict, err)
-	case errors.Is(err, app.ErrNotAGitRepository):
+	case errors.Is(err, app.ErrNotAGitRepository), errors.Is(err, app.ErrTaskInputRequired):
 		writeError(w, http.StatusBadRequest, err)
 	default:
 		writeError(w, http.StatusInternalServerError, err)

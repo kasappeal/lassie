@@ -1,10 +1,20 @@
 # HTTP API
 
-The CLI is a thin client; everything it does is a call to this API over a Unix socket, and the coordinator sessions drive the same verbs. The socket path is `$XDG_RUNTIME_DIR/collie/collie.sock`:
+The CLI is a thin client; everything it does is a call to this API, and the coordinator sessions drive the same verbs.
+
+The API URL is `http://localhost:8765/v1`, served by the running service next to the [Web UI](#get-) (the listener binds `0.0.0.0:8765`, without authentication):
+
+```bash
+curl http://localhost:8765/v1/health
+```
+
+The same endpoints are also served on the Unix socket `$XDG_RUNTIME_DIR/collie/collie.sock`, which is what the CLI and coordinator sessions use:
 
 ```bash
 curl --unix-socket "$XDG_RUNTIME_DIR/collie/collie.sock" http://localhost/v1/health
 ```
+
+Endpoint paths below are relative to the service root (`/v1/...`).
 
 Responses are JSON. Errors carry a message; contract violations map to 404 (missing), 409 (illegal state), 400 (malformed), 500 (infrastructure).
 
@@ -20,6 +30,7 @@ Submit a run.
 
 - `workflow` empty (or omitted): a **coordinated** run — no workflow at submission, the coordinator triages.
 - `workflow` set: the workflow is **preselected** — the run is still coordinated; the coordinator skips triage. The workflow must exist; outside the project allowlist this only produces a warning (returned in the response).
+- `input` is required: a missing or empty `input` returns `400`.
 - `title` empty (or omitted): Collie deterministically derives `task.title` (first clause/line, max 60 characters) and `task.slug` (lowercase kebab-case, max 40 characters) from `input`.
 
 `201` with the run (id, state, task with `id`, `title`, `slug`, `input`, steps, warnings) · `404` unknown project or workflow · `409` the project already has an active run (path-running projects allow one run at a time).
@@ -150,7 +161,7 @@ Registered workflow names.
 
 ### `GET /`
 
-Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live 5-column Kanban board (`Queued`, `Running`, `Waiting for user`, `Succeeded`, and `Failed / Cancelled` grouping both `failed` and `cancelled` runs), a gear settings menu in the header containing the desktop alerts toggle, a dark/light theme switch persisted in `localStorage` (defaulting to dark), and a `Keybindings` entry opening a keyboard shortcuts modal, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, an inline message composer for `running` runs, an icon-only cancel button (using the `Failed / Cancelled` column header's cross-in-circle icon) for active runs (`queued`, `running`, or `waiting_for_user`) and an icon-only delete button for settled runs, with both cancelling and deleting using an in-app `YES` / `NO` confirmation modal (`y` confirms, `n` or `Escape` cancels), plus an events log timeline. All three prompt composers (`#new-run-input`, `#waiting-answer-input`, and `#running-message-input`) auto-grow from a compact 1–3 line height up to `40vh` before scrolling, render live inline Markdown highlighting as the user types (`**bold**`, `*bold*`, `_italic_`, `*italic*`, `` `code` ``, ` ```fenced code blocks``` `, `> blockquote`, `[text](url)`, and plain URLs) while submitting raw Markdown text, use Slack keyboard semantics (`Enter` or `Ctrl+Enter` / `⌘+Enter` submits when not in IME composition, `Shift+Enter` or `Alt+Enter` inserts a newline, and `Enter` is a no-op with `preventDefault()` when the submit/send button is disabled), and disable submit actions when empty/whitespace-only or while a request is in flight. Served automatically by the running service on `http://0.0.0.0:8765` when started via `collie up`.
+Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live 5-column Kanban board (`Queued`, `Running`, `Waiting for user`, `Succeeded`, and `Failed / Cancelled` grouping both `failed` and `cancelled` runs), a gear settings menu in the header containing the desktop alerts toggle, a dark/light theme switch persisted in `localStorage` (defaulting to dark), and a `Keybindings` entry opening a keyboard shortcuts modal, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, an icon-only cancel button (using the `Failed / Cancelled` column header's cross-in-circle icon) for active runs (`queued`, `running`, or `waiting_for_user`) and an icon-only delete button for settled runs, with both cancelling and deleting using an in-app `YES` / `NO` confirmation modal (`y` confirms, `n` or `Escape` cancels), plus an events log timeline. Both prompt composers (`#new-run-input` and `#waiting-answer-input`) auto-grow from a compact 1–3 line height up to `40vh` before scrolling, render live inline Markdown highlighting as the user types (`**bold**`, `*bold*`, `_italic_`, `*italic*`, `` `code` ``, ` ```fenced code blocks``` `, `> blockquote`, `[text](url)`, and plain URLs) while submitting raw Markdown text, use Slack keyboard semantics (`Enter` or `Ctrl+Enter` / `⌘+Enter` submits when not in IME composition, `Shift+Enter` or `Alt+Enter` inserts a newline, and `Enter` is a no-op with `preventDefault()` when the submit/send button is disabled), and disable submit actions when empty/whitespace-only or while a request is in flight. The five Kanban columns share the full board width when the viewport allows and keep a 265px minimum width each, with the board scrolling horizontally when they overflow. Served automatically by the running service on `http://0.0.0.0:8765` when started via `collie up`.
 
 Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/`Meta`/`Alt` are held except for `Escape`, while typing in inputs, or while the settings menu, cancel-run confirmation modal, delete-run confirmation modal, keybindings modal, new-run modal, or run-detail modal is open — except `d`, which also works inside the open run-detail modal when its run is settled, and `c` / `d` when its run is active):
 

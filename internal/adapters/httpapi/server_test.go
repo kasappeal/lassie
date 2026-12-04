@@ -127,6 +127,7 @@ func TestServerRoutes(t *testing.T) {
 			{fmt.Errorf("%w: missing", app.ErrWorkflowNotFound), http.StatusNotFound},
 			{fmt.Errorf("%w: busy", app.ErrProjectActiveRun), http.StatusConflict},
 			{fmt.Errorf("%w: no git", app.ErrNotAGitRepository), http.StatusBadRequest},
+			{fmt.Errorf("%w: empty", app.ErrTaskInputRequired), http.StatusBadRequest},
 			{errors.New("boom"), http.StatusInternalServerError},
 		}
 		for _, errorCase := range errorCases {
@@ -142,6 +143,17 @@ func TestServerRoutes(t *testing.T) {
 			if recorder.Code != errorCase.wantStatus {
 				t.Errorf("error %v status = %d, want %d", errorCase.err, recorder.Code, errorCase.wantStatus)
 			}
+		}
+
+		// A body without input is rejected as a bad request, not a server error.
+		submitter := &fakeSubmitter{err: fmt.Errorf("%w", app.ErrTaskInputRequired)}
+		server := httpapi.New(submitter, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/v1/runs",
+			bytes.NewReader([]byte(`{"project":"collie"}`)))
+		server.Handler().ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusBadRequest {
+			t.Errorf("body without input status = %d, want %d", recorder.Code, http.StatusBadRequest)
 		}
 	})
 
@@ -537,6 +549,32 @@ func TestServerRoutes(t *testing.T) {
 		if dropdownStart < 0 || notifBtnIdx < dropdownStart || themeBtnIdx < notifBtnIdx || keybindingsBtnIdx < themeBtnIdx || newRunBtnIdx < keybindingsBtnIdx {
 			t.Errorf("expected #desktop-notif-btn, #theme-toggle-btn, and #keybindings-btn inside #settings-dropdown before #new-run-btn")
 		}
+
+		t.Run("board CSS lets the 5 columns fill the width and scroll when narrow", func(t *testing.T) {
+			cssRule := func(selector string) string {
+				start := strings.Index(body, selector)
+				if start < 0 {
+					t.Fatalf("GET / body missing %q CSS rule", selector)
+				}
+				rest := body[start:]
+				end := strings.Index(rest, "}")
+				if end < 0 {
+					t.Fatalf("GET / body has unterminated %q CSS rule", selector)
+				}
+				return rest[:end]
+			}
+			colRule := cssRule(".col {")
+			if !strings.Contains(colRule, "min-width: 265px;") {
+				t.Errorf(".col rule missing %q: %s", "min-width: 265px;", colRule)
+			}
+			if strings.Contains(colRule, "max-width: 360px;") {
+				t.Errorf(".col rule still caps the column width with %q: %s", "max-width: 360px;", colRule)
+			}
+			boardRule := cssRule("#board-view {")
+			if !strings.Contains(boardRule, "overflow-x: auto;") {
+				t.Errorf("#board-view rule missing %q: %s", "overflow-x: auto;", boardRule)
+			}
+		})
 
 		t.Run("renderBoardView orders the 5 columns and groups failed and cancelled runs together", func(t *testing.T) {
 			columnsSource, err := extractJSConstArray(body, "COLUMNS")

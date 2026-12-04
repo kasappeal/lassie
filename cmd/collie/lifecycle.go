@@ -42,7 +42,7 @@ func runUp(paths runtimePaths, detached bool) error {
 	}
 	defer logFile.Close()
 
-	cmd := exec.Command(os.Args[0], "serve")
+	cmd := exec.Command(os.Args[0], "up")
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
