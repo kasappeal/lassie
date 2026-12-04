@@ -36,9 +36,7 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Snapshot** — the immutable copy of a workflow taken when a run is created (including prompt files, persisted with the run), and the in-memory copy of `config.yaml` pinned for a run when the scheduler claims it until it reaches a terminal state. Later edits and `collie reload` calls affect only new work.
 
-**Direct run** — a run submitted with `-w <workflow>`: no coordinator; the executor prompts step agents directly, step by step.
-
-**Coordinated run** — a run submitted with just a task: no workflow at submission; the coordinator triages, drives the steps, and reports.
+**Coordinated run** — a run whose steps are driven by a coordinator. Submitted with just a task, it starts with no workflow and the coordinator triages among the project's allowlist; submitted with `-w <workflow>`, it starts with that workflow preselected and the coordinator skips triage.
 
 ## The coordinator
 
@@ -64,11 +62,9 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Workspace** — a Herdr workspace. Each project has one at its checkout, labelled with the project key (`collie`); Collie finds it through Herdr's worktree source (Herdr resolves the repository, so a renamed workspace is still found) and creates it when it is not open. Each run has its own workspace, labelled `🐶 <title>` (the human-readable task title, falling back to a title derived from the task input, then the run ID): a worktree workspace nested under the project's workspace when the run has a worktree, otherwise a plain workspace at the project path. Triage may refine the title, and the coordinator service renames the workspace to match. Tabs are short: `coordinator` for the coordinator, `<step>` for step workers and command steps.
 
-**Root pane** — the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator` for a coordinated run, the first step's ID for a direct run. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead.
+**Root pane** — the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator`. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead.
 
-**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach.
-
-**Session split** — a step whose model or thinking level differs from the current session's spawns a fresh session with a variant name; a running session cannot be retuned remotely.
+**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable.
 
 **Attach** — connecting your terminal to a session (`collie attach`), optionally with takeover (moving it out of Herdr's window).
 
@@ -76,16 +72,14 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Worktree** — a run's private checkout (`~/.local/share/collie/worktrees/<run-id>/`), created from the project's committed HEAD (`base_commit`) at submission. Collie never resets or checks out an existing worktree; recreating a deleted one is a human decision.
 
-**Artifact** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Collie from the agent's transcript (or the coordinator's report). Never written by agents.
+**Artifact** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Collie. Agent-step artifacts come from the coordinator's `report-step`; command-step artifacts from the command's output. Never written by agents.
 
-**Transcript** — an agent's terminal output, read through the environment CLI (`herdr agent read`). The agent's own final words are the summary; no files, no markers.
+**`waiting_for_user`** — the designed holding state for anything ambiguous: a blocked agent, a dead coordinator past its budget. Never a guess.
 
-**`waiting_for_user`** — the designed holding state for anything ambiguous: a blocked agent, a dead coordinator past its budget, an empty transcript. Never a guess.
-
-**Door** — where a wait came from, tagged in the `run_needs_user` event: `manager` (the coordinator asked), `agent` (the environment reported blocked), `result` (no usable outcome), or `max_retries` (a step rewind reached the target step's `max_attempts` circuit breaker).
+**Door** — where a wait came from, tagged in the `run_needs_user` event: `manager` (the coordinator asked), `agent` (the environment reported blocked), or `max_retries` (a step rewind reached the target step's `max_attempts` circuit breaker).
 
 **`max_deaths`** — how many consecutively dead coordinators a run tolerates before waiting for the user. Coordinator-level setting, inheriting from the defaults.
 
 **`close_tabs`** — whether a step's execution tab is closed automatically once the step succeeds (defaults to `true`). Coordinator-level setting, inheriting from `defaults.coordinator`. Cleanup is best-effort: the coordinator's own tab and any failed or waiting step tabs stay open for inspection.
 
-**Allowlist** — the workflows a project's coordinator may triage among (`projects.<name>.workflows`). Direct `-w` runs may use any registered workflow, with a warning when outside the list.
+**Allowlist** — the workflows a project's coordinator may triage among (`projects.<name>.workflows`). Preselected `-w` runs may use any registered workflow, with a warning when outside the list.

@@ -21,7 +21,7 @@ Coding agents are brilliant workers and terrible employees: they forget the plan
 - **Isolation by default** — every run happens in its own git worktree created from the project's committed HEAD. Your checkout is never touched; integrating a run's result is always your decision.
 - **A ledger that never lies** — every decision, spawn, report, and human answer is an event in an append-only history. Ask any run "what happened and why" and read the answer.
 - **Judgment where it belongs** — the LLM coordinator decides *how* to brief and whether work is done; deterministic Collie code owns the state machine, the capacity limits, and the crash recovery. A coordinator that dies is replaced by one briefed from the ledger — the event log is the manager's memory.
-- **No special privileges for agents** — workers never write report files or run privileged commands; Collie reads their own final words from the session transcript and writes the durable record itself. Guardrailed harnesses work exactly like unrestricted ones.
+- **No special privileges for agents** — workers never write report files or run privileged commands; the coordinator reports each step's outcome through the contract and Collie writes the durable record itself. Guardrailed harnesses work exactly like unrestricted ones.
 - **Human in the loop, only when needed** — when a coordinator is blocked or wants a decision, the run waits for you. `collie attach` drops you into any session; `collie answer` resumes the run with your reply.
 
 ## How it works
@@ -46,7 +46,7 @@ Coding agents are brilliant workers and terrible employees: they forget the plan
 
 - A background **service** owns all state (SQLite: runs, steps, events) and talks to agents through an **executor port**. Today's executor drives [Herdr](https://herdr.dev) and [pi](https://github.com/badlogic/pi-mono); the port is the seam for other environments.
 - A thin **CLI** over a Unix socket is the only interface you touch: `collie run`, `ps`, `status`, `events`, `attach`, `answer`, `cancel`, `delete` — plus the embedded web UI served on `http://0.0.0.0:8765` while the service is up.
-- **Per-step model and thinking level** are part of the workflow schema; sessions are launched with the right harness flags and split cleanly when a step needs a different model.
+- **Per-step model and thinking level** are part of the workflow schema; every step gets its own worker session, launched with that step's model and thinking level.
 
 ## Quick start
 
@@ -99,7 +99,7 @@ collie run "Fix the off-by-one in the pagination"
 
 ```bash
 collie run [-w <workflow>] [--title <title>] <task input...>
-                                             # coordinated by default; -w is the direct escape hatch
+                                             # every run is coordinated; -w preselects the workflow (no triage)
 collie runs [--project <name>] [--status <status>] [--json]
                                              # list runs, newest first
 collie status <run-id|slug>                  # state, title, slug, steps, metadata

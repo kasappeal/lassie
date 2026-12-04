@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,7 +118,7 @@ func TestHerdrRealExecution(t *testing.T) {
 		return run
 	}
 
-	t.Run("a direct run settles succeeded through a real pi session", func(t *testing.T) {
+	t.Run("a preselected run (-w) is coordinated by a coordinator tab", func(t *testing.T) {
 		run := submit(t, "ok-fix", `Say the word ok.`)
 
 		trackWorkspaces()
@@ -125,6 +126,25 @@ func TestHerdrRealExecution(t *testing.T) {
 		if final.Status != "succeeded" {
 			_, details := eventSummaries(run.ID)
 			t.Fatalf("run settled as %q; events: %v", final.Status, details)
+		}
+
+		types := eventTypes(run.ID)
+		for _, want := range []string{"step_started", "step_reported"} {
+			if !strings.Contains(fmt.Sprint(types), want) {
+				t.Errorf("event types = %v, want %s", types, want)
+			}
+		}
+		if strings.Contains(fmt.Sprint(types), "workflow_selected") {
+			t.Errorf("event types = %v, want no triage for a preselected workflow", types)
+		}
+
+		digits := strings.ReplaceAll(run.ID, "-", "")
+		if len(digits) > 22 {
+			digits = digits[:22]
+		}
+		wantCoordinator := "collie-" + digits
+		if got := final.Metadata["agent_name"]; got != wantCoordinator {
+			t.Errorf("agent_name = %q, want the coordinator session %q", got, wantCoordinator)
 		}
 
 		content, err := os.ReadFile(filepath.Join(paths.artifacts, run.ID, "result-implement.json"))
@@ -138,10 +158,10 @@ func TestHerdrRealExecution(t *testing.T) {
 		if result["status"] != "succeeded" || result["run_id"] != run.ID {
 			t.Errorf("result artifact = %v, want the reported outcome for run %s", result, run.ID)
 		}
-		t.Logf("e2e %v: direct-succeeded subtest complete", time.Since(started))
+		t.Logf("e2e %v: preselected-coordinated subtest complete", time.Since(started))
 	})
 
-	t.Run("a direct run with a command step executes it in the environment", func(t *testing.T) {
+	t.Run("a preselected run with a command step executes it in the environment", func(t *testing.T) {
 		run := submit(t, "with-check", `Say ok; the command step does the rest.`)
 
 		trackWorkspaces()
@@ -159,7 +179,7 @@ func TestHerdrRealExecution(t *testing.T) {
 		if checkStep != "succeeded" {
 			t.Fatalf("command step state = %q, want succeeded", checkStep)
 		}
-		t.Logf("e2e %v: direct-command subtest complete", time.Since(started))
+		t.Logf("e2e %v: preselected-command subtest complete", time.Since(started))
 	})
 
 	t.Run("a coordinated run gets its workflow selected by the coordinator", func(t *testing.T) {

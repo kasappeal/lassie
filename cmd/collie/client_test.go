@@ -257,6 +257,23 @@ func TestRunRunCommand(t *testing.T) {
 		}
 	})
 
+	t.Run("-w passes the workflow to the submitter", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			err := runRunCommand(paths, []string{"--project", "collie", "-w", "quick-fix", "Fix", "the", "bug"})
+			if err != nil {
+				t.Fatalf("runRunCommand() unexpected error: %v", err)
+			}
+		})
+
+		want := "submitted run run-coord-1 (status queued, project collie)\n"
+		if output != want {
+			t.Errorf("stdout = %q, want %q", output, want)
+		}
+		if submitter.lastWorkflow != "quick-fix" {
+			t.Errorf("submitted workflow = %q, want quick-fix", submitter.lastWorkflow)
+		}
+	})
+
 	t.Run("--json outputs the JSON response and returns immediately", func(t *testing.T) {
 		runs.getCalls = 0
 		output := captureStdout(t, func() {

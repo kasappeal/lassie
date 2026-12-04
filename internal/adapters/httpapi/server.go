@@ -320,7 +320,7 @@ type runResponse struct {
 	CreatedAt   time.Time         `json:"created_at"`
 	CompletedAt *time.Time        `json:"completed_at,omitempty"`
 	// Warnings travel to the developer, never into the ledger: they are
-	// advisory, like the out-of-allowlist note on direct runs.
+	// advisory, like the out-of-allowlist note on preselected workflows.
 	Warnings []string `json:"warnings,omitempty"`
 }
 

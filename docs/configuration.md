@@ -161,7 +161,7 @@ steps:
 
 A `type: command` step runs **no agent**: Collie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs; through the project's [`step_script`](#step-script-step_script) when one is configured), and waits for its exit code — Collie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary — the last lines, plus the earlier `FAIL`/`panic:` lines when it fails, so a long test log still names the failing package; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). When `close_tabs` is enabled, a command step's shell tab is closed automatically on exit code `0`, and kept open on a non-zero exit code for inspection. Command steps run in coordinated runs too: the coordinator starts them, but Collie executes and settles them itself — the coordinator neither briefs nor reports them.
 
-A step's agent session is launched with its resolved settings (`model` falls back to `defaults.model`, `thinking` falls back to `defaults.thinking`), in both direct and coordinated runs. In a direct run, when a later step changes the settings, the run **splits** into a fresh session — a running session cannot be retuned remotely, and the split is honest about that. A coordinated run needs no split: every step already gets its own worker, launched with that step's settings.
+A step's agent session is launched with its resolved settings (`model` falls back to `defaults.model`, `thinking` falls back to `defaults.thinking`): every step gets its own worker, launched with that step's settings.
 
 ### Prompt templates
 

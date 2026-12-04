@@ -242,7 +242,42 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		}
 	})
 
-	t.Run("warns when a direct workflow is outside the allowlist", func(t *testing.T) {
+	t.Run("creates a run with the workflow preselected", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		gitClient := &fakeGit{}
+		projects := projectConfig("collie", domain.WorktreeNever)
+		allowed := projects.Projects["collie"]
+		allowed.Workflows = []string{"quick-fix"}
+		projects.Projects["collie"] = allowed
+		submitter := app.NewRunSubmitter(store, gitClient, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		submission, err := submitter.Submit(ctx, "collie", "quick-fix", input)
+		if err != nil {
+			t.Fatalf("Submit() unexpected error: %v", err)
+		}
+		run := submission.Run
+		if run.Workflow.Name != "quick-fix" {
+			t.Errorf("workflow = %q, want the preselected workflow", run.Workflow.Name)
+		}
+		if len(run.Steps) != len(snapshot.Steps) {
+			t.Errorf("steps = %d, want one pending step per snapshot step", len(run.Steps))
+		}
+		for _, step := range run.Steps {
+			if step.Status != domain.StepPending {
+				t.Errorf("step %q status = %q, want pending", step.StepID, step.Status)
+			}
+		}
+		if len(run.Metadata) != 0 {
+			t.Errorf("metadata = %v, want none (no role bookkeeping)", run.Metadata)
+		}
+		if len(submission.Warnings) != 0 {
+			t.Errorf("warnings = %v, want none inside the allowlist", submission.Warnings)
+		}
+	})
+
+	t.Run("warns when the preselected workflow is outside the allowlist", func(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)
 		gitClient := &fakeGit{}
