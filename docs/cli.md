@@ -1,6 +1,6 @@
 # CLI reference
 
-Every `collie` command and flag. The binary has two halves: a **service** (`serve`, started for you by `up`) and a thin **client** — everything else talks to the service over a Unix socket. Filesystem locations are in [configuration](configuration.md); the vocabulary in the [glossary](glossary.md).
+Every `collie` command and flag. The binary has two halves: a **service** (started by `up`) and a thin **client** — everything else talks to the service over a Unix socket. Filesystem locations are in [configuration](configuration.md); the vocabulary in the [glossary](glossary.md).
 
 ```bash
 collie help        # this list, any time (--help and -h work too)
@@ -28,10 +28,6 @@ Reloads `config.yaml`, coordinator `prompt_file` references, and every workflow 
 - Without `--json`, prints `reloaded config (<N> projects, <M> workflows, max_parallel_runs: <K>)`.
 - With `--json`, prints the raw `POST /v1/reload` response.
 - Reloading is all-or-nothing: if any file is invalid, the error is reported (`reload failed: <message>`) and the active configuration remains unchanged.
-
-### `collie serve`
-
-Internal: the foreground service process `up` spawns. Not meant to be called directly.
 
 ## Runs
 
