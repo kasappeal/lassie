@@ -192,6 +192,71 @@ projects:
 	})
 }
 
+func TestLoadCoordinatorModelDefaults(t *testing.T) {
+	t.Run("defaults.model seeds coordinator defaults when defaults.coordinator.model is unset", func(t *testing.T) {
+		path := writeConfig(t, `
+version: 1
+defaults:
+  model: opencode-go/glm-5.3-flash
+coordinators:
+  inherited:
+    prompt: You are a careful manager.
+projects:
+  collie:
+    path: /home/kas/Projects/Collie
+`)
+
+		config, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load() unexpected error: %v", err)
+		}
+
+		if got := config.Defaults.Model; got != "opencode-go/glm-5.3-flash" {
+			t.Errorf("defaults model = %q, want %q", got, "opencode-go/glm-5.3-flash")
+		}
+		if got := config.Defaults.Coordinator.Model; got != "opencode-go/glm-5.3-flash" {
+			t.Errorf("coordinator defaults model = %q, want %q", got, "opencode-go/glm-5.3-flash")
+		}
+		if got := config.Coordinators["inherited"].Model; got != "opencode-go/glm-5.3-flash" {
+			t.Errorf("inherited model = %q, want %q", got, "opencode-go/glm-5.3-flash")
+		}
+	})
+
+	t.Run("defaults.coordinator.model overrides defaults.model", func(t *testing.T) {
+		path := writeConfig(t, `
+version: 1
+defaults:
+  model: opencode-go/glm-5.3-flash
+  coordinator:
+    model: opencode-go/kimi-k3.1-pro
+coordinators:
+  inherited:
+    prompt: You are a careful manager.
+  explicit:
+    prompt: You are a fast manager.
+    model: opencode-go/kimi-k2
+projects:
+  collie:
+    path: /home/kas/Projects/Collie
+`)
+
+		config, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load() unexpected error: %v", err)
+		}
+
+		if got := config.Defaults.Coordinator.Model; got != "opencode-go/kimi-k3.1-pro" {
+			t.Errorf("coordinator defaults model = %q, want %q", got, "opencode-go/kimi-k3.1-pro")
+		}
+		if got := config.Coordinators["inherited"].Model; got != "opencode-go/kimi-k3.1-pro" {
+			t.Errorf("inherited model = %q, want the defaults coordinator model %q", got, "opencode-go/kimi-k3.1-pro")
+		}
+		if got := config.Coordinators["explicit"].Model; got != "opencode-go/kimi-k2" {
+			t.Errorf("explicit model = %q, want its own %q", got, "opencode-go/kimi-k2")
+		}
+	})
+}
+
 func TestLoadWorktreeModes(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
