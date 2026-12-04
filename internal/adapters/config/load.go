@@ -79,6 +79,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 
 	coordinatorDefaults := domain.CoordinatorDefaults{
 		Harness:   domain.DefaultHarness,
+		Model:     raw.Defaults.Model,
 		Thinking:  raw.Defaults.Thinking,
 		MaxDeaths: domain.DefaultMaxCoordinatorDeaths,
 		CloseTabs: domain.DefaultCoordinatorCloseTabs,
@@ -87,7 +88,9 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		if raw.Defaults.Coordinator.Harness != "" {
 			coordinatorDefaults.Harness = raw.Defaults.Coordinator.Harness
 		}
-		coordinatorDefaults.Model = raw.Defaults.Coordinator.Model
+		if raw.Defaults.Coordinator.Model != "" {
+			coordinatorDefaults.Model = raw.Defaults.Coordinator.Model
+		}
 		if raw.Defaults.Coordinator.Thinking != "" {
 			coordinatorDefaults.Thinking = raw.Defaults.Coordinator.Thinking
 		}
