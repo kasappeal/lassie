@@ -546,6 +546,8 @@ func TestServerRoutes(t *testing.T) {
 				"renderStepProgressHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
+				"syncStepDotsFade",
+				"syncStepDotsFades",
 				"renderBoardView",
 			} {
 				src, err := extractJSFunction(body, fnName)
@@ -2040,6 +2042,8 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 				"isDeletableRun",
 				"isDeleteRunModalOpen",
 				"findCardElementByRunId",
+				"syncStepDotsFade",
+				"syncStepDotsFades",
 				"renderBoardView",
 				"closeSettingsMenu",
 				"openKeybindingsModal",
