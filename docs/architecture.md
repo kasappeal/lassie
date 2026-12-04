@@ -55,7 +55,7 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 
 **Git adapter** (`adapters/git`) — inspection and worktree creation with the safety rules: never reset or check out an existing worktree; reattach read-only; a deleted worktree stays deleted until a human decides.
 
-**HTTP API and embedded Web UI** (`adapters/httpapi`) — REST handlers and the self-contained single-file browser dashboard (`ui.html`, served at `GET /` with zero external runtime dependencies). Prompts and answers submitted from the Web UI's live-formatted composers are sent to `/v1/runs` and `/v1/runs/{id}/answer` as raw Markdown source text.
+**HTTP API and embedded Web UI** (`adapters/httpapi`) — REST handlers and the self-contained single-file browser dashboard (`ui.html`, served at `GET /` with zero external runtime dependencies). Prompts, answers, and messages submitted from the Web UI's live-formatted composers are sent to `/v1/runs`, `/v1/runs/{id}/answer`, and `/v1/runs/{id}/message` as raw Markdown source text.
 
 **SQLite adapter** (`adapters/persistence/sqlite`) — repositories and migrations. Runs, steps, and events live in single transactions: a state change and its event commit together or not at all. Migrations are embedded and content-hashed; a modified migration is an error, because shipped migrations are immutable.
 

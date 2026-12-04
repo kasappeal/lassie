@@ -58,6 +58,8 @@ Collie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Takeover** — `collie attach --takeover` moving a run's session out of Herdr's window into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running.
 
+**User message** — a mid-run message the user sends to a live coordinator session (`collie message`, `POST /v1/runs/{id}/message`). Prompt delivery only: the run state does not change and a `user_messaged` event is recorded. Distinct from an *answer*, which resumes a `waiting_for_user` run.
+
 ## Where agents live
 
 **Workspace** — a Herdr workspace. Each project has one at its checkout, labelled with the project key (`collie`); Collie finds it through Herdr's worktree source (Herdr resolves the repository, so a renamed workspace is still found) and creates it when it is not open. Each run has its own workspace, labelled `🐶 <title>` (the human-readable task title, falling back to a title derived from the task input, then the run ID): a worktree workspace nested under the project's workspace when the run has a worktree, otherwise a plain workspace at the project path. Triage may refine the title, and the coordinator service renames the workspace to match. Tabs are short: `coordinator` for the coordinator, `<step>` for step workers and command steps.

@@ -39,7 +39,7 @@ Run header (id, state, project, base commit, timestamps, task with `id`, `title`
 
 ### `GET /v1/runs/{id}/events`
 
-The append-only event history, ordered: every transition, spawn, triage decision, report, and human answer, with JSON payloads.
+The append-only event history, ordered: every transition, spawn, triage decision, report, and human answer, plus the user messages delivered mid-run, with JSON payloads.
 
 ### `POST /v1/runs/{id}/cancel`
 
@@ -109,6 +109,16 @@ The user's reply (CLI: `collie answer`).
 
 Delivered to the coordinator session as a new prompt **before** the state changes — a failed delivery leaves the run waiting for a retry. On success: `user_answered`, run → `running`. Every run is coordinated; a run without a persisted coordinator session is rejected.
 
+### `POST /v1/runs/{id}/message`
+
+A mid-run message to the coordinator (CLI: `collie message`).
+
+```json
+{"message": "Skip the retry, rewind instead"}
+```
+
+Delivered to the coordinator session as a new prompt, exactly like typed input; the run state and step states do not change, and a `user_messaged` event is recorded. Only `running` runs are accepted, and the run must have a persisted coordinator session. `200` with `{"status": "delivered"}` · `400` for an empty message · `404` for an unknown run · `409` when the run is not `running` (including `waiting_for_user`, which uses `/answer`). A run without a persisted coordinator session is rejected with a server error, like `/answer`.
+
 ## Unrelated queries
 
 ### `GET /v1/health`
@@ -140,7 +150,7 @@ Registered workflow names.
 
 ### `GET /`
 
-Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live 5-column Kanban board (`Queued`, `Running`, `Waiting for user`, `Succeeded`, and `Failed / Cancelled` grouping both `failed` and `cancelled` runs), a gear settings menu in the header containing the desktop alerts toggle, a dark/light theme switch persisted in `localStorage` (defaulting to dark), and a `Keybindings` entry opening a keyboard shortcuts modal, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, an icon-only cancel button (using the `Failed / Cancelled` column header's cross-in-circle icon) for active runs (`queued`, `running`, or `waiting_for_user`) and an icon-only delete button for settled runs, with both cancelling and deleting using an in-app `YES` / `NO` confirmation modal (`y` confirms, `n` or `Escape` cancels), plus an events log timeline. Both prompt composers (`#new-run-input` and `#waiting-answer-input`) auto-grow from a compact 1–3 line height up to `40vh` before scrolling, render live inline Markdown highlighting as the user types (`**bold**`, `*bold*`, `_italic_`, `*italic*`, `` `code` ``, ` ```fenced code blocks``` `, `> blockquote`, `[text](url)`, and plain URLs) while submitting raw Markdown text, use Slack keyboard semantics (`Enter` or `Ctrl+Enter` / `⌘+Enter` submits when not in IME composition, `Shift+Enter` or `Alt+Enter` inserts a newline, and `Enter` is a no-op with `preventDefault()` when the submit/send button is disabled), and disable submit actions when empty/whitespace-only or while a request is in flight. Served automatically by the running service on `http://0.0.0.0:8765` when started via `collie up`.
+Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a live 5-column Kanban board (`Queued`, `Running`, `Waiting for user`, `Succeeded`, and `Failed / Cancelled` grouping both `failed` and `cancelled` runs), a gear settings menu in the header containing the desktop alerts toggle, a dark/light theme switch persisted in `localStorage` (defaulting to dark), and a `Keybindings` entry opening a keyboard shortcuts modal, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal with a step pipeline graph, inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, an inline message composer for `running` runs, an icon-only cancel button (using the `Failed / Cancelled` column header's cross-in-circle icon) for active runs (`queued`, `running`, or `waiting_for_user`) and an icon-only delete button for settled runs, with both cancelling and deleting using an in-app `YES` / `NO` confirmation modal (`y` confirms, `n` or `Escape` cancels), plus an events log timeline. All three prompt composers (`#new-run-input`, `#waiting-answer-input`, and `#running-message-input`) auto-grow from a compact 1–3 line height up to `40vh` before scrolling, render live inline Markdown highlighting as the user types (`**bold**`, `*bold*`, `_italic_`, `*italic*`, `` `code` ``, ` ```fenced code blocks``` `, `> blockquote`, `[text](url)`, and plain URLs) while submitting raw Markdown text, use Slack keyboard semantics (`Enter` or `Ctrl+Enter` / `⌘+Enter` submits when not in IME composition, `Shift+Enter` or `Alt+Enter` inserts a newline, and `Enter` is a no-op with `preventDefault()` when the submit/send button is disabled), and disable submit actions when empty/whitespace-only or while a request is in flight. Served automatically by the running service on `http://0.0.0.0:8765` when started via `collie up`.
 
 Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/`Meta`/`Alt` are held except for `Escape`, while typing in inputs, or while the settings menu, cancel-run confirmation modal, delete-run confirmation modal, keybindings modal, new-run modal, or run-detail modal is open — except `d`, which also works inside the open run-detail modal when its run is settled, and `c` / `d` when its run is active):
 
