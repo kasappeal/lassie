@@ -1,6 +1,6 @@
 # Collie
 
-**A self-hosted software factory for developers who already have a favorite coding agent.**
+**A self-hosted workflow coordinator for developers who already have a favorite coding agent.**
 
 Collie turns your terminal into an engineering department: describe a task, and a **coordinator** — a coding-agent session acting as the engineering manager — picks the right plan from your workflow library, briefs worker agents to do the work in isolated git worktrees, verifies what they produced, and reports back. You can watch it happen in Herdr, step into any session from your terminal when you want to, and integrate the results when you're satisfied.
 
@@ -21,32 +21,34 @@ Coding agents are brilliant workers and terrible employees: they forget the plan
 - **Isolation by default** — every run happens in its own git worktree created from the project's committed HEAD. Your checkout is never touched; integrating a run's result is always your decision.
 - **A ledger that never lies** — every decision, spawn, report, and human answer is an event in an append-only history. Ask any run "what happened and why" and read the answer.
 - **Judgment where it belongs** — the LLM coordinator decides *how* to brief and whether work is done; deterministic Collie code owns the state machine, the capacity limits, and the crash recovery. A coordinator that dies is replaced by one briefed from the ledger — the event log is the manager's memory.
-- **No special privileges for agents** — workers never write report files or run privileged commands; the coordinator reports each step's outcome through the contract and Collie writes the durable record itself. Guardrailed harnesses work exactly like unrestricted ones.
 - **Human in the loop, only when needed** — when a coordinator is blocked or wants a decision, the run waits for you. `collie attach` drops you into any session; `collie answer` resumes the run with your reply.
 
 ## How it works
 
-```
-                    ┌──────────────────────────── Collie (the employer) ────────────────────────────┐
- user ──collie run──▶  ledger (state machine + events)   floor (worktrees, workspaces, sessions)     │
-                    │         ▲ validate & log                    ▲                                  │
-                    │         │                                   │                                  │
-                    │  ┌──────┴──────── coordinator ───────────────┴──────┐                          │
-                    │  │  (a harness instance, one per run)               │                          │
-                    │  │  triage → brief → wait → verify → report         │                          │
-                    │  └───────────────────────────────────────────────────┘                          │
-                    │         ▲ spawns & watches workers through                                       │
-                    │         │ the executor port                                                      │
-                    │  ┌──────┴───────────────────────────┐                                            │
-                    │  │ executor per environment:        │   ← swap Herdr for anything else here      │
-                    │  │   Herdr + pi (today)             │                                            │
-                    │  └──────────────────────────────────┘                                            │
-                    └───────────────────────────────────────────────────────────────────────────────────┘
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
+flowchart TB
+    user(["You"])
+    subgraph collie["Collie"]
+        ledger["<b>Ledger</b><br/>state machine + events"]
+        coordinator["<b>Coordinator</b>, one per run<br/>triage → brief → wait → verify → report"]
+        floor["<b>Floor</b><br/>worktrees, workspaces, sessions"]
+        executor["<b>Executor port</b><br/>Herdr + pi today, swappable"]
+    end
+    workers(["Worker agents"])
+
+    user -- "collie run" --> ledger
+    ledger <-- "validate and log" --> coordinator
+    coordinator --> floor
+    coordinator -- "spawns and watches" --> executor
+    executor --> workers
 ```
 
 - A background **service** owns all state (SQLite: runs, steps, events) and talks to agents through an **executor port**. Today's executor drives [Herdr](https://herdr.dev) and [pi](https://github.com/badlogic/pi-mono); the port is the seam for other environments.
 - A thin **CLI** over a Unix socket is the only interface you touch: `collie run`, `ps`, `status`, `events`, `attach`, `answer`, `cancel`, `delete` — plus the embedded web UI served on `http://0.0.0.0:8765` while the service is up.
 - **Per-step model and thinking level** are part of the workflow schema; every step gets its own worker session, launched with that step's model and thinking level.
+
+The full walkthrough, from submission to settlement and including executors (Herdr) and harnesses (pi), is in [How it works](docs/how-it-works.md).
 
 ## Quick start
 
@@ -56,7 +58,7 @@ Requirements: a Linux machine, Go (the version in [`go.mod`](go.mod)), `git`, an
 # build and install
 make install
 
-# describe your factory: projects, defaults, workflow allowlists
+# describe your setup: projects, defaults, workflow allowlists
 mkdir -p ~/.config/collie/workflows
 cat > ~/.config/collie/config.yaml <<'EOF'
 version: 1
@@ -85,7 +87,7 @@ steps:
       Fix the following problem: {{ task.input }}
 EOF
 
-# start the factory
+# start Collie
 collie up -d
 
 # submit a task to the manager
@@ -107,8 +109,8 @@ collie events <run-id|slug>                  # the full decision trail
 collie attach <run-id|slug> [--takeover]     # step into any session
 collie answer <run-id|slug> <reply...>       # resume a run that waits for you
 collie cancel <run-id|slug>                  # stop a run
-collie up [-d]                               # start the factory (and web UI on http://0.0.0.0:8765)
-collie down                                  # shut the factory (bounded drain, nothing hangs)
+collie up [-d]                               # start Collie (and web UI on http://0.0.0.0:8765)
+collie down                                  # stop Collie (bounded drain, nothing hangs)
 collie help                                  # everything, with flags
 ```
 
@@ -117,6 +119,7 @@ collie help                                  # everything, with flags
 Collie is young, single-user, and local-first. It is already driving real changes on real projects — including, recursively, its own — but expect rough edges, and expect the workflow authoring surface to grow. The [docs](docs/) are the source of truth for how it behaves today:
 
 - [Glossary](docs/glossary.md) — the vocabulary
+- [How it works](docs/how-it-works.md) — a run from submission to settlement, executors and harnesses
 - [Architecture](docs/architecture.md) — how it works, layer by layer
 - [Configuration](docs/configuration.md) — projects, coordinators, workflows
 - [CLI reference](docs/cli.md) — every command and flag

@@ -1,0 +1,174 @@
+{{ define "main" }}
+{{- $intro := site.GetPage "/docs/introduction" -}}
+{{- $start := printf "%s#quick-start" $intro.RelPermalink -}}
+{{- $config := site.GetPage "/docs/configuration" -}}
+{{- $cli := site.GetPage "/docs/cli" -}}
+{{- $repo := "https://github.com/kasappeal/Collie" -}}
+
+<main id="content" class="lp">
+
+  {{/* Hero */}}
+  <section class="lp-hero lp-wrap">
+    <div class="lp-hero-copy">
+      <h1>Give your coding agents a manager.</h1>
+      <p class="lp-lead">Describe a task. A coordinator agent picks your workflow, briefs workers in isolated git worktrees, and verifies their work.</p>
+      <div class="lp-ctas">
+        <a class="lp-btn lp-btn-primary" href="{{ $start }}">Get started</a>
+        <a class="lp-btn lp-btn-ghost" href="{{ $repo }}" target="_blank" rel="noopener">
+          {{- partial "utils/icon.html" (dict "name" "github" "attributes" `height="18" aria-hidden="true"`) -}}
+          View on GitHub
+        </a>
+      </div>
+    </div>
+    <div class="lp-hero-code lp-code">
+      {{- $hero := `# start Collie (and the web UI on :8765)
+collie up -d
+
+# hand a task to the manager; it returns right away
+collie run "Fix the off-by-one in the pagination"
+
+# watch, or step into the session when you want
+collie attach <run-id>` -}}
+      {{ transform.Highlight $hero "sh" "" }}
+    </div>
+  </section>
+
+  {{/* What happens after collie run */}}
+  <section class="lp-flow lp-wrap lp-reveal">
+    <h2>What happens after <code>collie run</code></h2>
+    <ol class="lp-flow-steps">
+      <li>
+        <h3>Triage</h3>
+        <p>The coordinator reads your task and picks the right workflow from the project's allowlist.</p>
+      </li>
+      <li>
+        <h3>Brief</h3>
+        <p>Each step gets its own worker session, with its own model and thinking level, inside the run's worktree.</p>
+      </li>
+      <li>
+        <h3>Verify</h3>
+        <p>The coordinator judges whether each agent step is done. Command steps settle on their exit code.</p>
+      </li>
+      <li>
+        <h3>Report</h3>
+        <p>Collie writes every outcome to the ledger. Integrating the result stays your call.</p>
+      </li>
+    </ol>
+    <p class="lp-flow-note">Blocked, or needs a decision? The run waits for you, and <code>collie answer</code> resumes it.</p>
+  </section>
+
+  {{/* Why */}}
+  <section class="lp-why lp-wrap lp-reveal">
+    <h2>Brilliant workers. Terrible employees.</h2>
+    <p class="lp-section-lead">Coding agents forget the plan, skip verification, and never file a report. Collie gives them an employer.</p>
+    <div class="lp-bento">
+      <article class="lp-cell lp-cell-accent lp-span-4">
+        <h3>Keep the agents you already use</h3>
+        <p>Collie drives agents through an executor port. Today that is <a href="https://herdr.dev" target="_blank" rel="noopener">Herdr</a> with <a href="https://github.com/badlogic/pi-mono" target="_blank" rel="noopener">pi</a>, and the port is the seam for other environments.</p>
+      </article>
+      <article class="lp-cell lp-span-2">
+        <h3>Your checkout stays clean</h3>
+        <p>Every run works in its own git worktree, created from the project's committed HEAD.</p>
+      </article>
+      <article class="lp-cell lp-span-3">
+        <h3>A ledger that never lies</h3>
+        <p>Every decision, spawn, report, and answer is an event in an append-only history.</p>
+        <div class="lp-code lp-code-sm">{{ transform.Highlight "collie events <run-id>" "sh" "" }}</div>
+      </article>
+      <article class="lp-cell lp-span-3">
+        <h3>Judgment where it belongs</h3>
+        <p>The coordinator decides how to brief and whether work is done. Run states, capacity limits, and crash recovery follow fixed rules, and a crashed coordinator is replaced and briefed from the ledger.</p>
+      </article>
+      <article class="lp-cell lp-span-6">
+        <h3>You step in only when needed</h3>
+        <p>Attach to any session from your terminal, or reply to a waiting run and it carries on.</p>
+        <div class="lp-code lp-code-sm">{{ transform.Highlight `collie attach <run-id> --takeover
+collie answer <run-id> "Keep the old API, add a new endpoint"` "sh" "" }}</div>
+      </article>
+    </div>
+  </section>
+
+  {{/* Workflows */}}
+  <section class="lp-workflow lp-wrap lp-reveal">
+    <div class="lp-workflow-copy">
+      <h2>Plans you write in YAML</h2>
+      <p>A workflow is an ordered list of steps. Its description tells the coordinator when to pick it.</p>
+      <p>Steps are agent work or plain shell commands, and each agent step can choose its own model and thinking level.</p>
+      <a class="lp-link" href="{{ $config.RelPermalink }}#workflow-files">Workflow reference
+        {{- partial "utils/icon.html" (dict "name" "arrow-right" "attributes" `height="16" aria-hidden="true"`) -}}
+      </a>
+    </div>
+    <div class="lp-code">
+      {{- $wf := `# ~/.config/collie/workflows/fix-and-test.yaml
+version: 1
+name: fix-and-test
+description: 'Fix a small bug and prove it with the test suite.'
+steps:
+  - id: implement
+    type: agent
+    thinking: medium
+    prompt: |
+      Fix the following problem: {{ task.input }}
+  - id: test
+    type: command
+    run: make check
+  - id: review
+    type: agent
+    thinking: high
+    prompt: |
+      Review the fix for: {{ task.input }}
+      The test run ended with: {{ steps.test.summary }}` -}}
+      {{ transform.Highlight $wf "yaml" "" }}
+    </div>
+  </section>
+
+  {{/* Quick start */}}
+  <section class="lp-start lp-wrap lp-reveal">
+    <div class="lp-start-head">
+      <h2>Try it on your own project</h2>
+      <p>You need Linux, Go, git, and <a href="https://herdr.dev" target="_blank" rel="noopener">Herdr</a> with <a href="https://github.com/badlogic/pi-mono" target="_blank" rel="noopener">pi</a>.</p>
+    </div>
+    <ol class="lp-start-steps">
+      <li>
+        <h3>Install</h3>
+        <div class="lp-code">{{ transform.Highlight `git clone https://github.com/kasappeal/Collie.git
+cd Collie && make install   # builds ~/.local/bin/collie` "sh" "" }}</div>
+      </li>
+      <li>
+        <h3>Register a project</h3>
+        <div class="lp-code">{{ transform.Highlight `# ~/.config/collie/config.yaml
+version: 1
+limits:
+  max_parallel_runs: 2
+defaults:
+  executor: herdr
+projects:
+  my-project:
+    path: /home/you/Projects/my-project
+    # the coordinator picks one of these for each task
+    workflows: [quick-fix, new-feature, bug-fix]` "yaml" "" }}</div>
+      </li>
+      <li>
+        <h3>Hand off a task</h3>
+        <div class="lp-code">{{ transform.Highlight `collie up -d
+cd ~/Projects/my-project
+collie run "Fix the off-by-one in the pagination"` "sh" "" }}</div>
+      </li>
+    </ol>
+    <a class="lp-link" href="{{ $start }}">Full quick start, with your first workflow
+      {{- partial "utils/icon.html" (dict "name" "arrow-right" "attributes" `height="16" aria-hidden="true"`) -}}
+    </a>
+  </section>
+
+  {{/* Status */}}
+  <section class="lp-status lp-wrap lp-reveal">
+    <h2>Young, local-first, and honest about it.</h2>
+    <p>Collie is single-user and runs on your machine. It already ships real changes on real projects, including its own. Expect rough edges.</p>
+    <div class="lp-ctas">
+      <a class="lp-btn lp-btn-primary" href="{{ $start }}">Get started</a>
+      <a class="lp-btn lp-btn-ghost" href="{{ $cli.RelPermalink }}">CLI reference</a>
+    </div>
+  </section>
+
+</main>
+{{ end }}

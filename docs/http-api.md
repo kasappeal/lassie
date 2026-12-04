@@ -1,10 +1,20 @@
 # HTTP API
 
-The CLI is a thin client; everything it does is a call to this API over a Unix socket, and the coordinator sessions drive the same verbs. The socket path is `$XDG_RUNTIME_DIR/collie/collie.sock`:
+The CLI is a thin client; everything it does is a call to this API, and the coordinator sessions drive the same verbs.
+
+The API URL is `http://localhost:8765/v1`, served by the running service next to the [Web UI](#get-) (the listener binds `0.0.0.0:8765`, without authentication):
+
+```bash
+curl http://localhost:8765/v1/health
+```
+
+The same endpoints are also served on the Unix socket `$XDG_RUNTIME_DIR/collie/collie.sock`, which is what the CLI and coordinator sessions use:
 
 ```bash
 curl --unix-socket "$XDG_RUNTIME_DIR/collie/collie.sock" http://localhost/v1/health
 ```
+
+Endpoint paths below are relative to the service root (`/v1/...`).
 
 Responses are JSON. Errors carry a message; contract violations map to 404 (missing), 409 (illegal state), 400 (malformed), 500 (infrastructure).
 

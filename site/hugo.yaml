@@ -1,0 +1,62 @@
+baseURL: https://kasappeal.github.io/Collie/
+title: Collie
+locale: en-us
+enableRobotsTXT: true
+
+module:
+  imports:
+    - path: github.com/imfing/hextra
+  mounts:
+    - { source: content, target: content }
+    - { source: static, target: static }
+    - { source: layouts, target: layouts }
+    - { source: assets, target: assets }
+    # The repository docs are the single source of truth: the site renders them
+    # as they are (see content/docs/_content.gotmpl), never a copy.
+    - { source: ../docs, target: assets/collie/docs }
+    - { source: ../README.md, target: assets/collie/README.md }
+
+markup:
+  highlight:
+    noClasses: false
+  goldmark:
+    renderer:
+      unsafe: false
+
+menu:
+  main:
+    - name: Docs
+      pageRef: /docs/introduction
+      weight: 1
+    - name: Search
+      weight: 2
+      params:
+        type: search
+    - name: Theme
+      weight: 3
+      params:
+        type: theme-toggle
+    - name: GitHub
+      weight: 4
+      url: https://github.com/kasappeal/Collie
+      params:
+        icon: github
+
+params:
+  description: >-
+    Describe a task. A Collie coordinator agent picks your workflow, briefs
+    coding agents in isolated git worktrees, and verifies their work.
+  navbar:
+    displayTitle: true
+    displayLogo: false
+  footer:
+    displayCopyright: false
+    displayPoweredBy: false
+  theme:
+    default: system
+    displayToggle: true
+  editURL:
+    enable: false
+  search:
+    enable: true
+    type: flexsearch
