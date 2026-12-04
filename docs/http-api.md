@@ -173,3 +173,7 @@ Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/
 - `c` / `d` — while the run detail modal is open for an active run (`queued`, `running`, or `waiting_for_user`), open the cancel-run confirmation modal (`YES` / `NO`); inside the modal, `y` confirms cancellation and `n` or `Escape` cancels and restores focus to the cancel button.
 - `Space` / `Enter` — open the focused run's detail modal.
 - `Escape` — in order: close the settings menu; close the cancel-run confirmation modal; close the delete-run confirmation modal; close the keybindings modal; close the new-run modal; close the run detail modal and restore focus to the focused card if still visible; blur the active search/form input; blur the focused card and clear card focus.
+
+### `GET /favicon.svg`
+
+Serves the Lassie brand mark as the favicon (`image/svg+xml`, the mark from `assets/branding/lassie-mark.svg` without its C2PA metadata block). Used by the Web UI's `<link rel="icon">` and top-left brand link.
