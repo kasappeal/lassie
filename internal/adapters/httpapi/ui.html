@@ -3437,6 +3437,9 @@ main {
     if (drawer && !drawer.hidden && document.getElementById("waiting-answer-input")) {
       syncWaitingAnswerComposer();
     }
+    if (drawer && !drawer.hidden && document.getElementById("running-message-input")) {
+      syncRunningMessageComposer();
+    }
   }
   window.addEventListener("resize", handleComposerWindowResize);
 

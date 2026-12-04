@@ -1021,8 +1021,10 @@ assert(messageSubmitCount === 2 && disabledMessageCmdEnter.defaultPrevented, "di
 				"autoGrowComposer",
 				"syncNewRunComposer",
 				"syncWaitingAnswerComposer",
+				"syncRunningMessageComposer",
 				"handleComposerKeydown",
 				"handleWaitingAnswerKeydown",
+				"handleRunningMessageKeydown",
 				"handleComposerWindowResize",
 				"formatTimestamp",
 				"stateIconSVG",
@@ -1209,7 +1211,8 @@ const state = {
   openDetailsKeys: new Set(),
   selectedStepByRun: {},
   newRunSubmitting: false,
-  answerSubmitting: false
+  answerSubmitting: false,
+  messageSubmitting: false
 };
 
 const elements = {
@@ -1343,33 +1346,62 @@ waitingTa.selectionStart = 7;
 waitingTa.selectionEnd = 19;
 document.activeElement = waitingTa;
 
-// Simulate fresh DOM node created on renderDrawer innerHTML replacement (where browser HTML parser strips a leading newline from <textarea>)
+// Simulate fresh DOM nodes created on renderDrawer innerHTML replacement (where browser HTML parser strips a leading newline from <textarea>)
 let submitHandler = null;
+let messageSubmitHandler = null;
 Object.defineProperty(elements["drawer-body"], "innerHTML", {
   get() { return this._html || ""; },
   set(html) {
     this._html = html;
-    const freshTa = {
-      value: "Draft **markdown** reply", // HTML parser stripped leading \n
-      scrollHeight: 460,
-      scrollTop: 0,
-      scrollLeft: 0,
-      offsetWidth: 400,
-      clientWidth: 400,
-      selectionStart: 0,
-      selectionEnd: 0,
-      focused: false,
-      style: {},
-      addEventListener() {},
-      focus() { this.focused = true; },
-      setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; }
-    };
-    elements["waiting-answer-input"] = freshTa;
-    elements["waiting-answer-form"] = {
-      addEventListener(ev, fn) {
-        if (ev === "submit") submitHandler = fn;
-      }
-    };
+    const status = state.runs[0] && state.runs[0].status;
+    if (status === "waiting_for_user") {
+      const freshTa = {
+        value: "Draft **markdown** reply", // HTML parser stripped leading \n
+        scrollHeight: 460,
+        scrollTop: 0,
+        scrollLeft: 0,
+        offsetWidth: 400,
+        clientWidth: 400,
+        selectionStart: 0,
+        selectionEnd: 0,
+        focused: false,
+        style: {},
+        addEventListener() {},
+        focus() { this.focused = true; },
+        setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; }
+      };
+      elements["waiting-answer-input"] = freshTa;
+      elements["waiting-answer-form"] = {
+        addEventListener(ev, fn) {
+          if (ev === "submit") submitHandler = fn;
+        }
+      };
+    }
+    if (status === "running") {
+      const freshMessageTa = {
+        value: "",
+        scrollHeight: 40,
+        scrollTop: 0,
+        scrollLeft: 0,
+        offsetWidth: 400,
+        clientWidth: 400,
+        selectionStart: 0,
+        selectionEnd: 0,
+        focused: false,
+        style: {},
+        addEventListener() {},
+        focus() { this.focused = true; },
+        setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; }
+      };
+      elements["running-message-input"] = freshMessageTa;
+      elements["running-message-input-highlight"] = { innerHTML: "", scrollTop: 0, scrollLeft: 0, style: {} };
+      elements["running-send-btn"] = makeButton();
+      elements["running-message-form"] = {
+        addEventListener(ev, fn) {
+          if (ev === "submit") messageSubmitHandler = fn;
+        }
+      };
+    }
   }
 });
 
@@ -1392,8 +1424,8 @@ assert(restoredTa.focused === true && restoredTa.selectionStart === 7 && restore
   "renderDrawer should restore focus and selection range on #waiting-answer-input");
 
 // Simulate drawer re-render while answer POST is in flight, then verify live #waiting-answer-input is cleared
-let resolveFetch = null;
-const fetch = () => new Promise(resolve => { resolveFetch = resolve; });
+const pendingFetches = [];
+const fetch = (url, opts) => new Promise(resolve => { pendingFetches.push({ url, opts, resolve }); });
 const showToast = () => {};
 const pollAll = async () => {};
 assert(typeof submitHandler === "function", "renderDrawer should bind submit handler on #waiting-answer-form");
@@ -1408,10 +1440,94 @@ assert(typeof submitHandler === "function", "renderDrawer should bind submit han
   assert(liveTaDuringFlight !== restoredTa, "re-render during flight should replace #waiting-answer-input element");
   assert(liveTaDuringFlight.value === "\nDraft **markdown** reply", "draft should still be present while in flight");
 
-  resolveFetch({ ok: true, json: async () => ({}) });
+  pendingFetches.shift().resolve({ ok: true, json: async () => ({}) });
   await submitPromise;
   assert(elements["waiting-answer-input"].value === "" && elements["waiting-answer-input"].scrollTop === 0,
     "submitAnswer should clear the live #waiting-answer-input even if drawer re-rendered while POST was in flight");
+})().catch(err => { console.error(err); process.exit(1); });
+
+// 5. Running-run composer: rendered only for running runs, resize re-sync, draft/focus preservation, submit clears the live textarea, failure keeps the draft
+const runningRun = {
+  id: "run-run-1",
+  project: "collie",
+  workflow: "quick-fix",
+  status: "running",
+  metadata: { agent_name: "collie-run-1" },
+  task: { title: "Running run", slug: "running-run", input: "Prompt" },
+  steps: []
+};
+state.runs = [runningRun];
+state.selectedRunId = runningRun.id;
+state.eventsByRun[runningRun.id] = [];
+document.activeElement = null;
+state.lastDrawerSig = "";
+renderDrawer();
+const runningHTML = elements["drawer-body"].innerHTML;
+assert(runningHTML.includes('id="running-message-form"') && runningHTML.includes('placeholder="Message the coordinator…"'),
+  "a running run should render the inline message composer: " + runningHTML);
+assert(!runningHTML.includes('id="waiting-answer-form"'),
+  "a running run must not render the waiting answer composer");
+assert(elements["running-send-btn"].disabled === true,
+  "running message send button should start disabled on an empty composer");
+
+// Window resize re-syncs the open running composer to the updated 40vh cap
+window.innerHeight = 500; // 40vh = 200px
+handleComposerWindowResize();
+assert(elements["running-message-input"].style.height === "200px" && elements["running-message-input-highlight"].style.height === "200px",
+  "window resize should re-clamp the open running composer to updated 40vh (200px)");
+window.innerHeight = 800;
+
+const runningTa = elements["running-message-input"];
+runningTa.value = "\nSkip the retry";
+runningTa.scrollHeight = 300;
+runningTa.scrollTop = 55;
+runningTa.selectionStart = 3;
+runningTa.selectionEnd = 8;
+document.activeElement = runningTa;
+state.lastDrawerSig = "";
+renderDrawer();
+const runningTa2 = elements["running-message-input"];
+assert(runningTa2 !== runningTa, "re-render should replace #running-message-input element");
+assert(runningTa2.value === "\nSkip the retry",
+  "renderDrawer should restore the running message draft on the new textarea, got " + JSON.stringify(runningTa2.value));
+assert(runningTa2.scrollTop === 55 && elements["running-message-input-highlight"].scrollTop === 55,
+  "renderDrawer should restore saved scrollTop on the running message textarea and highlight layer");
+assert(runningTa2.focused === true && runningTa2.selectionStart === 3 && runningTa2.selectionEnd === 8,
+  "renderDrawer should restore focus and selection range on #running-message-input");
+
+assert(typeof messageSubmitHandler === "function", "renderDrawer should bind submit handler on #running-message-form");
+(async () => {
+  const submitPromise = messageSubmitHandler({ preventDefault() {} });
+  assert(state.messageSubmitting === true, "messageSubmitting should be true while POST is in flight");
+  assert(elements["running-send-btn"].disabled === true, "running send button should disable while messageSubmitting is true");
+
+  // Trigger a poll re-render while POST is in flight (creates a new live #running-message-input node)
+  state.lastDrawerSig = "";
+  renderDrawer();
+  const liveDuring = elements["running-message-input"];
+  assert(liveDuring !== runningTa2, "re-render during flight should replace #running-message-input element");
+  assert(liveDuring.value === "\nSkip the retry", "message draft should still be present while in flight");
+
+  const request = pendingFetches.shift();
+  assert(request && request.url === "/v1/runs/run-run-1/message" && JSON.parse(request.opts.body).message === "Skip the retry",
+    "submitMessage should POST the trimmed message to the message endpoint, got " + JSON.stringify(request));
+  request.resolve({ ok: true, json: async () => ({ status: "delivered" }) });
+  await submitPromise;
+  assert(elements["running-message-input"].value === "" && elements["running-message-input"].scrollTop === 0,
+    "submitMessage should clear the live #running-message-input even if drawer re-rendered while POST was in flight");
+  assert(state.messageSubmitting === false, "messageSubmitting should reset after delivery");
+
+  // A failed delivery keeps the draft so the user can retry
+  const retryTa = elements["running-message-input"];
+  retryTa.value = "Second try";
+  const failedSubmit = messageSubmitHandler({ preventDefault() {} });
+  const failedRequest = pendingFetches.shift();
+  failedRequest.resolve({ ok: false, status: 409, json: async () => ({ error: "conflict" }) });
+  await failedSubmit;
+  assert(elements["running-message-input"].value === "Second try",
+    "a failed delivery should keep the message draft for retry");
+  assert(state.messageSubmitting === false, "messageSubmitting should reset after a failed delivery");
+  assert(elements["running-send-btn"].disabled === false, "running send button should re-enable after a failed delivery");
 })().catch(err => { console.error(err); process.exit(1); });
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
