@@ -1109,6 +1109,21 @@ assert(messageSubmitCount === 2 && disabledMessageCmdEnter.defaultPrevented, "di
 			if !strings.Contains(body, "scrollbar-gutter: stable;") {
 				t.Errorf("expected .composer-input, .composer-highlight to declare scrollbar-gutter: stable; in ui.html")
 			}
+			composerRuleStart := strings.Index(body, ".composer-input,")
+			if composerRuleStart < 0 {
+				t.Fatalf("expected .composer-input, .composer-highlight CSS rule in ui.html")
+			}
+			composerRuleEnd := strings.Index(body[composerRuleStart:], "}")
+			if composerRuleEnd < 0 {
+				t.Fatalf("expected closed .composer-input, .composer-highlight CSS rule in ui.html")
+			}
+			composerRule := body[composerRuleStart : composerRuleStart+composerRuleEnd]
+			if strings.Contains(composerRule, "height: max(120px, 40vh);") || strings.Contains(composerRule, "min-height: max(120px, 40vh);") {
+				t.Errorf("drawer composers should auto-grow with content instead of sharing the fixed new-run height: %s", composerRule)
+			}
+			if !strings.Contains(body, "#new-run-input,\n#new-run-input-highlight {") {
+				t.Errorf("expected #new-run-input and #new-run-input-highlight to keep the fixed bounded composer height")
+			}
 
 			nodePath, err := exec.LookPath("node")
 			if err != nil {
@@ -1406,20 +1421,40 @@ state.newRunSubmitting = false;
 syncNewRunComposer();
 assert(modalSubmitBtn.disabled === false, "new-run submit should re-enable after in-flight finishes");
 
-// Waiting composer: starts at 320px, empty, whitespace, non-empty, in-flight (including Resume Run button)
+// Waiting composer: starts at a compact 2-3 line height, grows with content to the 40vh cap, then scrolls
 waitingTa.value = "   ";
+waitingTa.scrollHeight = 40;
 syncWaitingAnswerComposer();
-assert(waitingTa.style.height === "320px" && waitingHl.style.height === "320px" && waitingTa.style.overflowY === "hidden" && waitingHl.style.paddingRight === "10px",
-  "#waiting-answer-input should start at 40vh (320px) with overflowY hidden");
+assert(waitingTa.style.height === "64px" && waitingHl.style.height === "64px" && waitingTa.style.overflowY === "hidden" && waitingHl.style.paddingRight === "10px",
+  "#waiting-answer-input should start at a compact 64px with overflowY hidden");
 assert(waitingSendBtn.disabled === true && waitingSendBtn.getAttribute("aria-disabled") === "true",
   "waiting send button should be disabled on whitespace-only");
 assert(waitingResumeBtn.disabled === false && waitingResumeBtn.getAttribute("aria-disabled") === "false",
   "waiting resume button should remain enabled when idle");
 
 waitingTa.value = "Use " + BT + "Approach B" + BT;
+waitingTa.scrollHeight = 76;
 syncWaitingAnswerComposer();
 assert(waitingSendBtn.disabled === false && waitingSendBtn.getAttribute("aria-disabled") === "false",
   "waiting send button should enable on non-empty answer");
+assert(waitingTa.style.height === "76px" && waitingHl.style.height === "76px" && waitingTa.style.overflowY === "hidden",
+  "#waiting-answer-input should grow to fit content up to the 40vh cap, got " + JSON.stringify(waitingTa.style));
+
+waitingTa.scrollHeight = 460;
+waitingTa.scrollTop = 30;
+syncWaitingAnswerComposer();
+assert(waitingTa.style.height === "320px" && waitingHl.style.height === "320px" && waitingTa.style.overflowY === "auto",
+  "#waiting-answer-input should clamp to 40vh (320px) and scroll beyond it, got " + JSON.stringify(waitingTa.style));
+assert(waitingTa.scrollTop === 30 && waitingHl.scrollTop === 30,
+  "growing #waiting-answer-input should preserve scrollTop and sync the highlight layer");
+
+window.innerHeight = 500; // 40vh = 200px
+syncWaitingAnswerComposer();
+assert(waitingTa.style.height === "200px" && waitingHl.style.height === "200px" && waitingTa.style.overflowY === "auto",
+  "#waiting-answer-input should re-clamp to the updated 40vh (200px) cap");
+window.innerHeight = 800;
+waitingTa.scrollHeight = 40;
+waitingTa.scrollTop = 12;
 
 state.answerSubmitting = true;
 syncWaitingAnswerComposer();
@@ -1486,7 +1521,14 @@ Object.defineProperty(elements["drawer-body"], "innerHTML", {
     if (status === "running" || settledWithAgent) {
       const freshMessageTa = {
         value: "",
-        scrollHeight: 40,
+        // A real textarea recomputes scrollHeight from its content, so model the empty node at 40px
+        // and the restored draft at 300px; explicit assignments (resize clamp tests) override both.
+        _scrollHeight: null,
+        get scrollHeight() {
+          if (this._scrollHeight !== null) return this._scrollHeight;
+          return this.value ? 300 : 40;
+        },
+        set scrollHeight(v) { this._scrollHeight = v; },
         scrollTop: 0,
         scrollLeft: 0,
         offsetWidth: 400,
@@ -1518,6 +1560,9 @@ assert(drawerHTML.includes('id="waiting-answer-input-highlight" class="composer-
   "renderDrawer should include waiting composer highlight layer");
 assert(drawerHTML.includes('placeholder="Type your answer for the coordinator…"'),
   "a waiting run should render the coordinator answer placeholder: " + drawerHTML);
+assert(drawerHTML.indexOf('id="waiting-answer-form"') < drawerHTML.indexOf("Step Pipeline Graph") &&
+  drawerHTML.indexOf('id="waiting-answer-form"') < drawerHTML.indexOf("Events log"),
+  "a waiting run should keep the answer composer above the step pipeline graph: " + drawerHTML);
 assert(!drawerHTML.includes('requires coordinated run'),
   "a waiting run must not claim a coordinator-less run is possible: " + drawerHTML);
 assert(restoredTa.value === "\nDraft **markdown** reply",
@@ -1575,8 +1620,14 @@ assert(!runningHTML.includes('id="waiting-answer-form"'),
   "a running run must not render the waiting answer composer");
 assert(elements["running-send-btn"].disabled === true,
   "running message send button should start disabled on an empty composer");
+assert(elements["running-message-input"].style.height === "64px" && elements["running-message-input-highlight"].style.height === "64px",
+  "running message composer should start at a compact 64px");
+assert(runningHTML.indexOf("Step Pipeline Graph") < runningHTML.indexOf('id="running-message-form"') &&
+  runningHTML.indexOf('id="running-message-form"') < runningHTML.indexOf("Events log"),
+  "a running run should render the message composer below the step pipeline graph: " + runningHTML);
 
 // Window resize re-syncs the open running composer to the updated 40vh cap
+elements["running-message-input"].scrollHeight = 300;
 window.innerHeight = 500; // 40vh = 200px
 handleComposerWindowResize();
 assert(elements["running-message-input"].style.height === "200px" && elements["running-message-input-highlight"].style.height === "200px",
@@ -1598,6 +1649,8 @@ assert(runningTa2.value === "\nSkip the retry",
   "renderDrawer should restore the running message draft on the new textarea, got " + JSON.stringify(runningTa2.value));
 assert(runningTa2.scrollTop === 55 && elements["running-message-input-highlight"].scrollTop === 55,
   "renderDrawer should restore saved scrollTop on the running message textarea and highlight layer");
+assert(runningTa2.style.height === "300px",
+  "running message composer should grow to fit its restored content, got " + JSON.stringify(runningTa2.style));
 assert(runningTa2.focused === true && runningTa2.selectionStart === 3 && runningTa2.selectionEnd === 8,
   "renderDrawer should restore focus and selection range on #running-message-input");
 
@@ -1658,6 +1711,9 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
     "a settled run should explain the composer asks about the finished run: " + settledHTML);
   assert(settledHTML.includes('placeholder="Ask about the finished run…"'),
     "a settled run should render the settled placeholder: " + settledHTML);
+  assert(settledHTML.indexOf("Step Pipeline Graph") < settledHTML.indexOf('id="running-message-form"') &&
+    settledHTML.indexOf('id="running-message-form"') < settledHTML.indexOf("Events log"),
+    "a settled run should render the message composer below the step pipeline graph: " + settledHTML);
   assert(!settledHTML.includes('placeholder="Message the coordinator…"'),
     "a settled run must not render the running placeholder: " + settledHTML);
   assert(!settledHTML.includes('id="waiting-answer-form"'),
