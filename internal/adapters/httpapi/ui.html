@@ -2786,13 +2786,9 @@ main {
     const settledMessage = ["succeeded", "cancelled"].includes(run.status);
     const hasCoordinatorSession = Boolean(run.metadata && run.metadata.agent_name);
     if (run.status === "running" || (settledMessage && hasCoordinatorSession)) {
-      const messageReason = settledMessage
-        ? `This run is settled as ${run.status}. Ask the coordinator about the finished run; it answers from what it already knows.`
-        : "";
       const messagePlaceholder = settledMessage ? "Ask about the finished run…" : "Message the coordinator…";
       runningHTML = `
         <section class="waiting-section">
-          ${messageReason ? `<div class="waiting-reason">${messageReason}</div>` : ""}
           <form id="running-message-form" class="waiting-form running-form">
             <div class="composer-wrap">
               <div id="running-message-input-highlight" class="composer-highlight" aria-hidden="true"></div>
