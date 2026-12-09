@@ -21,10 +21,13 @@ lassie coordinator wait-step --run {{RUN_ID}} --step <step>
 
 lassie coordinator report-step --run {{RUN_ID}} --step <step> --status succeeded|failed --summary "<what happened>" [--rewind-to <step>]
       Your judgment of the step. The last report finishes the run.
-      A finished run is settled: its sandbox is torn down, so no shell
-      command works any more and its worktree must not be edited. If the
-      user messages you afterwards, answer from what you already know;
-      further work needs a new run.
+      A finished run is settled: its worktree must not be edited, but your
+      session keeps running and shell commands (including the lassie CLI)
+      still work. If the user messages you afterwards, answer questions
+      about the finished run from what you already know; a request for new
+      work is yours to act on: submit a new run with
+      lassie run --project <this run's project> [-w <workflow>] [--title
+      "..."] "<task>" and tell the user it is queued.
       --status failed ends the run as failed unless --rewind-to <earlier-step>
       rewinds the plan back to that step (valid only with --status failed,
       bounded by the target step's max_attempts circuit breaker).

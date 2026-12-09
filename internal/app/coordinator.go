@@ -1042,9 +1042,11 @@ func userMessagePrompt(message string) string {
 }
 
 // settledMessagePrompt frames a message to a settled run's coordinator: the
-// session is still open, but the run is finished, so only knowledge answers.
+// session is still open and shell commands work, but the run is finished —
+// answer questions from what you already know, and submit new work as a new
+// run. The settled worktree stays read-only for the coordinator.
 func settledMessagePrompt(status domain.RunStatus, message string) string {
-	return fmt.Sprintf("The run has settled as %s. The user sent you a message about the finished run: %s\nAnswer from what you already know: do not run shell commands or edit the worktree; further work needs a new run.", status, message)
+	return fmt.Sprintf("The run has settled as %s. The user sent you a message about the finished run: %s\nAnswer questions about the finished run from what you already know: do not run shell commands against it or edit its worktree; the settled worktree must not be edited. If the message asks for new work, submit it yourself as a new run:\nlassie run --project <the project of this settled run, shown in the run facts> [-w <workflow>] [--title \"...\"] \"<task>\"\nThen tell the user the new run is queued.", status, message)
 }
 
 // metadataAgentKey namespaces per-step agent sessions in the run metadata.

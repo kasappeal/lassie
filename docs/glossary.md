@@ -58,7 +58,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Takeover** — `lassie attach --takeover` moving a run's session out of Herdr's window into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running.
 
-**User message** — a message the user sends to a run's persisted coordinator session (`lassie message`, `POST /v1/runs/{id}/message`), for a `running` run and for a settled one (`succeeded`, `failed`, `cancelled`). Prompt delivery only: the run state does not change and a `user_messaged` event is recorded. The settled framing tells the coordinator to answer from what it already knows, without running commands or editing the worktree. Distinct from an *answer*, which resumes a `waiting_for_user` run.
+**User message** — a message the user sends to a run's persisted coordinator session (`lassie message`, `POST /v1/runs/{id}/message`), for a `running` run and for a settled one (`succeeded`, `failed`, `cancelled`). Prompt delivery only: the run state does not change and a `user_messaged` event is recorded. The settled framing tells the coordinator to answer questions about the finished run from what it already knows, without editing the settled worktree — a request for new work is handled by the coordinator itself, which submits a new run (`lassie run`) and tells the user it is queued. Distinct from an *answer*, which resumes a `waiting_for_user` run.
 
 ## Where agents live
 

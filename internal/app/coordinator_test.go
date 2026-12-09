@@ -1229,9 +1229,14 @@ func TestCoordinatorUserFlow(t *testing.T) {
 				t.Fatalf("Message() for %q: %v", status, err)
 			}
 
-			want := fmt.Sprintf("lassie-coordinator|The run has settled as %s. The user sent you a message about the finished run: Why did the retry fail?\nAnswer from what you already know: do not run shell commands or edit the worktree; further work needs a new run.", status)
+			want := fmt.Sprintf("lassie-coordinator|The run has settled as %s. The user sent you a message about the finished run: Why did the retry fail?\nAnswer questions about the finished run from what you already know: do not run shell commands against it or edit its worktree; the settled worktree must not be edited. If the message asks for new work, submit it yourself as a new run:\nlassie run --project <the project of this settled run, shown in the run facts> [-w <workflow>] [--title \"...\"] \"<task>\"\nThen tell the user the new run is queued.", status)
 			if len(messenger.delivered) != 1 || messenger.delivered[0] != want {
 				t.Fatalf("delivered = %+v, want one settled framing", messenger.delivered)
+			}
+			for _, fragment := range []string{"lassie run --project", "queued", "must not be edited"} {
+				if !strings.Contains(messenger.delivered[0], fragment) {
+					t.Errorf("settled prompt missing %q", fragment)
+				}
 			}
 			settled, err := store.GetTaskRun(ctx, "run-1")
 			if err != nil {
