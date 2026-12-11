@@ -655,6 +655,7 @@ func TestCoordinatorSelectWorkflowPrintsStepIntents(t *testing.T) {
 	coordinator := &fakeClientCoordinator{briefing: app.CoordinatorBriefing{Steps: []app.CoordinatorStepBriefing{
 		{ID: "implement", Prompt: "Build it."},
 		{ID: "proof", Prompt: "Put the bundle in .lassie/proof/.\n"},
+		{ID: "test", Prompt: "shell: make test", Group: "verify"},
 	}}}
 	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{Version: 1}, nil, coordinator)
 	go api.Serve(listener)
@@ -675,7 +676,8 @@ func TestCoordinatorSelectWorkflowPrintsStepIntents(t *testing.T) {
 
 	want := "workflow small-change selected. Steps and their intents (base each briefing on its intent):\n" +
 		"\n## step implement\nBuild it.\n" +
-		"\n## step proof\nPut the bundle in .lassie/proof/.\n"
+		"\n## step proof\nPut the bundle in .lassie/proof/.\n" +
+		"\n## step test (parallel group verify)\nshell: make test\n"
 	if output != want {
 		t.Errorf("stdout = %q, want %q", output, want)
 	}

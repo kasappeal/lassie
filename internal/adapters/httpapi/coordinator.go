@@ -98,7 +98,7 @@ func (s *Server) handleSelectWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	steps := make([]selectedStep, 0, len(briefing.Steps))
 	for _, step := range briefing.Steps {
-		steps = append(steps, selectedStep{ID: step.ID, Intent: step.Prompt})
+		steps = append(steps, selectedStep{ID: step.ID, Intent: step.Prompt, Group: step.Group})
 	}
 	writeJSON(w, http.StatusOK, selectWorkflowResponse{Status: "selected", Workflow: body.Workflow, Steps: steps})
 }
@@ -112,6 +112,7 @@ type selectWorkflowResponse struct {
 type selectedStep struct {
 	ID     string `json:"id"`
 	Intent string `json:"intent"`
+	Group  string `json:"group,omitempty"`
 }
 
 type startStepRequest struct {

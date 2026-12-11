@@ -259,6 +259,55 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 	})
 
+	t.Run("briefs a parallel group's steps together under the group", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		createdAt := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+		run := domain.TaskRun{
+			ID: "run-1", Task: domain.Task{ID: "task-1", Input: "fix it", CreatedAt: createdAt},
+			Project: "demo", Metadata: map[string]string{}, Status: domain.RunRunning, CreatedAt: createdAt,
+			Workflow: domain.WorkflowSnapshot{Version: 1, Name: "verify", Steps: []domain.WorkflowStep{
+				{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Implement"},
+				{ID: "verify", Type: domain.StepTypeParallel, Steps: []domain.WorkflowStep{
+					{ID: "test", Type: domain.StepTypeCommand, Run: "make test"},
+					{ID: "review", Type: domain.StepTypeAgent, Prompt: "Review"},
+				}},
+				{ID: "summarize", Type: domain.StepTypeAgent, Prompt: "Summarize"},
+			}},
+		}
+		for index, id := range []string{"implement", "test", "review", "summarize"} {
+			run.Steps = append(run.Steps, domain.StepRun{ID: fmt.Sprintf("step-%d", index), RunID: run.ID, StepID: id, Status: domain.StepPending})
+		}
+		if err := store.CreateTaskRun(ctx, run, domain.Event{ID: "event-1", TaskRunID: run.ID, Type: "run_created", CreatedAt: createdAt}); err != nil {
+			t.Fatalf("create run: %v", err)
+		}
+
+		runner := &fakeRunner{responses: append(append([]response{}, coordinatorSessionCanned...), promptResponse("done"))}
+		runner.onCall = func(index int, args []string) {
+			if index == 4 && len(args) > 1 && args[1] == "prompt" {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
+			}
+		}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		if _, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project"); err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+
+		briefing := runner.calls[4].args[3]
+		want := "- implement [pending, attempts 0/1]\n  intent: Implement\n" +
+			"- parallel group verify: start every step below before waiting on any; the group settles when all have settled\n" +
+			"  - test [pending, attempts 0/1]\n    intent: shell: make test\n" +
+			"  - review [pending, attempts 0/1]\n    intent: Review\n" +
+			"- summarize [pending, attempts 0/1]\n  intent: Summarize\n"
+		if !strings.Contains(briefing, want) {
+			t.Errorf("briefing steps missing the grouped layout:\n%s", briefing)
+		}
+	})
+
 	t.Run("returns the settled outcome from the ledger", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))

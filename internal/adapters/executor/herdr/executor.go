@@ -301,8 +301,19 @@ func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string
 		}
 	}
 	text.WriteString("Steps:\n")
+	group := ""
 	for _, step := range briefing.Steps {
-		fmt.Fprintf(&text, "- %s [%s, attempts %d/%d]", step.ID, step.Status, step.Attempts, step.MaxAttempts)
+		// A parallel group's children are listed together under one header,
+		// indented, so the coordinator sees which steps run side by side.
+		indent := ""
+		if step.Group != "" {
+			if step.Group != group {
+				fmt.Fprintf(&text, "- parallel group %s: start every step below before waiting on any; the group settles when all have settled\n", step.Group)
+			}
+			indent = "  "
+		}
+		group = step.Group
+		fmt.Fprintf(&text, "%s- %s [%s, attempts %d/%d]", indent, step.ID, step.Status, step.Attempts, step.MaxAttempts)
 		if step.Summary != "" {
 			fmt.Fprintf(&text, " — %s", step.Summary)
 		}
@@ -311,7 +322,7 @@ func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string
 		}
 		text.WriteString("\n")
 		if step.Prompt != "" {
-			fmt.Fprintf(&text, "  intent: %s\n", step.Prompt)
+			fmt.Fprintf(&text, "%s  intent: %s\n", indent, step.Prompt)
 		}
 	}
 	if len(briefing.Events) > 0 {

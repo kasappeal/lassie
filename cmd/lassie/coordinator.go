@@ -61,6 +61,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 			Steps    []struct {
 				ID     string `json:"id"`
 				Intent string `json:"intent"`
+				Group  string `json:"group"`
 			} `json:"steps"`
 		}
 		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/workflow", body, &selected)
@@ -74,7 +75,11 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		// coordinator reads before briefing each worker.
 		fmt.Printf("workflow %s selected. Steps and their intents (base each briefing on its intent):\n", selected.Workflow)
 		for _, step := range selected.Steps {
-			fmt.Printf("\n## step %s\n%s\n", step.ID, strings.TrimSpace(step.Intent))
+			group := ""
+			if step.Group != "" {
+				group = " (parallel group " + step.Group + ")"
+			}
+			fmt.Printf("\n## step %s%s\n%s\n", step.ID, group, strings.TrimSpace(step.Intent))
 		}
 		return nil
 	case "start-step":
