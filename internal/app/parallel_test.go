@@ -108,6 +108,26 @@ func stepStatuses(run domain.TaskRun) map[string]domain.StepStatus {
 	return statuses
 }
 
+func TestParallelGroupBriefing(t *testing.T) {
+	workflows := parallelWorkflow(1, 1)
+	_, store := newParallelRun(t, workflows, &gatedCommander{})
+
+	briefing, err := app.BuildBriefing(context.Background(), store, workflows, coordinatorConfig(nil), "run-1")
+	if err != nil {
+		t.Fatalf("BuildBriefing(): %v", err)
+	}
+	groups := map[string]string{}
+	for _, step := range briefing.Steps {
+		groups[step.ID] = step.Group
+	}
+	want := map[string]string{"implement": "", "test": "verify", "review": "verify", "summarize": ""}
+	for id, group := range want {
+		if groups[id] != group {
+			t.Errorf("step %s group = %q, want %q", id, groups[id], group)
+		}
+	}
+}
+
 func TestParallelGroupSucceeds(t *testing.T) {
 	ctx := context.Background()
 	gate := make(chan struct{})

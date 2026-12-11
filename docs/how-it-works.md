@@ -41,7 +41,7 @@ The scheduler does not poll. It reacts to a new submission, to a run that settle
 Lassie starts the coordinator session and saves its identifiers before sending anything, so a crash never loses track of it. Then it sends one opening message, the briefing, in three layers:
 
 1. **Protocol**: the exact `lassie coordinator ...` commands for this run, with the run ID already filled in.
-2. **Run facts**: the task, the workflow catalog (or the preselected workflow), every step with its intent and state, and the event history. Everything is in the message; the coordinator does not need to look anything up.
+2. **Run facts**: the task, the workflow catalog (or the preselected workflow), every step with its intent and state (the steps of a parallel group listed together under the group), and the event history. Everything is in the message; the coordinator does not need to look anything up.
 3. **Persona**: Lassie's built-in manager text, or the project's own coordinator from `coordinators:`.
 
 ### 4. Triage

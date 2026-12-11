@@ -81,6 +81,8 @@ type CoordinatorStepBriefing struct {
 	Error       string `json:"error,omitempty"`
 	Summary     string `json:"summary,omitempty"`
 	Prompt      string `json:"prompt,omitempty"`
+	// Group is the id of the parallel group the step belongs to, if any.
+	Group string `json:"group,omitempty"`
 }
 
 // WaitOutcome is the answer to a step wait: the executor-reported state of
@@ -276,6 +278,7 @@ func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows Workf
 			Error:       step.Error,
 			Summary:     step.ResultSummary,
 			Prompt:      definitions[step.StepID],
+			Group:       groupID(run.Workflow, step.StepID),
 		})
 	}
 	for _, name := range triageCatalog(projects, workflows, run.Project) {
@@ -289,6 +292,12 @@ func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows Workf
 		})
 	}
 	return briefing, nil
+}
+
+// groupID returns the id of the parallel group holding stepID, or "".
+func groupID(workflow domain.WorkflowSnapshot, stepID string) string {
+	group, _ := workflow.GroupOf(stepID)
+	return group.ID
 }
 
 // SelectWorkflow performs triage: exactly once per run, only while running,
