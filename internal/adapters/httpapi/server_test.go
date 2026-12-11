@@ -280,6 +280,74 @@ func TestServerRoutes(t *testing.T) {
 		}
 	})
 
+	t.Run("get run exposes parallel group membership per step", func(t *testing.T) {
+		grouped := submittingRun
+		grouped.Status = domain.RunRunning
+		grouped.Workflow = domain.WorkflowSnapshot{
+			Version: 1,
+			Name:    "fanout",
+			Steps: []domain.WorkflowStep{
+				{ID: "plan"},
+				{ID: "fanout", Type: domain.StepTypeParallel, Steps: []domain.WorkflowStep{{ID: "api"}, {ID: "web"}}},
+				{ID: "verify"},
+			},
+		}
+		grouped.Steps = []domain.StepRun{
+			{ID: "step-1", RunID: "run-1", StepID: "plan", Status: domain.StepSucceeded},
+			{ID: "step-2", RunID: "run-1", StepID: "api", Status: domain.StepRunning},
+			{ID: "step-3", RunID: "run-1", StepID: "web", Status: domain.StepRunning},
+			{ID: "step-4", RunID: "run-1", StepID: "verify", Status: domain.StepPending},
+		}
+
+		runs := &fakeRuns{runs: map[string]domain.TaskRun{"run-1": grouped}}
+		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
+
+		recorder := httptest.NewRecorder()
+		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/runs/run-1", nil))
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+		}
+		var response struct {
+			Steps []map[string]any `json:"steps"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		wantGroups := map[string]any{"plan": nil, "api": "fanout", "web": "fanout", "verify": nil}
+		if len(response.Steps) != len(wantGroups) {
+			t.Fatalf("steps = %v, want %d steps", response.Steps, len(wantGroups))
+		}
+		for _, step := range response.Steps {
+			stepID, _ := step["step_id"].(string)
+			group, present := step["group"]
+			want, known := wantGroups[stepID]
+			if !known {
+				t.Errorf("unexpected step %q in response", stepID)
+				continue
+			}
+			if want == nil {
+				if present {
+					t.Errorf("step %q group = %v, want the field omitted outside a group", stepID, group)
+				}
+				continue
+			}
+			if !present || group != want {
+				t.Errorf("step %q group = %v (present %t), want %q", stepID, group, present, want)
+			}
+		}
+
+		// A run without a workflow snapshot has no groups to report.
+		plain := submittingRun
+		plain.Steps = []domain.StepRun{{ID: "step-1", RunID: "run-1", StepID: "implement", Status: domain.StepRunning}}
+		runs.runs["run-1"] = plain
+		recorder = httptest.NewRecorder()
+		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/runs/run-1", nil))
+		if strings.Contains(recorder.Body.String(), `"group"`) {
+			t.Errorf("body = %s, want no group field for a run without a workflow", recorder.Body.String())
+		}
+	})
+
 	t.Run("get run reports missing runs", func(t *testing.T) {
 		runs := &fakeRuns{err: fmt.Errorf("%w: missing", app.ErrTaskRunNotFound)}
 		server := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
@@ -1144,6 +1212,11 @@ assert(messageSubmitCount === 2 && disabledMessageCmdEnter.defaultPrevented, "di
 				"renderDrawerTopBadgesHTML",
 				"renderTaskPromptHTML",
 				"computeStepDurations",
+				"dagNodeHTML",
+				"dagArrowHTML",
+				"dagUnits",
+				"dagUnitStatus",
+				"dagUnitHTML",
 				"renderDAGRowHTML",
 				"renderSelectedStepDetailHTML",
 				"findLatestNeedsUserEvent",
@@ -2070,6 +2143,11 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
 				"renderDrawerTopBadgesHTML",
 				"renderTaskPromptHTML",
 				"computeStepDurations",
+				"dagNodeHTML",
+				"dagArrowHTML",
+				"dagUnits",
+				"dagUnitStatus",
+				"dagUnitHTML",
 				"renderDAGRowHTML",
 				"renderSelectedStepDetailHTML",
 				"toggleSelectedStep",
@@ -4336,6 +4414,118 @@ func TestUIServesBrandMark(t *testing.T) {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body is missing %q", want)
 			}
+		}
+	})
+}
+
+func TestUIDAGRendersParallelBranches(t *testing.T) {
+	server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{}, nil, nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	body := recorder.Body.String()
+
+	t.Run("css adds the branch container without touching row scrolling", func(t *testing.T) {
+		for _, want := range []string{
+			".dag-branch {",
+			"flex: 0 0 185px;",
+			"flex-direction: column;",
+			".dag-branch .dag-node {",
+			".dag-branch-head {",
+			"overflow-x: auto;",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("expected CSS %q in ui.html", want)
+			}
+		}
+	})
+
+	t.Run("group children stack in one branch while groupless runs keep the flat row", func(t *testing.T) {
+		nodePath, err := exec.LookPath("node")
+		if err != nil {
+			t.Skip("node not found in PATH; skipping JS execution check")
+		}
+
+		var fnSources []string
+		for _, fnName := range []string{
+			"escapeHTML",
+			"formatDuration",
+			"stateIconSVG",
+			"computeStepDurations",
+			"dagNodeHTML",
+			"dagArrowHTML",
+			"dagUnits",
+			"dagUnitStatus",
+			"dagUnitHTML",
+			"renderDAGRowHTML",
+		} {
+			src, err := extractJSFunction(body, fnName)
+			if err != nil {
+				t.Fatalf("extract %s: %v", fnName, err)
+			}
+			fnSources = append(fnSources, src)
+		}
+
+		script := strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+const state = { selectedStepByRun: {}, eventsByRun: {} };
+
+// Groupless run: node, arrow, node -- no branch container.
+const flat = renderDAGRowHTML({ id: "run-flat", status: "succeeded", steps: [
+  { step_id: "plan", status: "succeeded" },
+  { step_id: "implement", status: "succeeded" }
+] });
+assert(!flat.includes("dag-branch"), "groupless run must not render a branch container: " + flat);
+assert((flat.match(/class="dag-arrow done"/g) || []).length === 1,
+  "groupless run keeps one arrow between its steps: " + flat);
+assert(flat.indexOf('data-step-id="plan"') < flat.indexOf('class="dag-arrow') &&
+  flat.indexOf('class="dag-arrow') < flat.indexOf('data-step-id="implement"'),
+  "groupless run keeps node, arrow, node order: " + flat);
+
+// Parallel group: one branch container holding both children, one arrow each side.
+const parallel = renderDAGRowHTML({ id: "run-par", status: "running", steps: [
+  { step_id: "plan", status: "succeeded" },
+  { step_id: "api", status: "succeeded", group: "fanout" },
+  { step_id: "web", status: "running", group: "fanout" },
+  { step_id: "verify", status: "pending" }
+] });
+assert((parallel.match(/class="dag-branch"/g) || []).length === 1,
+  "one branch container for one parallel group: " + parallel);
+assert(parallel.includes('<div class="dag-branch" data-group="fanout">'),
+  "branch container carries the group id: " + parallel);
+assert(parallel.includes('<span class="dag-step-id" title="fanout">fanout</span>'),
+  "branch is labelled with the group id: " + parallel);
+
+const apiIdx = parallel.indexOf('data-step-id="api"');
+const webIdx = parallel.indexOf('data-step-id="web"');
+const verifyIdx = parallel.indexOf('data-step-id="verify"');
+assert(apiIdx > 0 && apiIdx < webIdx && webIdx < verifyIdx,
+  "group children stay together and before the next step: " + parallel);
+assert(!parallel.slice(apiIdx, webIdx).includes("dag-arrow"),
+  "children inside a branch are not chained by arrows: " + parallel);
+assert(parallel.slice(webIdx, verifyIdx).includes("dag-arrow"),
+  "the branch is followed by an arrow to the next step: " + parallel);
+assert((parallel.match(/class="dag-arrow /g) || []).length === 2,
+  "one arrow before and one after the branch: " + parallel);
+assert(parallel.includes('class="dag-arrow done"') && parallel.includes('class="dag-arrow active"'),
+  "branch arrows use the aggregated child status (done before, active after): " + parallel);
+
+// All children succeeded: the branch behaves as a done pseudo-node.
+const allDone = renderDAGRowHTML({ id: "run-done", status: "succeeded", steps: [
+  { step_id: "api", status: "succeeded", group: "g" },
+  { step_id: "web", status: "succeeded", group: "g" },
+  { step_id: "verify", status: "pending" }
+] });
+assert(allDone.includes('class="dag-arrow done"'),
+  "all-succeeded branch colours its trailing arrow done: " + allDone);
+`
+		cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("DAG parallel branch JS check failed: %v\n%s", err, string(out))
 		}
 	})
 }
