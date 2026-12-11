@@ -2210,6 +2210,7 @@ main {
         <span class="chip">${escapeHTML(run.project)}</span>
         ${workflowBadgeHTML(run.workflow)}
         ${slugBadgeHTML(run.task)}
+        ${run.source ? `<span class="chip mono" title="Source: ${escapeHTML(run.source)}">${escapeHTML(run.source)}</span>` : ""}
         <span id="drawer-run-id" class="cid" data-copy="${escapeHTML(run.id)}" data-copy-label="ID" title="Click to copy ID: ${escapeHTML(run.id)}">${escapeHTML(shortUuid)}</span>
         <span id="drawer-status-badge">${statusBadgeHTML(run.status)}</span>
       </div>

@@ -252,6 +252,7 @@ type runEntry struct {
 	Project    string            `json:"project"`
 	Workflow   string            `json:"workflow"`
 	BaseCommit string            `json:"base_commit"`
+	Source     string            `json:"source"`
 	Metadata   map[string]string `json:"metadata"`
 	Warnings   []string          `json:"warnings"`
 	Task       struct {
@@ -340,13 +341,14 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	workflowName := flags.String("workflow", "", "preselect this workflow: the run is still coordinated; the coordinator skips triage")
 	flags.StringVar(workflowName, "w", "", "preselect this workflow: the run is still coordinated; the coordinator skips triage")
 	title := flags.String("title", "", "concise task title (defaults to a title derived from the task input)")
+	source := flags.String("source", "", "opaque run source stored with the run (defaults to the source of the run in $LASSIE_RUN_ID)")
 	asJSON := flags.Bool("json", false, "print the raw API response")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	rest := flags.Args()
 	if len(rest) < 1 {
-		return fmt.Errorf("usage: lassie run [-w <workflow>] [--title <title>] <task input...>")
+		return fmt.Errorf("usage: lassie run [-w <workflow>] [--title <title>] [--source <source>] <task input...>")
 	}
 	input := strings.Join(rest, " ")
 
@@ -379,6 +381,13 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	if *title != "" {
 		body["title"] = *title
 	}
+	runSource, err := resolveRunSource(paths, flags, *source)
+	if err != nil {
+		return err
+	}
+	if runSource != "" {
+		body["source"] = runSource
+	}
 
 	var run runEntry
 	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs", body, &run)
@@ -396,6 +405,31 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	}
 	fmt.Printf("submitted run %s (status %s, project %s)\n", run.ID, run.Status, run.Project)
 	return nil
+}
+
+// resolveRunSource returns the --source value when it was given (even empty).
+// Otherwise, inside a coordinator session ($LASSIE_RUN_ID set), a new run
+// inherits the source of that run, so follow-up work reports to the same
+// place. The API itself knows nothing about parent runs.
+func resolveRunSource(paths runtimePaths, flags *flag.FlagSet, source string) (string, error) {
+	given := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "source" {
+			given = true
+		}
+	})
+	if given {
+		return source, nil
+	}
+	parentID := os.Getenv("LASSIE_RUN_ID")
+	if parentID == "" {
+		return "", nil
+	}
+	parent, err := fetchRun(paths, parentID)
+	if err != nil {
+		return "", fmt.Errorf("inherit source from run %s ($LASSIE_RUN_ID): %w", parentID, err)
+	}
+	return parent.Source, nil
 }
 
 func runEventsCommand(paths runtimePaths, args []string) error {
