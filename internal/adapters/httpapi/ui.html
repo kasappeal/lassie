@@ -805,6 +805,13 @@ main {
   align-items: center;
   justify-content: space-between;
 }
+.pipeline-total {
+  margin-left: 8px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--faint);
+}
 .task-box {
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -2089,8 +2096,6 @@ main {
   function formatDuration(ms) {
     if (!(ms >= 1000)) return "0s";
     const units = [
-      ["y", 365 * 24 * 3600],
-      ["m", 30 * 24 * 3600],
       ["d", 24 * 3600],
       ["h", 3600],
       ["m", 60],
@@ -2829,17 +2834,16 @@ main {
     if (!isNaN(createdMs)) {
       if (runIsFinal) {
         const endMs = isNaN(completedMs) ? Date.now() : completedMs;
-        totalHTML = `<span class="chip" id="pipeline-total">total ${formatDuration(endMs - createdMs)}</span>`;
+        totalHTML = `<span class="pipeline-total" id="pipeline-total">total ${formatDuration(endMs - createdMs)}</span>`;
       } else {
-        totalHTML = `<span class="chip" id="pipeline-total" data-live-duration="total">total ${formatDuration(Date.now() - createdMs)}</span>`;
+        totalHTML = `<span class="pipeline-total" id="pipeline-total" data-live-duration="total">total ${formatDuration(Date.now() - createdMs)}</span>`;
       }
     }
     const pipelineHTML = `
       <section>
         <div class="section-title">
-          <span>Step Pipeline Graph</span>
+          <span>Step Pipeline Graph${totalHTML}</span>
           <span class="chip">${steps.length} step${steps.length === 1 ? "" : "s"}</span>
-          ${totalHTML}
         </div>
         ${renderDAGRowHTML(run)}
         ${renderSelectedStepDetailHTML(run)}
