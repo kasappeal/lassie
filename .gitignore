@@ -1,0 +1,3 @@
+# Lassie run artifacts (spec, tasks, proof bundle, PR bodies), created inside the
+# run worktree. Proof media is uploaded to the PR body, never committed.
+.lassie/
