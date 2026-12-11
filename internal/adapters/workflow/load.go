@@ -11,17 +11,18 @@ import (
 )
 
 type fileStep struct {
-	ID          string `yaml:"id"`
-	Type        string `yaml:"type"`
-	Harness     string `yaml:"harness"`
-	Model       string `yaml:"model"`
-	Thinking    string `yaml:"thinking"`
-	Prompt      string `yaml:"prompt"`
-	PromptFile  string `yaml:"prompt_file"`
-	Title       string `yaml:"title"`
-	Message     string `yaml:"message"`
-	Run         string `yaml:"run"`
-	MaxAttempts *int   `yaml:"max_attempts"`
+	ID          string     `yaml:"id"`
+	Type        string     `yaml:"type"`
+	Harness     string     `yaml:"harness"`
+	Model       string     `yaml:"model"`
+	Thinking    string     `yaml:"thinking"`
+	Prompt      string     `yaml:"prompt"`
+	PromptFile  string     `yaml:"prompt_file"`
+	Title       string     `yaml:"title"`
+	Message     string     `yaml:"message"`
+	Run         string     `yaml:"run"`
+	MaxAttempts *int       `yaml:"max_attempts"`
+	Steps       []fileStep `yaml:"steps"`
 }
 
 type fileWorkflow struct {
@@ -32,21 +33,43 @@ type fileWorkflow struct {
 }
 
 func (raw fileWorkflow) domainWorkflow() (domain.Workflow, error) {
-	workflow := domain.Workflow{
+	steps, err := domainSteps(raw.Steps)
+	if err != nil {
+		return domain.Workflow{}, err
+	}
+	return domain.Workflow{
 		Version:     raw.Version,
 		Name:        raw.Name,
 		Description: raw.Description,
-		Steps:       make([]domain.WorkflowStep, 0, len(raw.Steps)),
-	}
-	for _, step := range raw.Steps {
+		Steps:       steps,
+	}, nil
+}
+
+func domainSteps(raw []fileStep) ([]domain.WorkflowStep, error) {
+	steps := make([]domain.WorkflowStep, 0, len(raw))
+	for _, step := range raw {
 		maxAttempts := domain.DefaultMaxStepAttempts
+		if domain.StepType(step.Type) == domain.StepTypeParallel {
+			// A group has no retry budget of its own; its children do.
+			maxAttempts = 0
+			if step.MaxAttempts != nil {
+				return nil, fmt.Errorf("step %q: max_attempts belongs on the group's children, not on the group", step.ID)
+			}
+		}
 		if step.MaxAttempts != nil {
 			if *step.MaxAttempts < 1 {
-				return domain.Workflow{}, fmt.Errorf("step %q: max_attempts must be at least 1, got %d", step.ID, *step.MaxAttempts)
+				return nil, fmt.Errorf("step %q: max_attempts must be at least 1, got %d", step.ID, *step.MaxAttempts)
 			}
 			maxAttempts = *step.MaxAttempts
 		}
-		workflow.Steps = append(workflow.Steps, domain.WorkflowStep{
+		var children []domain.WorkflowStep
+		if step.Steps != nil {
+			var err error
+			if children, err = domainSteps(step.Steps); err != nil {
+				return nil, fmt.Errorf("step %q: %w", step.ID, err)
+			}
+		}
+		steps = append(steps, domain.WorkflowStep{
 			ID:          step.ID,
 			Type:        domain.StepType(step.Type),
 			Harness:     step.Harness,
@@ -58,9 +81,10 @@ func (raw fileWorkflow) domainWorkflow() (domain.Workflow, error) {
 			Message:     step.Message,
 			Run:         step.Run,
 			MaxAttempts: maxAttempts,
+			Steps:       children,
 		})
 	}
-	return workflow, nil
+	return steps, nil
 }
 
 // Load reads and validates a workflow from path.
@@ -96,21 +120,32 @@ func Snapshot(path string) (domain.WorkflowSnapshot, error) {
 		return domain.WorkflowSnapshot{}, err
 	}
 
-	for position, step := range workflow.Steps {
-		if step.PromptFile == "" {
-			continue
-		}
-		promptPath := filepath.Join(filepath.Dir(path), step.PromptFile)
-		content, err := os.ReadFile(promptPath)
-		if err != nil {
-			return domain.WorkflowSnapshot{}, fmt.Errorf("read prompt for step %q: %w", step.ID, err)
-		}
-		workflow.Steps[position].Prompt = string(content)
-		workflow.Steps[position].PromptFile = ""
+	if err := resolvePromptFiles(filepath.Dir(path), workflow.Steps); err != nil {
+		return domain.WorkflowSnapshot{}, err
 	}
 
 	if err := workflow.Validate(); err != nil {
 		return domain.WorkflowSnapshot{}, fmt.Errorf("validate resolved workflow %q: %w", path, err)
 	}
 	return workflow.Snapshot(), nil
+}
+
+// resolvePromptFiles replaces each prompt_file, including those of parallel
+// group children, with the file's content.
+func resolvePromptFiles(dir string, steps []domain.WorkflowStep) error {
+	for position, step := range steps {
+		if err := resolvePromptFiles(dir, step.Steps); err != nil {
+			return err
+		}
+		if step.PromptFile == "" {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(dir, step.PromptFile))
+		if err != nil {
+			return fmt.Errorf("read prompt for step %q: %w", step.ID, err)
+		}
+		steps[position].Prompt = string(content)
+		steps[position].PromptFile = ""
+	}
+	return nil
 }

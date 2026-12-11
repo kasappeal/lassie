@@ -67,12 +67,28 @@ For each step, in order, the coordinator runs:
 
 **Command steps** (a shell command in the workflow, such as `make test`) skip the worker and the judgment. `start-step` runs the command in a visible terminal and the exit code settles the step: `0` succeeds, anything else fails.
 
+#### Parallel groups
+
+A [parallel group](configuration.md#parallel-groups) is a set of steps meant to run at the same time. The coordinator starts every child with `start-step` before it waits on any of them:
+
+- An **agent child** starts its worker and returns at once, as usual.
+- A **command child** also returns at once: the command runs on in the background and Lassie settles it from the exit code. `wait-step` on it blocks until the command finishes and prints `succeeded` or `failed`.
+
+The coordinator then waits on and reports each agent child. The group settles when its last child settles:
+
+- every child succeeded: the plan moves on to the step after the group;
+- any child failed: the group fails. A failed child does not stop its siblings or the run by itself; Lassie waits for all of them first.
+
+A failed group fails the run unless the coordinator rewinds. The rewind goes on the report that settles the group's last child (`report-step --status failed --rewind-to <target>`); an earlier report in the group that asks for a rewind is refused. The target is the group itself (every child runs again) or an earlier step, never a single child. When a command child settles the group last, there is no report to rewind on, so the coordinator should report a failed agent child after the command children have finished.
+
+Lassie applies every change to a run under a per-run lock, on the latest state, so children settling at the same moment never overwrite each other.
+
 ### 6. When a step fails
 
 The coordinator has three options:
 
 - **Fail the run**: `report-step --status failed`.
-- **Rewind**: `report-step --status failed --rewind-to <step>` sends the plan back to an earlier step (or the same one) to try again. Each step has `max_attempts`. When a rewind reaches that limit, Lassie stops retrying and the run waits for you instead.
+- **Rewind**: `report-step --status failed --rewind-to <step>` sends the plan back to an earlier step (or the same one) to try again. Each step has `max_attempts`. When a rewind reaches that limit, Lassie stops retrying and the run waits for you instead. A rewind to a parallel group checks each child's own `max_attempts`.
 - **Ask you**: `request-user --question "..."` moves the run to `waiting_for_user`. You answer with `lassie answer <run> "..."` or from the Web UI, and the coordinator gets your answer as a new message and continues.
 
 ### 7. The run settles

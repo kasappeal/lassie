@@ -94,6 +94,7 @@ lassie answer <run-id> "Keep the old API, add a new endpoint"` "sh" "" }}</div>
       <h2>Plans you write in YAML</h2>
       <p>A workflow is an ordered list of steps. Its description tells the coordinator when to pick it.</p>
       <p>Steps are agent work or plain shell commands, and each agent step can choose its own model and thinking level.</p>
+      <p>Put steps in a <a href="{{ $config.RelPermalink }}#parallel-groups">parallel group</a> to run them at the same time, like tests and a review after a fix.</p>
       <a class="lp-link" href="{{ $config.RelPermalink }}#workflow-files">Workflow reference
         {{- partial "utils/icon.html" (dict "name" "arrow-right" "attributes" `height="16" aria-hidden="true"`) -}}
       </a>

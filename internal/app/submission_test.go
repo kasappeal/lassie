@@ -207,6 +207,30 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		}
 	})
 
+	t.Run("plans one step per parallel group child", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		parallel := fakeWorkflows{"verify": domain.WorkflowSnapshot{
+			Version: 1,
+			Name:    "verify",
+			Steps: []domain.WorkflowStep{{ID: "checks", Type: domain.StepTypeParallel, Steps: []domain.WorkflowStep{
+				{ID: "test", Type: domain.StepTypeCommand, Run: "make test"},
+				{ID: "lint", Type: domain.StepTypeCommand, Run: "make lint"},
+			}}},
+		}}
+		submitter := app.NewRunSubmitter(store, &fakeGit{}, parallel, projectConfig("lassie", domain.WorktreeNever),
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "step-2", "event-1"))
+
+		submission, err := submitter.Submit(ctx, "lassie", "verify", input)
+		if err != nil {
+			t.Fatalf("Submit() unexpected error: %v", err)
+		}
+		steps := submission.Run.Steps
+		if len(steps) != 2 || steps[0].StepID != "test" || steps[1].StepID != "lint" {
+			t.Errorf("steps = %+v, want the group's children test and lint", steps)
+		}
+	})
+
 	t.Run("submits prompt-only runs without a workflow", func(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)

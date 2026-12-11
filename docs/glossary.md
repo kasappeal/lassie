@@ -32,6 +32,8 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Step** — one unit of a workflow. `agent` steps are done by a coding agent (judged by the coordinator); `command` steps are deterministic shell commands run by Lassie itself in a visible terminal, settled by their exit code; `approval` steps are declared but not yet executed.
 
+**Parallel group** — a `type: parallel` step that holds two or more agent or command steps (its **children**) meant to run at the same time. The group succeeds when all its children succeed; it has no prompt or summary of its own, and each child keeps its own `max_attempts`. A failed child fails the group only once all its siblings have settled.
+
 **Task** — the text the developer submits with `lassie run` (`task.input`, rendered into step prompts as `{{ task.input }}`), paired with a concise human-readable **title** (`task.title`, up to 60 characters) and a lowercase kebab-case **slug** (`task.slug`, up to 40 characters). Lassie derives the initial title and slug deterministically from the task input (unless `--title` is passed on submission), and the coordinator can refine both during workflow triage.
 
 **Run** — one execution of a task through a workflow: the primary object with an ID (addressable in the CLI and API by exact ID, task slug, or a unique ID prefix of at least 6 characters), states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history. Settled runs (`succeeded`, `failed`, `cancelled`) and their worktrees, artifacts, and workspaces can be removed with `lassie delete`.
@@ -52,9 +54,9 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Triage** — the coordinator's choice of workflow (and optionally a concise 3–7 word task title and derived slug), recorded as a `workflow_selected` event with its reason, title, and slug. Allowed once, only within the project's allowlist, only for workflows that have a description.
 
-**Rewind** — moving a coordinated run back to an earlier step (or the current step) when a step report fails (`--status failed --rewind-to <step>`). Lassie resets the target step and every step through the failed step back to `pending`, increments each rewound step's attempt counter, and records a `step_rewound` event.
+**Rewind** — moving a coordinated run back to an earlier step (or the current step) when a step report fails (`--status failed --rewind-to <step>`). Lassie resets the target step and every step through the failed step back to `pending`, increments each rewound step's attempt counter, and records a `step_rewound` event. The target may be a parallel group (all its children run again) but not a single child; inside a group, only the report of the last open child may rewind, and the rewind resets the whole group.
 
-**`max_attempts` (circuit breaker)** — the deterministic retry ceiling on a workflow step (defaults to `1`). When a rewind increments the target step's `attempts` to at least `max_attempts`, Lassie trips the circuit breaker: instead of rewinding blindly or failing the run, it moves the run to `waiting_for_user` (`door: "max_retries"`) with the steps reset to `pending` at the target step so the coordinator can resume after the user answers.
+**`max_attempts` (circuit breaker)** — the deterministic retry ceiling on a workflow step (defaults to `1`). When a rewind increments the target step's `attempts` to at least `max_attempts` (for a parallel group target: any child's own `attempts` to its own `max_attempts`), Lassie trips the circuit breaker: instead of rewinding blindly or failing the run, it moves the run to `waiting_for_user` (`door: "max_retries"`) with the steps reset to `pending` at the target step so the coordinator can resume after the user answers.
 
 **Handoff** — what happens when a coordinator dies or stops early: a fresh coordinator is spawned and briefed from the event history ("your predecessor ended; continue where it says"). After `max_deaths` consecutive failures the run waits for the user.
 

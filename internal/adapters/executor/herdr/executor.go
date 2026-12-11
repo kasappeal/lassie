@@ -80,7 +80,7 @@ func (e Executor) Execute(ctx context.Context, run domain.TaskRun, runDir string
 }
 
 func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.WorkflowStep {
-	for _, definition := range run.Workflow.Steps {
+	for _, definition := range run.Workflow.RunSteps() {
 		if definition.ID == stepID {
 			return definition
 		}
