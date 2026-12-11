@@ -1004,6 +1004,10 @@ main {
 }
 
 /* Drawer Step Pipeline */
+.dag-step-time {
+  font: 11px var(--mono);
+  color: var(--muted);
+}
 .drawer-steps {
   display: flex;
   flex-direction: column;
@@ -2107,6 +2111,48 @@ main {
     return escapeHTML(d.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC"));
   }
 
+  function formatDuration(ms) {
+    if (!(ms >= 1000)) return "0s";
+    const units = [
+      ["y", 365 * 24 * 3600],
+      ["m", 30 * 24 * 3600],
+      ["d", 24 * 3600],
+      ["h", 3600],
+      ["m", 60],
+      ["s", 1],
+    ];
+    let rem = Math.floor(ms / 1000);
+    const parts = [];
+    units.forEach(([suffix, size]) => {
+      const value = Math.floor(rem / size);
+      rem -= value * size;
+      if (value > 0) parts.push(value + suffix);
+    });
+    return parts.length ? parts.join(" ") : "0s";
+  }
+
+  function computeStepDurations(events, nowMs) {
+    const acc = {};
+    (events || []).forEach(ev => {
+      if (!ev || !ev.data) return;
+      const stepId = ev.data.step;
+      const t = ev.created_at ? new Date(ev.created_at).getTime() : NaN;
+      if (!stepId || isNaN(t)) return;
+      const entry = acc[stepId] || (acc[stepId] = { closedMs: 0, openStart: null });
+      if (ev.type === "step_started") {
+        entry.openStart = t;
+      } else if (ev.type === "step_reported" && entry.openStart !== null) {
+        entry.closedMs += Math.max(0, t - entry.openStart);
+        entry.openStart = null;
+      }
+    });
+    Object.keys(acc).forEach(stepId => {
+      const entry = acc[stepId];
+      entry.totalMs = entry.closedMs + (entry.openStart !== null ? Math.max(0, nowMs - entry.openStart) : 0);
+    });
+    return acc;
+  }
+
   function stateIconSVG(status) {
     switch (status) {
       case "waiting_for_user":
@@ -2569,12 +2615,20 @@ main {
     }
 
     const selectedStepId = (state.selectedStepByRun && state.selectedStepByRun[run.id]) || null;
+    const stepDurations = computeStepDurations(state.eventsByRun[run.id] || [], Date.now());
     const parts = [];
     steps.forEach((st, idx) => {
       const s = st.status || "pending";
       const isSelected = selectedStepId === st.step_id;
       const attemptHTML = st.attempts && st.attempts > 0
         ? `<span class="attempt-badge">attempt ${escapeHTML(st.attempts)}</span>`
+        : "";
+      const duration = stepDurations[st.step_id];
+      const liveAttr = duration && duration.openStart !== null
+        ? ` data-live-duration="step:${escapeHTML(st.step_id)}"`
+        : "";
+      const timeHTML = duration
+        ? `<span class="dag-step-time" title="time spent on this step"${liveAttr}>${formatDuration(duration.totalMs)}</span>`
         : "";
       parts.push(`
         <div class="dag-node s-${escapeHTML(s)}${isSelected ? " selected" : ""}" role="button" tabindex="0" aria-pressed="${isSelected ? "true" : "false"}" data-step-id="${escapeHTML(st.step_id)}">
@@ -2583,6 +2637,7 @@ main {
             ${attemptHTML}
             ${stateIconSVG(s)}
           </div>
+          ${timeHTML}
         </div>
       `);
       if (idx < steps.length - 1) {
@@ -2830,11 +2885,24 @@ main {
 
     // 3. Visual Step Pipeline Graph + on-demand step detail card
     const steps = run.steps || [];
+    const createdMs = run.created_at ? new Date(run.created_at).getTime() : NaN;
+    const completedMs = run.completed_at ? new Date(run.completed_at).getTime() : NaN;
+    const runIsFinal = run.status === "succeeded" || run.status === "failed" || run.status === "cancelled";
+    let totalHTML = "";
+    if (!isNaN(createdMs)) {
+      if (runIsFinal) {
+        const endMs = isNaN(completedMs) ? Date.now() : completedMs;
+        totalHTML = `<span class="chip" id="pipeline-total">total ${formatDuration(endMs - createdMs)}</span>`;
+      } else {
+        totalHTML = `<span class="chip" id="pipeline-total" data-live-duration="total">total ${formatDuration(Date.now() - createdMs)}</span>`;
+      }
+    }
     const pipelineHTML = `
       <section>
         <div class="section-title">
           <span>Step Pipeline Graph</span>
           <span class="chip">${steps.length} step${steps.length === 1 ? "" : "s"}</span>
+          ${totalHTML}
         </div>
         ${renderDAGRowHTML(run)}
         ${renderSelectedStepDetailHTML(run)}
@@ -3955,11 +4023,36 @@ main {
   }
   document.addEventListener("keydown", handleBoardKeydown);
 
+  // Rewrite live duration text in place (no re-render, no scroll/focus churn)
+  function updatePipelineDurations() {
+    const drawerEl = document.getElementById("drawer");
+    if (!drawerEl || drawerEl.hidden) return;
+    const run = state.runs.find(r => r.id === state.selectedRunId);
+    if (!run) return;
+    const liveEls = document.querySelectorAll("#drawer-body [data-live-duration]");
+    if (liveEls.length === 0) return;
+    const now = Date.now();
+    const createdMs = run.created_at ? new Date(run.created_at).getTime() : NaN;
+    let stepDurations = null;
+    liveEls.forEach(el => {
+      const key = el.dataset.liveDuration || "";
+      if (key === "total") {
+        if (!isNaN(createdMs)) el.textContent = `total ${formatDuration(now - createdMs)}`;
+        return;
+      }
+      if (!key.startsWith("step:")) return;
+      if (!stepDurations) stepDurations = computeStepDurations(state.eventsByRun[run.id] || [], now);
+      const duration = stepDurations[key.slice(5)];
+      if (duration) el.textContent = formatDuration(duration.totalMs);
+    });
+  }
+
   // Start initial fetch + 2-second polling loop
   applyTheme(state.theme);
   updateDesktopNotifButton();
   pollAll();
   setInterval(pollAll, 2000);
+  setInterval(updatePipelineDurations, 1000);
 })();
 </script>
 </body>
