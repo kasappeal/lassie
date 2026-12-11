@@ -160,6 +160,67 @@ func TestSaveTaskRunUpdatesMetadata(t *testing.T) {
 	}
 }
 
+func TestSaveTaskRunReplacesStepsOnReselection(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
+	if err != nil {
+		t.Fatalf("Open() unexpected error: %v", err)
+	}
+	defer store.Close()
+
+	run := newTestTaskRun("run-1")
+	run.Status = domain.RunRunning
+	run.Steps = []domain.StepRun{
+		{ID: "step-a", RunID: run.ID, StepID: "first", Status: domain.StepSucceeded},
+		{ID: "step-b", RunID: run.ID, StepID: "second", Status: domain.StepFailed, Error: "boom"},
+	}
+	if err := store.CreateTaskRun(ctx, run, newTestEvent("event-1", run.ID, "run_created", run.CreatedAt)); err != nil {
+		t.Fatalf("CreateTaskRun() unexpected error: %v", err)
+	}
+	if err := store.SaveTaskRun(ctx, run, newTestEvent("event-2", run.ID, "step_failed", run.CreatedAt.Add(time.Minute))); err != nil {
+		t.Fatalf("SaveTaskRun(first plan) unexpected error: %v", err)
+	}
+
+	run.Steps = []domain.StepRun{
+		{ID: "step-a2", RunID: run.ID, StepID: "first", Status: domain.StepPending},
+		{ID: "step-b2", RunID: run.ID, StepID: "second", Status: domain.StepPending},
+	}
+	if err := store.SaveTaskRun(ctx, run, newTestEvent("event-3", run.ID, "workflow_selected", run.CreatedAt.Add(2*time.Minute))); err != nil {
+		t.Fatalf("SaveTaskRun(second plan) unexpected error: %v", err)
+	}
+
+	stored, err := store.GetTaskRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetTaskRun() unexpected error: %v", err)
+	}
+	if len(stored.Steps) != len(run.Steps) {
+		t.Fatalf("stored steps = %+v, want exactly %+v", stored.Steps, run.Steps)
+	}
+	for position, step := range run.Steps {
+		if stored.Steps[position] != step {
+			t.Errorf("stored step %d = %+v, want %+v", position, stored.Steps[position], step)
+		}
+	}
+
+	var oldRows int
+	if err := store.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM step_runs WHERE id IN ('step-a', 'step-b')",
+	).Scan(&oldRows); err != nil {
+		t.Fatalf("count old step rows: %v", err)
+	}
+	if oldRows != 0 {
+		t.Errorf("old step rows = %d, want 0", oldRows)
+	}
+
+	events, err := store.TaskRunEvents(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("TaskRunEvents() unexpected error: %v", err)
+	}
+	if len(events) != 3 {
+		t.Errorf("events = %v, want the full history of 3 events kept", events)
+	}
+}
+
 func TestGetTaskRunNotFound(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))

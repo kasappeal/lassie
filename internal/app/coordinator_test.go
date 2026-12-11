@@ -475,6 +475,49 @@ func TestCoordinatorStartStep(t *testing.T) {
 		}
 	})
 
+	t.Run("starts the first step after the workflow is selected again", func(t *testing.T) {
+		dir := t.TempDir()
+		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"two-step"}), spawner, &fakeMessenger{})
+		storeRunningRun(t, store, domain.RunRunning)
+		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
+			t.Fatalf("SelectWorkflow(): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "first", "First briefing"); err != nil {
+			t.Fatalf("StartStep(): %v", err)
+		}
+		if err := svc.ReportStep(ctx, "run-1", "first", "succeeded", "done first", ""); err != nil {
+			t.Fatalf("ReportStep(): %v", err)
+		}
+
+		// No coordinator path clears a selection yet, so the replacement is
+		// simulated in the store: the selection is cleared and the settled
+		// step rows stay behind.
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		run.Workflow = domain.WorkflowSnapshot{}
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "event-replaced", TaskRunID: run.ID, Type: "workflow_replaced"}); err != nil {
+			t.Fatalf("SaveTaskRun(): %v", err)
+		}
+
+		if err := svc.SelectWorkflow(ctx, "run-1", "two-step", ""); err != nil {
+			t.Fatalf("SelectWorkflow(again): %v", err)
+		}
+		if _, err := svc.StartStep(ctx, "run-1", "first", "First briefing"); err != nil {
+			t.Fatalf("StartStep(after reselection): %v", err)
+		}
+
+		run, err = store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if len(run.Steps) != 2 || run.Steps[0].Status != domain.StepRunning || run.Steps[1].Status != domain.StepPending {
+			t.Errorf("steps = %+v, want only the new plan with first running", run.Steps)
+		}
+	})
+
 	t.Run("fails the run when the spawner errors", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{err: errors.New("herdr exploded")}

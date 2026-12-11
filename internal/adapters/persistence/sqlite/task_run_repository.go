@@ -326,9 +326,20 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 		return fmt.Errorf("update task title and slug: %w", err)
 	}
 
-	// Workflow selection can replace the whole plan, so unknown step rows
-	// are inserted rather than skipped: saving must produce exactly the run
-	// that was passed in.
+	// Workflow selection can replace the whole plan, so step rows missing
+	// from run.Steps are deleted and unknown ones are inserted rather than
+	// skipped: saving must produce exactly the run that was passed in.
+	keep := make([]string, len(run.Steps))
+	args := []any{run.ID}
+	for position, step := range run.Steps {
+		keep[position] = "?"
+		args = append(args, step.ID)
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"DELETE FROM step_runs WHERE task_run_id = ? AND id NOT IN (%s)", strings.Join(keep, ", "),
+	), args...); err != nil {
+		return fmt.Errorf("delete replaced step runs: %w", err)
+	}
 	for position, step := range run.Steps {
 		result, err := tx.ExecContext(ctx, `UPDATE step_runs
 			SET status = ?, attempts = ?, result_summary = ?, error = ? WHERE id = ? AND task_run_id = ?`,
