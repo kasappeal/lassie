@@ -612,6 +612,9 @@ func (e Executor) workerEnv(run domain.TaskRun, runDir, stepID string) (map[stri
 }
 
 func (e Executor) withStepScriptEnv(run domain.TaskRun, runDir, role, stepID string, env map[string]string) (map[string]string, error) {
+	if scratch := e.scratchDir(run); scratch != "" {
+		env["LASSIE_RUN_SCRATCH"] = scratch
+	}
 	project, ok := e.configForRun(run.ID).Projects[run.Project]
 	if !ok || project.StepScript == "" {
 		return env, nil
@@ -734,6 +737,15 @@ func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
 type CoordinatorReplacedEvent struct {
 	Attempt   int    `json:"attempt"`
 	AgentName string `json:"agent_name"`
+}
+
+// scratchDir is the run's shared scratch directory, derived from the
+// artifacts directory's parent (the data dir).
+func (e Executor) scratchDir(run domain.TaskRun) string {
+	if e.artifactsDir == "" {
+		return ""
+	}
+	return app.ScratchDir(filepath.Dir(e.artifactsDir), run.ID)
 }
 
 // worktreesDir is derived from the artifacts directory's parent (the data

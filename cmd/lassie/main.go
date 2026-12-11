@@ -38,7 +38,7 @@ Runs:
   answer <run-id> <reply...>     resume a waiting coordinated run
   message <run-id> <message...>  message a run's coordinator
   cancel <run-id>                stop a queued, running, or waiting run
-  delete <run-id>                remove a settled run and its worktree/artifacts
+  delete <run-id>                remove a settled run and its worktree/artifacts/scratch
 
 Catalog:
   projects [--json]              registered projects

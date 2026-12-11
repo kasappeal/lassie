@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -393,6 +394,13 @@ func TestRunSchedulerLifecycleHooks(t *testing.T) {
 		}
 		if calls[0].env.RunID != "run-ok" || calls[0].env.Project != "demo" || calls[0].env.ProjectPath != "/demo-path" || calls[0].env.RunDir != wantDir {
 			t.Errorf("setup env = %+v", calls[0].env)
+		}
+		wantScratch := filepath.Join(dir, "scratch", "run-ok")
+		if calls[0].env.ScratchDir != wantScratch || calls[1].env.ScratchDir != wantScratch {
+			t.Errorf("scratch dirs = %q, %q, want %q in both hooks", calls[0].env.ScratchDir, calls[1].env.ScratchDir, wantScratch)
+		}
+		if info, err := os.Stat(wantScratch); err != nil || !info.IsDir() {
+			t.Errorf("scratch directory %q not created before setup_script: %v", wantScratch, err)
 		}
 		if calls[1].scriptPath != "/demo-path/.lassie/teardown.sh" || calls[1].workDir != wantDir {
 			t.Errorf("teardown call = %+v, want teardown.sh in %q", calls[1], wantDir)

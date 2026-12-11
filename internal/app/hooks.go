@@ -29,6 +29,7 @@ func (ExecLifecycleHookRunner) RunHook(ctx context.Context, scriptPath, workDir 
 		"LASSIE_PROJECT="+env.Project,
 		"LASSIE_PROJECT_PATH="+env.ProjectPath,
 		"LASSIE_RUN_DIR="+env.RunDir,
+		"LASSIE_RUN_SCRATCH="+env.ScratchDir,
 	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -52,7 +53,7 @@ func resolveRunDir(projects domain.Config, worktreesDir string, run domain.TaskR
 	return project, project.Path, nil
 }
 
-func runSetupHook(ctx context.Context, runner LifecycleHookRunner, projects domain.Config, run domain.TaskRun, runDir string) error {
+func runSetupHook(ctx context.Context, runner LifecycleHookRunner, projects domain.Config, run domain.TaskRun, runDir, scratchDir string) error {
 	if runner == nil {
 		return nil
 	}
@@ -65,6 +66,7 @@ func runSetupHook(ctx context.Context, runner LifecycleHookRunner, projects doma
 		Project:     run.Project,
 		ProjectPath: project.Path,
 		RunDir:      runDir,
+		ScratchDir:  scratchDir,
 	})
 }
 
@@ -81,5 +83,23 @@ func runTeardownHook(ctx context.Context, runner LifecycleHookRunner, projects d
 		Project:     run.Project,
 		ProjectPath: project.Path,
 		RunDir:      runDir,
+		ScratchDir:  runScratchDir(worktreesDir, run.ID),
 	})
+}
+
+// ScratchDir is a run's shared scratch directory: the one writable place every
+// session and every command of the run can be given at the same absolute path,
+// surviving step sessions and sandbox restarts. It lives beside the artifacts
+// and worktrees, so deleting the run reclaims it.
+func ScratchDir(dataDir, runID string) string {
+	return filepath.Join(dataDir, "scratch", runID)
+}
+
+// runScratchDir derives a run's scratch directory from the worktrees
+// directory's parent (the data dir); empty when there is no data dir.
+func runScratchDir(worktreesDir, runID string) string {
+	if worktreesDir == "" {
+		return ""
+	}
+	return ScratchDir(filepath.Dir(worktreesDir), runID)
 }

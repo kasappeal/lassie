@@ -78,6 +78,8 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Artifact** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Lassie. Agent-step artifacts come from the coordinator's `report-step`; command-step artifacts from the command's output. Never written by agents.
 
+**Scratch directory** — a run's shared writable place, `scratch/<run-id>/`, created by Lassie before `setup_script` and removed with the run on `lassie delete`. Every session and command of the run gets its path as `LASSIE_RUN_SCRATCH`, and a `step_script` mounts it at the same absolute path for the harness and for the commands it runs. It survives step sessions and `waiting_for_user`; its contents are the agents' business.
+
 **`waiting_for_user`** — the designed holding state for anything ambiguous: a blocked agent, a dead coordinator past its budget. Never a guess.
 
 **Door** — where a wait came from, tagged in the `run_needs_user` event: `manager` (the coordinator asked), `agent` (the environment reported blocked), or `max_retries` (a step rewind reached the target step's `max_attempts` circuit breaker).

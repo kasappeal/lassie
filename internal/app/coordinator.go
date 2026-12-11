@@ -770,9 +770,9 @@ func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
 	return nil
 }
 
-// Delete removes a settled run and its worktree, branch, artifacts, and Herdr
-// workspace. Active runs (queued, running, waiting_for_user) must be settled
-// or cancelled first.
+// Delete removes a settled run and its worktree, branch, artifacts, scratch
+// directory, and Herdr workspace. Active runs (queued, running,
+// waiting_for_user) must be settled or cancelled first.
 func (s *CoordinatorService) Delete(ctx context.Context, runID string) error {
 	run, err := s.loadRun(ctx, runID)
 	if err != nil {
@@ -795,6 +795,9 @@ func (s *CoordinatorService) Delete(ctx context.Context, runID string) error {
 	if s.artifacts != "" {
 		if err := os.RemoveAll(filepath.Join(s.artifacts, run.ID)); err != nil {
 			return fmt.Errorf("remove artifacts for run %s: %w", run.ID, err)
+		}
+		if err := os.RemoveAll(ScratchDir(filepath.Dir(s.artifacts), run.ID)); err != nil {
+			return fmt.Errorf("remove scratch directory for run %s: %w", run.ID, err)
 		}
 	}
 	if err := s.repos.DeleteTaskRun(ctx, run.ID); err != nil {

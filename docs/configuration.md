@@ -13,6 +13,7 @@ Everything derives from the XDG directories — redirect them and you get a comp
 | Coordinator prompts | `$XDG_CONFIG_HOME/lassie/` (referenced by relative `prompt_file`) |
 | Database (runs, events) | `$XDG_DATA_HOME/lassie/lassie.db` |
 | Run artifacts (results) | `$XDG_DATA_HOME/lassie/artifacts/<run-id>/` |
+| Run scratch (shared, writable) | `$XDG_DATA_HOME/lassie/scratch/<run-id>/` |
 | Run worktrees | `$XDG_DATA_HOME/lassie/worktrees/<run-id>/` |
 | Service log | `$XDG_DATA_HOME/lassie/lassie.log` |
 | Socket / pid file | `$XDG_RUNTIME_DIR/lassie/lassie.sock`, `lassie.pid` |
@@ -92,6 +93,7 @@ When configured on a project (or inherited from `defaults`), Lassie executes the
 - `LASSIE_PROJECT` — the registered project name
 - `LASSIE_PROJECT_PATH` — the project's absolute checkout path
 - `LASSIE_RUN_DIR` — the directory where the run executes (the run's worktree path when using worktrees, or `LASSIE_PROJECT_PATH` otherwise)
+- `LASSIE_RUN_SCRATCH` — the run's scratch directory (`$XDG_DATA_HOME/lassie/scratch/<run-id>`), created by Lassie before `setup_script`
 
 Execution timing:
 
@@ -122,7 +124,14 @@ When `step_script` is configured on a project (or inherited from `defaults`), La
   - `LASSIE_PROJECT` — the registered project name
   - `LASSIE_PROJECT_PATH` — the project's absolute checkout path
   - `LASSIE_RUN_DIR` — the directory where the session executes (worktree path or project path)
+  - `LASSIE_RUN_SCRATCH` — the run's scratch directory (see [Scratch directory](#scratch-directory))
   - `LASSIE_SOCKET` and `LASSIE_BIN` — the Lassie Unix socket and binary path (set when `LASSIE_ROLE=coordinator`)
+
+### Scratch directory
+
+Every started run gets one scratch directory, `$XDG_DATA_HOME/lassie/scratch/<run-id>/`, created by Lassie before `setup_script` and removed with the run on `lassie delete`. It is the run's shared writable place: it survives step sessions, session restarts, and `waiting_for_user`, and every session and command of the run receives its path as `LASSIE_RUN_SCRATCH`.
+
+Use it when the harness and the shell commands it runs do not share a filesystem. A `step_script` that runs the harness in one sandbox and routes commands into a container sees two different `/tmp` directories, so a file one side writes is invisible to the other, and both disappear with the session. The scratch directory is on the host: mount it at the same absolute path in every place the run touches (the harness sandbox and the container), and pass `LASSIE_RUN_SCRATCH` through to the container. The scratch directory's *contents* are the agents' business; Lassie only owns the directory's lifetime.
 
 ## Workflow files
 

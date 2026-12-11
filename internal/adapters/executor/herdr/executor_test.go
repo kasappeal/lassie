@@ -1338,6 +1338,7 @@ func TestExecutorStepScript(t *testing.T) {
 			"LASSIE_ROLE=worker",
 			"LASSIE_STEP_ID=implement",
 			"LASSIE_RUN_DIR=/project",
+			"LASSIE_RUN_SCRATCH=" + filepath.Join(dir, "scratch", "run-1"),
 		}) {
 			t.Errorf("worker tab create args = %v", tabCall)
 		}

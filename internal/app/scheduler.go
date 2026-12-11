@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -227,7 +228,17 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 		return
 	}
 
-	if err := runSetupHook(ctx, s.Hooks, runCfg, run, runDir); err != nil {
+	// The scratch directory comes before setup_script: the script is what
+	// mounts it where the run's sessions and sandbox both see it.
+	runScratch := runScratchDir(s.worktreesDir, run.ID)
+	if runScratch != "" {
+		if err := os.MkdirAll(runScratch, 0o755); err != nil {
+			s.settleRunAsFailed(ctx, run, fmt.Errorf("create run scratch directory: %w", err))
+			return
+		}
+	}
+
+	if err := runSetupHook(ctx, s.Hooks, runCfg, run, runDir, runScratch); err != nil {
 		s.settleRunAsFailed(ctx, run, fmt.Errorf("run setup_script: %w", err))
 		return
 	}

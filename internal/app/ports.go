@@ -147,6 +147,10 @@ type LifecycleHookEnv struct {
 	Project     string
 	ProjectPath string
 	RunDir      string
+	// ScratchDir is the run's shared scratch directory: a writable place at
+	// the same absolute path for the coordinator, every worker, and the
+	// shell commands they run. A step_script sandbox should mount it.
+	ScratchDir string
 }
 
 // LifecycleHookRunner executes a project's configured setup_script and

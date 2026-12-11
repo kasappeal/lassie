@@ -1550,6 +1550,10 @@ func TestCoordinatorDelete(t *testing.T) {
 				if err := app.WriteResultArtifact(filepath.Join(dir, "artifacts"), run.ID, "implement", "succeeded", "ok"); err != nil {
 					t.Fatalf("WriteResultArtifact(): %v", err)
 				}
+				scratch := app.ScratchDir(dir, run.ID)
+				if err := os.MkdirAll(scratch, 0o755); err != nil {
+					t.Fatalf("create scratch directory: %v", err)
+				}
 
 				// Resolve by slug ("fix-the-validation-error") to verify flexible lookup in Delete.
 				if err := svc.Delete(ctx, "fix-the-validation-error"); err != nil {
@@ -1564,6 +1568,9 @@ func TestCoordinatorDelete(t *testing.T) {
 				}
 				if _, err := os.Stat(filepath.Join(dir, "artifacts", "run-1")); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("artifacts directory still exists after Delete")
+				}
+				if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("scratch directory still exists after Delete")
 				}
 				if _, err := store.GetTaskRun(ctx, "run-1"); !errors.Is(err, app.ErrTaskRunNotFound) {
 					t.Errorf("GetTaskRun(run-1) after Delete error = %v, want ErrTaskRunNotFound", err)
@@ -1801,7 +1808,7 @@ func TestExecLifecycleHookRunner(t *testing.T) {
 	dir := t.TempDir()
 	outFile := filepath.Join(dir, "env.txt")
 	script := filepath.Join(dir, "hook.sh")
-	body := "#!/bin/sh\nprintf '%s|%s|%s|%s|%s' \"$LASSIE_RUN_ID\" \"$LASSIE_PROJECT\" \"$LASSIE_PROJECT_PATH\" \"$LASSIE_RUN_DIR\" \"$PWD\" > " + outFile + "\n"
+	body := "#!/bin/sh\nprintf '%s|%s|%s|%s|%s|%s' \"$LASSIE_RUN_ID\" \"$LASSIE_PROJECT\" \"$LASSIE_PROJECT_PATH\" \"$LASSIE_RUN_DIR\" \"$LASSIE_RUN_SCRATCH\" \"$PWD\" > " + outFile + "\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("write hook script: %v", err)
 	}
@@ -1812,6 +1819,7 @@ func TestExecLifecycleHookRunner(t *testing.T) {
 		Project:     "lassie",
 		ProjectPath: "/repo/lassie",
 		RunDir:      dir,
+		ScratchDir:  "/data/scratch/run-42",
 	})
 	if err != nil {
 		t.Fatalf("RunHook() unexpected error: %v", err)
@@ -1821,7 +1829,7 @@ func TestExecLifecycleHookRunner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read output: %v", err)
 	}
-	want := "run-42|lassie|/repo/lassie|" + dir + "|" + dir
+	want := "run-42|lassie|/repo/lassie|" + dir + "|/data/scratch/run-42|" + dir
 	if string(got) != want {
 		t.Errorf("hook output = %q, want %q", string(got), want)
 	}
