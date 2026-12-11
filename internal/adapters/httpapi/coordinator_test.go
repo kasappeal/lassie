@@ -39,6 +39,7 @@ type fakeCoordinator struct {
 	commandSummary string
 	lastPrompt     string
 	waitState      string
+	waitedSteps    []string
 	waitErr        error
 	reports        []reportCall
 	reportErr      error
@@ -103,6 +104,11 @@ func (f *fakeCoordinator) StartStep(ctx context.Context, runID, stepID, prompt s
 
 func (f *fakeCoordinator) WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error) {
 	return app.WaitOutcome{Step: stepID, State: f.waitState}, f.waitErr
+}
+
+func (f *fakeCoordinator) WaitSteps(ctx context.Context, runID string, stepIDs []string) (app.WaitOutcome, error) {
+	f.waitedSteps = stepIDs
+	return app.WaitOutcome{Step: stepIDs[len(stepIDs)-1], State: f.waitState}, f.waitErr
 }
 
 func (f *fakeCoordinator) ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error {
@@ -328,6 +334,23 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		}
 		if start.Kind != "command" || start.ExitCode != 0 || start.Summary != "3 tests passed" {
 			t.Errorf("start = %+v, want the executed command outcome", start)
+		}
+	})
+
+	t.Run("waiting on several steps passes them all and needs at least one", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/wait?step=code_review&step=security_review", nil))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body)
+		}
+		if strings.Join(coordinator.waitedSteps, ",") != "code_review,security_review" {
+			t.Errorf("waited steps = %v, want both query steps in order", coordinator.waitedSteps)
+		}
+
+		recorder = httptest.NewRecorder()
+		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/wait", nil))
+		if recorder.Code != http.StatusBadRequest {
+			t.Errorf("status without step = %d, want 400", recorder.Code)
 		}
 	})
 
