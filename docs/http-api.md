@@ -58,7 +58,7 @@ Stop a `queued`, `running`, or `waiting_for_user` run. Records `run_cancelled`, 
 
 ### `DELETE /v1/runs/{id}`
 
-Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace. Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
+Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace, after running the project's `teardown_script` (best-effort). Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
 
 ## Coordinator contract
 
@@ -118,7 +118,7 @@ The user's reply (CLI: `lassie answer`).
 {"answer": "Approach B"}
 ```
 
-Delivered to the coordinator session as a new prompt **before** the state changes — a failed delivery leaves the run waiting for a retry. On success: `user_answered`, run → `running`. Every run is coordinated; a run without a persisted coordinator session is rejected.
+The project's `setup_script` runs again first, restoring what it prepared in case a restart undid it; then the answer is delivered to the coordinator session as a new prompt **before** the state changes — a failed `setup_script` or delivery leaves the run waiting for a retry. On success: `user_answered`, run → `running`. Every run is coordinated; a run without a persisted coordinator session is rejected.
 
 ### `POST /v1/runs/{id}/message`
 
@@ -128,7 +128,7 @@ A message to a run's coordinator (CLI: `lassie message`).
 {"message": "Skip the retry, rewind instead"}
 ```
 
-Delivered to the coordinator session as a new prompt, exactly like typed input; the run state and step states do not change, and a `user_messaged` event is recorded. `running` runs get the mid-run framing ("The user sent you a message: … — Continue the run"); settled runs (`succeeded`, `failed`, `cancelled`) get the settled framing ("The run has settled as … — Answer questions about the finished run from what you already know…"), which tells the coordinator to answer questions about the finished run from what it knows without editing the settled worktree; a request for new work is acted on by the coordinator itself, which submits a new run (`lassie run --project …`) and tells the user it is queued. The run must have a persisted coordinator session. `200` with `{"status": "delivered"}` · `400` for an empty message · `404` for an unknown run · `409` for `queued` and `waiting_for_user` (the latter uses `/answer`). A run without a persisted coordinator session is rejected with a server error, like `/answer`.
+Delivered to the coordinator session as a new prompt, exactly like typed input; the run state and step states do not change, and a `user_messaged` event is recorded. `running` runs get the mid-run framing ("The user sent you a message: … — Continue the run"); settled runs (`succeeded`, `failed`, `cancelled`) get the settled framing ("The run has settled as … — Answer questions about the finished run from what you already know…"), which tells the coordinator to answer questions about the finished run from what it knows without editing the settled worktree; a request for new work is acted on by the coordinator itself, which submits a new run (`lassie run --project …`) and tells the user it is queued. For a settled run the project's `setup_script` runs again first, restoring what `teardown_script` removed; if it fails, nothing is delivered. The run must have a persisted coordinator session. `200` with `{"status": "delivered"}` · `400` for an empty message · `404` for an unknown run · `409` for `queued` and `waiting_for_user` (the latter uses `/answer`). A run without a persisted coordinator session is rejected with a server error, like `/answer`.
 
 ## Unrelated queries
 

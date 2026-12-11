@@ -147,7 +147,7 @@ func coordinatorOutput(status int, raw []byte) error {
 }
 
 // newPollClient is an API client without a request timeout, for the wait-step
-// long poll.
+// long poll and for answer/message, which may wait on setup_script.
 func newPollClient(socket string) *apiClient {
 	client := newAPIClient(socket)
 	client.http.Timeout = 24 * time.Hour

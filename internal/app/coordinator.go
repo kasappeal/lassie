@@ -782,6 +782,8 @@ func (s *CoordinatorService) Delete(ctx context.Context, runID string) error {
 	}
 	defer s.releaseRunConfig(run.ID)
 
+	// A message or answer may have re-run setup_script after settlement.
+	_ = runTeardownHook(ctx, s.Hooks, s.configForRun(run.ID), s.Worktrees, run)
 	if s.WorkspaceCloser != nil {
 		_ = s.WorkspaceCloser.CloseRunWorkspace(ctx, run)
 	}
@@ -827,6 +829,11 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 	if agentName == "" {
 		return fmt.Errorf("run %s has no coordinator session to answer", run.ID)
 	}
+	// A restart may have undone what setup_script prepared, and the
+	// coordinator resumes with shell commands: re-run it first.
+	if err := s.rerunSetup(ctx, run); err != nil {
+		return err
+	}
 	if err := s.messenger.Deliver(ctx, agentName, answerMessage(answer)); err != nil {
 		return fmt.Errorf("deliver answer to coordinator: %w", err)
 	}
@@ -867,6 +874,11 @@ func (s *CoordinatorService) Message(ctx context.Context, runID, message string)
 	prompt := userMessagePrompt(message)
 	if run.Status.IsFinal() {
 		prompt = settledMessagePrompt(run.Status, message)
+		// teardown_script undid setup_script at settlement; the coordinator
+		// needs its shell again, e.g. to submit new work.
+		if err := s.rerunSetup(ctx, run); err != nil {
+			return err
+		}
 	}
 	if err := s.messenger.Deliver(ctx, agentName, prompt); err != nil {
 		return fmt.Errorf("deliver message to coordinator: %w", err)
@@ -877,6 +889,22 @@ func (s *CoordinatorService) Message(ctx context.Context, runID, message string)
 		return fmt.Errorf("encode user messaged event: %w", err)
 	}
 	return s.saveRun(ctx, run, "user_messaged", payload)
+}
+
+// rerunSetup re-runs the project's setup_script for a run whose setup may
+// have been undone. setup_script must therefore be safe to run again.
+func (s *CoordinatorService) rerunSetup(ctx context.Context, run domain.TaskRun) error {
+	cfg := s.configForRun(run.ID)
+	_, runDir, err := resolveRunDir(cfg, s.Worktrees, run)
+	if err != nil {
+		return fmt.Errorf("re-run setup_script: %w", err)
+	}
+	// Detached from the request: a client giving up must not kill the
+	// script halfway.
+	if err := runSetupHook(context.WithoutCancel(ctx), s.Hooks, cfg, run, runDir); err != nil {
+		return fmt.Errorf("re-run setup_script: %w", err)
+	}
+	return nil
 }
 
 func (s *CoordinatorService) loadRun(ctx context.Context, runID string) (domain.TaskRun, error) {
