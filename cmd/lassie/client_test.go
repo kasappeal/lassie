@@ -455,6 +455,43 @@ func TestRunPsCommand(t *testing.T) {
 			t.Errorf("stdout = %q, want %q", output, want)
 		}
 	})
+
+	// The help shows `status <run-id> [--json]` and `events <run-id> [--json]`:
+	// the flag must work after the run id, not only before it.
+	for _, args := range [][]string{{"--json", "run-2"}, {"run-2", "--json"}} {
+		t.Run(fmt.Sprintf("status %v prints JSON", args), func(t *testing.T) {
+			runs.runs = map[string]domain.TaskRun{"run-2": run1}
+			output := captureStdout(t, func() {
+				if err := runStatusCommand(paths, args); err != nil {
+					t.Fatalf("runStatusCommand() unexpected error: %v", err)
+				}
+			})
+			var got runEntry
+			if err := json.Unmarshal([]byte(output), &got); err != nil || got.ID != "run-2" {
+				t.Errorf("stdout = %q, want the run as JSON (err %v)", output, err)
+			}
+		})
+
+		t.Run(fmt.Sprintf("events %v prints JSON", args), func(t *testing.T) {
+			runs.runs = map[string]domain.TaskRun{"run-2": run1}
+			output := captureStdout(t, func() {
+				if err := runEventsCommand(paths, args); err != nil {
+					t.Fatalf("runEventsCommand() unexpected error: %v", err)
+				}
+			})
+			var got []json.RawMessage
+			if err := json.Unmarshal([]byte(output), &got); err != nil {
+				t.Errorf("stdout = %q, want a JSON array (err %v)", output, err)
+			}
+		})
+	}
+
+	t.Run("events rejects a second run id", func(t *testing.T) {
+		err := runEventsCommand(paths, []string{"run-2", "run-3"})
+		if err == nil || err.Error() != "usage: lassie events <run-id> [--json]" {
+			t.Fatalf("runEventsCommand(run-2 run-3) error = %v, want usage error", err)
+		}
+	})
 }
 
 func TestRunCoordinatorReportStepRewindValidation(t *testing.T) {
