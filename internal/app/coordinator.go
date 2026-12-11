@@ -82,10 +82,12 @@ type CoordinatorStepBriefing struct {
 }
 
 // WaitOutcome is the answer to a step wait: the executor-reported state of
-// the step's agent.
+// the step's agent and, when the environment can read it, the agent's last
+// output.
 type WaitOutcome struct {
-	Step  string `json:"step"`
-	State string `json:"state"`
+	Step   string `json:"step"`
+	State  string `json:"state"`
+	Output string `json:"output,omitempty"`
 }
 
 // WorkflowBriefing is one workflow of the triage catalog: the coordinator
@@ -550,7 +552,17 @@ func (s *CoordinatorService) WaitStep(ctx context.Context, runID, stepID string)
 	if err != nil {
 		return WaitOutcome{}, fmt.Errorf("wait for step %q agent: %w", stepID, err)
 	}
-	return WaitOutcome{State: state, Step: step.StepID}, nil
+	outcome := WaitOutcome{State: state, Step: step.StepID}
+	if reader, ok := s.watcher.(StepOutputReader); ok {
+		// The state is the answer; a failed read only loses the output, and
+		// the coordinator is told so instead of seeing nothing.
+		output, err := reader.StepOutput(ctx, run, stepID)
+		if err != nil {
+			output = fmt.Sprintf("(worker output unavailable: %v)", err)
+		}
+		outcome.Output = output
+	}
+	return outcome, nil
 }
 
 // ReportStep records the coordinator's judgment of a finished step. The

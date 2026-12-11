@@ -847,6 +847,31 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			t.Errorf("wait args = %v, want the wait command", runner.calls[0].args)
 		}
 	})
+	t.Run("StepOutput reads the end of the step agent's screen", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.Metadata["agent_name.proof"] = "lassie-proof"
+
+		runner := &fakeRunner{responses: []response{{output: "Bundle: .lassie/proof\nVERDICT: PROVEN\n"}}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+
+		output, err := executor.StepOutput(ctx, run, "proof")
+		if err != nil {
+			t.Fatalf("StepOutput() unexpected error: %v", err)
+		}
+		if output != "Bundle: .lassie/proof\nVERDICT: PROVEN" {
+			t.Errorf("output = %q, want the screen text without trailing blank lines", output)
+		}
+		want := "agent read lassie-proof --source recent-unwrapped --lines 200"
+		if got := strings.Join(runner.calls[0].args, " "); got != want {
+			t.Errorf("read args = %q, want %q", got, want)
+		}
+	})
 }
 
 // mustRun reloads a run from the store for the executor's value semantics.

@@ -18,6 +18,7 @@ var _ app.RunExecutor = Executor{}
 var _ app.StepAgentSpawner = Executor{}
 var _ app.AgentMessenger = Executor{}
 var _ app.StepWatcher = Executor{}
+var _ app.StepOutputReader = Executor{}
 var _ app.StepCommandRunner = Executor{}
 var _ app.RunWorkspaceNamer = Executor{}
 var _ app.RunWorkspaceCloser = Executor{}
@@ -811,6 +812,24 @@ func (e Executor) stepRunDir(run domain.TaskRun) string {
 // Deliver submits a message to a named agent session without waiting.
 func (e Executor) Deliver(ctx context.Context, agentName, message string) error {
 	return e.client.Submit(ctx, agentName, message)
+}
+
+// stepOutputLines bounds how much of a worker's screen StepOutput returns:
+// enough for a final answer, not the whole session.
+const stepOutputLines = 200
+
+// StepOutput reads the end of the step agent's screen: its final answer as
+// the terminal shows it (screen text, so a long answer may be cut).
+func (e Executor) StepOutput(ctx context.Context, run domain.TaskRun, stepID string) (string, error) {
+	agentName := run.Metadata["agent_name."+stepID]
+	if agentName == "" {
+		return "", fmt.Errorf("step %q has no agent session", stepID)
+	}
+	output, err := e.client.Read(ctx, agentName, stepOutputLines)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(output, " \n"), nil
 }
 
 // WaitStep waits until the step's agent settles and reports its state.

@@ -113,6 +113,14 @@ type StepWatcher interface {
 	WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (string, error)
 }
 
+// StepOutputReader reads what a settled step agent last showed — its final
+// answer, as the execution environment presents it — so the coordinator can
+// judge work that lives only in the worker's reply. Optional: a StepWatcher
+// that cannot read output simply does not implement it.
+type StepOutputReader interface {
+	StepOutput(ctx context.Context, run domain.TaskRun, stepID string) (string, error)
+}
+
 // RunWorkspaceNamer renames a run's execution workspace after triage refines
 // the task title. Display-only: the run never waits on it.
 type RunWorkspaceNamer interface {

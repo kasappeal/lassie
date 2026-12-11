@@ -473,6 +473,7 @@ type fakeClientCoordinator struct {
 	deleteErr  error
 	messages   []string
 	messageErr error
+	wait       app.WaitOutcome
 }
 
 func (f *fakeClientCoordinator) Cancel(ctx context.Context, runID string) error { return nil }
@@ -487,7 +488,7 @@ func (f *fakeClientCoordinator) StartStep(ctx context.Context, runID, stepID, pr
 	return app.StepStart{}, nil
 }
 func (f *fakeClientCoordinator) WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error) {
-	return app.WaitOutcome{}, nil
+	return f.wait, nil
 }
 func (f *fakeClientCoordinator) ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error {
 	return nil
@@ -561,6 +562,47 @@ func TestRunDeleteCommand(t *testing.T) {
 			t.Fatalf("runDeleteCommand(a, b) error = %v, want usage error", err)
 		}
 	})
+}
+
+func TestCoordinatorWaitStepPrintsWorkerOutput(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+	coordinator := &fakeClientCoordinator{}
+	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{Version: 1}, nil, coordinator)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+	args := []string{"wait-step", "--run", "run-1", "--step", "plan"}
+
+	cases := []struct {
+		name string
+		wait app.WaitOutcome
+		want string
+	}{
+		{"with output", app.WaitOutcome{Step: "plan", State: "done", Output: "Plan:\n1. regenerate"},
+			"step plan settled: done\n\nworker output (end of its screen):\nPlan:\n1. regenerate\n"},
+		{"without output", app.WaitOutcome{Step: "plan", State: "done"}, "step plan settled: done\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			coordinator.wait = tc.wait
+			output := captureStdout(t, func() {
+				if err := runCoordinatorCommand(runtimePaths{socket: socket}, args); err != nil {
+					t.Fatalf("wait-step unexpected error: %v", err)
+				}
+			})
+			if output != tc.want {
+				t.Errorf("stdout = %q, want %q", output, tc.want)
+			}
+		})
+	}
 }
 
 func TestRunMessageCommand(t *testing.T) {
