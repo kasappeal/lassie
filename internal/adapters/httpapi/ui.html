@@ -2076,7 +2076,10 @@ main {
     const diffHr = Math.floor(diffMin / 60);
     if (diffHr < 24) return diffHr + "h ago";
     const diffDay = Math.floor(diffHr / 24);
-    return diffDay + "d ago";
+    if (diffDay < 7) return diffDay + "d ago";
+    if (diffDay < 30) return Math.floor(diffDay / 7) + "w ago";
+    if (diffDay < 365) return Math.min(11, Math.floor(diffDay / 30)) + "mo ago";
+    return Math.floor(diffDay / 365) + "y ago";
   }
 
   function formatTimestamp(iso) {
@@ -2416,7 +2419,7 @@ main {
         </div>
         <div class="card-foot">
           ${renderStepProgressHTML(run.steps)}
-          <span class="rel-time" title="${escapeHTML(run.created_at)}">${escapeHTML(relativeTime(run.created_at))}</span>
+          <span class="rel-time" title="${escapeHTML(run.created_at)}" data-rel-time="${escapeHTML(run.created_at)}">${escapeHTML(relativeTime(run.created_at))}</span>
         </div>
       </article>
     `;
@@ -4020,11 +4023,19 @@ main {
     });
   }
 
+  // Rewrite card timestamps in place (no re-render, no scroll/focus churn)
+  function updateRelTimes() {
+    document.querySelectorAll("[data-rel-time]").forEach(el => {
+      el.textContent = relativeTime(el.dataset.relTime);
+    });
+  }
+
   // Connecting to the event stream triggers the initial fetch
   applyTheme(state.theme);
   updateDesktopNotifButton();
   connectEventStream();
   setInterval(updatePipelineDurations, 1000);
+  setInterval(updateRelTimes, 1000);
 })();
 </script>
 </body>
