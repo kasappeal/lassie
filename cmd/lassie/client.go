@@ -187,13 +187,31 @@ func runWorkflowsCommand(paths runtimePaths, args []string) error {
 	return nil
 }
 
+// parseFlagsAnywhere parses flags placed before or after the positional
+// arguments, as the help shows them (`status <run-id> [--json]`). The flag
+// package alone stops at the first positional argument.
+func parseFlagsAnywhere(flags *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := flags.Parse(args); err != nil {
+			return nil, err
+		}
+		args = flags.Args()
+		if len(args) == 0 {
+			return positional, nil
+		}
+		positional = append(positional, args[0])
+		args = args[1:]
+	}
+}
+
 func runStatusCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("status", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "print the raw API response")
-	if err := flags.Parse(args); err != nil {
+	rest, err := parseFlagsAnywhere(flags, args)
+	if err != nil {
 		return err
 	}
-	rest := flags.Args()
 
 	if len(rest) == 0 {
 		if err := runStatus(paths); err != nil && err != errSilent {
@@ -383,12 +401,12 @@ func runRunCommand(paths runtimePaths, args []string) error {
 func runEventsCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("events", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "print the raw API response")
-	if err := flags.Parse(args); err != nil {
+	rest, err := parseFlagsAnywhere(flags, args)
+	if err != nil {
 		return err
 	}
-	rest := flags.Args()
 	if len(rest) != 1 {
-		return fmt.Errorf("usage: lassie events <run-id>")
+		return fmt.Errorf("usage: lassie events <run-id> [--json]")
 	}
 
 	type eventEntry struct {
@@ -523,10 +541,10 @@ func runMessageCommand(paths runtimePaths, args []string) error {
 func runAttachCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("attach", flag.ContinueOnError)
 	takeover := flags.Bool("takeover", false, "move the session out of Herdr's window into this terminal")
-	if err := flags.Parse(args); err != nil {
+	rest, err := parseFlagsAnywhere(flags, args)
+	if err != nil {
 		return err
 	}
-	rest := flags.Args()
 	if len(rest) != 1 {
 		return fmt.Errorf("usage: lassie attach <run-id> [--takeover]")
 	}

@@ -15,6 +15,7 @@ type RunCoordinatorAPI interface {
 	Cancel(ctx context.Context, runID string) error
 	Delete(ctx context.Context, runID string) error
 	SelectWorkflow(ctx context.Context, runID, workflow, reason string, title ...string) error
+	Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error)
 	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error)
 	WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error)
 	ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error
@@ -88,7 +89,29 @@ func (s *Server) handleSelectWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeCoordinatorError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "selected", "workflow": body.Workflow})
+	// A triaged coordinator was briefed before any workflow existed: hand it
+	// the step intents now, as a preselected run's briefing already has them.
+	briefing, err := s.coordinator.Briefing(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	steps := make([]selectedStep, 0, len(briefing.Steps))
+	for _, step := range briefing.Steps {
+		steps = append(steps, selectedStep{ID: step.ID, Intent: step.Prompt})
+	}
+	writeJSON(w, http.StatusOK, selectWorkflowResponse{Status: "selected", Workflow: body.Workflow, Steps: steps})
+}
+
+type selectWorkflowResponse struct {
+	Status   string         `json:"status"`
+	Workflow string         `json:"workflow"`
+	Steps    []selectedStep `json:"steps"`
+}
+
+type selectedStep struct {
+	ID     string `json:"id"`
+	Intent string `json:"intent"`
 }
 
 type startStepRequest struct {

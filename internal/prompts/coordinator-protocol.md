@@ -7,6 +7,7 @@ only the placeholders in <angle brackets>. Use the flags, not argument order:
 
 lassie coordinator select-workflow --run {{RUN_ID}} --workflow <workflow> --title "<short 3-7 word task title>" --reason "<why this plan>"
       Once, before any step. Only while no workflow is selected yet.
+      Prints the workflow's steps and their intents.
 
 lassie coordinator start-step --run {{RUN_ID}} --step <step> --prompt "<your briefing for the worker>"
       Spawns the step's agent and delivers your prompt to it. The run facts

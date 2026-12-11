@@ -455,6 +455,43 @@ func TestRunPsCommand(t *testing.T) {
 			t.Errorf("stdout = %q, want %q", output, want)
 		}
 	})
+
+	// The help shows `status <run-id> [--json]` and `events <run-id> [--json]`:
+	// the flag must work after the run id, not only before it.
+	for _, args := range [][]string{{"--json", "run-2"}, {"run-2", "--json"}} {
+		t.Run(fmt.Sprintf("status %v prints JSON", args), func(t *testing.T) {
+			runs.runs = map[string]domain.TaskRun{"run-2": run1}
+			output := captureStdout(t, func() {
+				if err := runStatusCommand(paths, args); err != nil {
+					t.Fatalf("runStatusCommand() unexpected error: %v", err)
+				}
+			})
+			var got runEntry
+			if err := json.Unmarshal([]byte(output), &got); err != nil || got.ID != "run-2" {
+				t.Errorf("stdout = %q, want the run as JSON (err %v)", output, err)
+			}
+		})
+
+		t.Run(fmt.Sprintf("events %v prints JSON", args), func(t *testing.T) {
+			runs.runs = map[string]domain.TaskRun{"run-2": run1}
+			output := captureStdout(t, func() {
+				if err := runEventsCommand(paths, args); err != nil {
+					t.Fatalf("runEventsCommand() unexpected error: %v", err)
+				}
+			})
+			var got []json.RawMessage
+			if err := json.Unmarshal([]byte(output), &got); err != nil {
+				t.Errorf("stdout = %q, want a JSON array (err %v)", output, err)
+			}
+		})
+	}
+
+	t.Run("events rejects a second run id", func(t *testing.T) {
+		err := runEventsCommand(paths, []string{"run-2", "run-3"})
+		if err == nil || err.Error() != "usage: lassie events <run-id> [--json]" {
+			t.Fatalf("runEventsCommand(run-2 run-3) error = %v, want usage error", err)
+		}
+	})
 }
 
 func TestRunCoordinatorReportStepRewindValidation(t *testing.T) {
@@ -473,6 +510,7 @@ type fakeClientCoordinator struct {
 	deleteErr  error
 	messages   []string
 	messageErr error
+	briefing   app.CoordinatorBriefing
 }
 
 func (f *fakeClientCoordinator) Cancel(ctx context.Context, runID string) error { return nil }
@@ -482,6 +520,9 @@ func (f *fakeClientCoordinator) Delete(ctx context.Context, runID string) error 
 }
 func (f *fakeClientCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, reason string, title ...string) error {
 	return nil
+}
+func (f *fakeClientCoordinator) Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error) {
+	return f.briefing, nil
 }
 func (f *fakeClientCoordinator) StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error) {
 	return app.StepStart{}, nil
@@ -561,6 +602,41 @@ func TestRunDeleteCommand(t *testing.T) {
 			t.Fatalf("runDeleteCommand(a, b) error = %v, want usage error", err)
 		}
 	})
+}
+
+func TestCoordinatorSelectWorkflowPrintsStepIntents(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+	coordinator := &fakeClientCoordinator{briefing: app.CoordinatorBriefing{Steps: []app.CoordinatorStepBriefing{
+		{ID: "implement", Prompt: "Build it."},
+		{ID: "proof", Prompt: "Put the bundle in .lassie/proof/.\n"},
+	}}}
+	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{Version: 1}, nil, coordinator)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+
+	output := captureStdout(t, func() {
+		err := runCoordinatorCommand(runtimePaths{socket: socket},
+			[]string{"select-workflow", "--run", "run-1", "--workflow", "small-change"})
+		if err != nil {
+			t.Fatalf("select-workflow unexpected error: %v", err)
+		}
+	})
+
+	want := "workflow small-change selected. Steps and their intents (base each briefing on its intent):\n" +
+		"\n## step implement\nBuild it.\n" +
+		"\n## step proof\nPut the bundle in .lassie/proof/.\n"
+	if output != want {
+		t.Errorf("stdout = %q, want %q", output, want)
+	}
 }
 
 func TestRunMessageCommand(t *testing.T) {
