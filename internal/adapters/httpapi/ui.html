@@ -586,48 +586,23 @@ main {
   font-size: 11.5px;
   color: var(--muted);
 }
-.step-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
-  flex-wrap: nowrap;
+/* Card step progress bar: the fill width encodes the share of steps that
+   succeeded, out of all steps of the run. Failed and cancelled steps count
+   in the denominator but not the numerator. */
+.step-progress {
   flex: 1 1 auto;
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 3px 2px;
-  scrollbar-width: none;
-  --fade-left: 0px;
-  --fade-right: 0px;
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent 100%);
-}
-.step-dots::-webkit-scrollbar {
-  display: none;
-}
-.step-dots.scroll-left {
-  --fade-left: 16px;
-}
-.step-dots.scroll-right {
-  --fade-right: 16px;
-}
-/* GitLab-style pipeline nodes: a status-coloured circle with a soft halo and
-   no inner glyph; the connector between two nodes stays neutral. */
-.step-dot {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--c, var(--faint));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--faint)) 24%, transparent);
-  display: inline-block;
-  flex: none;
-}
-.step-link {
-  width: 16px;
-  height: 2px;
+  height: 6px;
+  align-self: center;
+  border-radius: 999px;
   background: var(--edge);
-  display: inline-block;
-  flex: none;
+  overflow: hidden;
+}
+.step-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--succeeded);
+  transition: width .25s ease;
 }
 .rel-time {
   font-size: 11px;
@@ -2375,15 +2350,11 @@ main {
     if (!steps || steps.length === 0) {
       return `<span class="rel-time">no steps yet</span>`;
     }
-    return `<div class="step-dots">` + steps.map((st, idx) => {
-      const s = st.status || "pending";
-      const att = st.attempts && st.attempts > 0 ? ` (#${st.attempts})` : "";
-      const dot = `<span class="step-dot s-${escapeHTML(s)}" title="${escapeHTML(st.step_id)}: ${escapeHTML(s)}${escapeHTML(att)}"></span>`;
-      const link = idx < steps.length - 1
-        ? `<span class="step-link${s === "succeeded" ? " done" : (s === "running" ? " active" : "")}" aria-hidden="true"></span>`
-        : "";
-      return dot + link;
-    }).join("") + `</div>`;
+    const done = steps.filter(st => (st.status || "pending") === "succeeded").length;
+    const pct = Math.round((done / steps.length) * 100);
+    const label = `${done} of ${steps.length} steps done (${pct}%)`;
+    return `<div class="step-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${escapeHTML(label)}" title="${escapeHTML(label)}">` +
+      `<div class="step-progress-fill" style="width:${pct}%"></div></div>`;
   }
 
   function renderRunCardHTML(run) {
@@ -2449,19 +2420,6 @@ main {
     return cards.find(c => (c.dataset && c.dataset.runId) === runId) || null;
   }
 
-  function syncStepDotsFade(el) {
-    const maxScroll = el.scrollWidth - el.clientWidth;
-    el.classList.toggle("scroll-left", el.scrollLeft > 1);
-    el.classList.toggle("scroll-right", maxScroll - el.scrollLeft > 1);
-  }
-
-  function syncStepDotsFades(root) {
-    root.querySelectorAll(".step-dots").forEach(el => {
-      el.onscroll = () => syncStepDotsFade(el);
-      syncStepDotsFade(el);
-    });
-  }
-
   function renderBoardView(runs) {
     const boardEl = document.getElementById("board-view");
     const sig = JSON.stringify({
@@ -2483,14 +2441,6 @@ main {
     const colScrolls = {};
     boardEl.querySelectorAll(".col-body[data-col]").forEach(el => {
       colScrolls[el.dataset.col] = el.scrollTop;
-    });
-
-    // Preserve horizontal scroll per run card's step graph
-    const stepScrolls = {};
-    boardEl.querySelectorAll(".kcard[data-run-id] .step-dots").forEach(el => {
-      const card = el.closest(".kcard");
-      if (!card || !card.dataset || !card.dataset.runId) return;
-      stepScrolls[card.dataset.runId] = el.scrollLeft;
     });
 
     const byCol = {};
@@ -2526,19 +2476,6 @@ main {
       if (colScrolls[el.dataset.col] !== undefined) {
         el.scrollTop = colScrolls[el.dataset.col];
       }
-    });
-
-    syncStepDotsFades(boardEl);
-
-    boardEl.querySelectorAll(".kcard[data-run-id] .step-dots").forEach(el => {
-      const card = el.closest(".kcard");
-      if (!card || !card.dataset) return;
-      const saved = stepScrolls[card.dataset.runId];
-      if (saved === undefined) return;
-      const maxScroll = el.scrollWidth - el.clientWidth;
-      if (maxScroll <= 0) return;
-      el.scrollLeft = Math.min(saved, maxScroll);
-      syncStepDotsFade(el);
     });
 
     if (state.focusedRunId) {

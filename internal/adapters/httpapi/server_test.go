@@ -592,8 +592,6 @@ func TestServerRoutes(t *testing.T) {
 				"renderStepProgressHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
-				"syncStepDotsFade",
-				"syncStepDotsFades",
 				"renderBoardView",
 			} {
 				src, err := extractJSFunction(body, fnName)
@@ -727,7 +725,7 @@ assert(gotMessagedOnly && gotMessagedOnly.id === "e1" && gotMessagedOnly.type ==
 			}
 		})
 
-		t.Run("renderStepProgressHTML and renderRunCardHTML render title first, project and workflow badges, and linked colored step dots", func(t *testing.T) {
+		t.Run("renderStepProgressHTML and renderRunCardHTML render title first, project and workflow badges, and a step progress bar", func(t *testing.T) {
 			nodePath, err := exec.LookPath("node")
 			if err != nil {
 				t.Skip("node not found in PATH; skipping JS execution check")
@@ -750,29 +748,39 @@ assert(gotMessagedOnly && gotMessagedOnly.id === "e1" && gotMessagedOnly.type ==
 			script := "const state = { selectedRunId: null };\n" + strings.Join(fnSources, "\n") + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
 
-// 1. Empty steps
+// 1. No steps yet: keep the label, not an empty 0% bar
 assert(renderStepProgressHTML([]) === '<span class="rel-time">no steps yet</span>', "empty array should render no steps yet");
 assert(renderStepProgressHTML(null) === '<span class="rel-time">no steps yet</span>', "null steps should render no steps yet");
 
-// 2. Multiple steps with linked colored dots
+// 2. Multiple steps render a progress bar filled by the share of succeeded steps
 const steps = [
   { step_id: "plan", status: "succeeded", attempts: 1 },
   { step_id: "implement", status: "running", attempts: 2 },
   { step_id: "verify", status: "pending", attempts: 0 }
 ];
 const progressHTML = renderStepProgressHTML(steps);
-const expectedProgress = '<div class="step-dots">' +
-  '<span class="step-dot s-succeeded" title="plan: succeeded (#1)"></span>' +
-  '<span class="step-link done" aria-hidden="true"></span>' +
-  '<span class="step-dot s-running" title="implement: running (#2)"></span>' +
-  '<span class="step-link active" aria-hidden="true"></span>' +
-  '<span class="step-dot s-pending" title="verify: pending"></span>' +
-  '</div>';
+const expectedProgress = '<div class="step-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="33" aria-label="1 of 3 steps done (33%)" title="1 of 3 steps done (33%)">' +
+  '<div class="step-progress-fill" style="width:33%"></div></div>';
 assert(progressHTML === expectedProgress, "unexpected progressHTML: " + progressHTML);
-assert(!progressHTML.includes("step-pill"), "progressHTML should not include .step-pill");
-assert(!progressHTML.includes(">plan<") && !progressHTML.includes(">implement<"), "progressHTML should not render visible step_id text labels");
+assert(!progressHTML.includes("step-dot") && !progressHTML.includes("step-link"), "progressHTML should not render step dots anymore");
 
-// 3. renderRunCardHTML layout: title -> badges (project + workflow) -> foot (steps + rel-time)
+// 3. Percent math: only succeeded steps count as done; failed, cancelled and
+//    in-progress states count in the denominator but not the numerator.
+const pctCases = [
+  { steps: [{ status: "succeeded" }, { status: "failed" }, { status: "cancelled" }], want: 33 },
+  { steps: [{ status: "succeeded" }, { status: "waiting_for_user" }], want: 50 },
+  { steps: [{ status: "pending" }, { status: "running" }], want: 0 },
+  { steps: [{ status: "succeeded" }, { status: "succeeded" }], want: 100 }
+];
+pctCases.forEach(c => {
+  const html = renderStepProgressHTML(c.steps);
+  const now = html.match(/aria-valuenow="(\d+)"/);
+  assert(now && Number(now[1]) === c.want, "expected aria-valuenow " + c.want + ", got: " + html);
+  const width = html.match(/style="width:(\d+)%"/);
+  assert(width && Number(width[1]) === c.want, "expected fill width " + c.want + "%, got: " + html);
+});
+
+// 4. renderRunCardHTML layout: title -> badges (project + workflow) -> foot (progress bar + rel-time)
 const run = {
   id: "01a21e0c-bd67-7551-929c-f9fdf386a9ed",
   project: "lassie",
@@ -811,11 +819,11 @@ assert(badgesMatch[1].includes('<span class="chip">lassie</span>'),
 assert(badgesMatch[1].includes('<span class="chip mono">quick-fix</span>'),
   "card-badges should include workflow chip: " + badgesMatch[1]);
 
-// .card-foot renders steps graph and .rel-time
+// .card-foot renders the step progress bar and .rel-time
 const footMatch = cardHTML.match(/<div class="card-foot">([\s\S]*?)<\/div>\s*<\/article>/);
 assert(footMatch, "card-foot not found: " + cardHTML);
 assert(footMatch[1].includes(expectedProgress),
-  "card-foot should include steps graph: " + footMatch[1]);
+  "card-foot should include the step progress bar: " + footMatch[1]);
 assert(footMatch[1].includes('class="rel-time"'),
   "card-foot should include .rel-time: " + footMatch[1]);
 
@@ -834,65 +842,43 @@ assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
 			}
 		})
 
-		t.Run("run card step graph stays on one horizontally scrollable row with edge fades inside .card-foot", func(t *testing.T) {
-			// Regression: .step-dots used flex-wrap: wrap, so runs with many steps
-			// broke the step graph onto a second line inside the run card.
-			stepDotsStart := strings.Index(body, ".step-dots {")
-			if stepDotsStart < 0 {
-				t.Fatalf("expected .step-dots CSS rule in ui.html")
+		t.Run("run card renders a step progress bar instead of scrollable step dots inside .card-foot", func(t *testing.T) {
+			// The per-step dot row and its horizontal scroll machinery were
+			// replaced by a progress bar whose fill encodes the share of
+			// succeeded steps.
+			progressStart := strings.Index(body, ".step-progress {")
+			if progressStart < 0 {
+				t.Fatalf("expected .step-progress CSS rule in ui.html")
 			}
-			stepDotsEnd := strings.Index(body[stepDotsStart:], "}")
-			if stepDotsEnd < 0 {
-				t.Fatalf("expected closing brace for .step-dots CSS rule in ui.html")
+			progressEnd := strings.Index(body[progressStart:], "}")
+			if progressEnd < 0 {
+				t.Fatalf("expected closing brace for .step-progress CSS rule in ui.html")
 			}
-			stepDotsCSS := body[stepDotsStart : stepDotsStart+stepDotsEnd]
+			progressCSS := body[progressStart : progressStart+progressEnd]
+			if !strings.Contains(progressCSS, "flex: 1 1 auto;") {
+				t.Errorf("expected .step-progress to flex inside .card-foot, got: %q", progressCSS)
+			}
 
-			if strings.Contains(stepDotsCSS, "flex-wrap: wrap") {
-				t.Errorf("expected .step-dots to drop flex-wrap: wrap (root cause of the step graph wrapping onto a second line in the run card), got: %q", stepDotsCSS)
-			}
-			for _, want := range []string{
-				"flex-wrap: nowrap;",
-				"overflow-x: auto;",
-				"mask-image:",
-			} {
-				if !strings.Contains(stepDotsCSS, want) {
-					t.Errorf("expected .step-dots CSS rule to declare %q (single scrollable row with edge fades) in ui.html, got: %q", want, stepDotsCSS)
+			for _, gone := range []string{".step-dots", "syncStepDotsFade", "stepScrolls"} {
+				if strings.Contains(body, gone) {
+					t.Errorf("expected the step-dots markup and scroll machinery to be removed from ui.html (found %q)", gone)
 				}
 			}
 
-			if !strings.Contains(body, `querySelectorAll(".step-dots")`) {
-				t.Errorf("expected JS wiring that toggles .step-dots edge fades based on scroll position (fades shown only when scrollable) in ui.html")
-			}
-
-			// Regression: renderBoardView rewrites boardEl.innerHTML on every
-			// relative-time bucket / selection change, which recreated every
-			// .step-dots at scrollLeft=0. The horizontal scroll offset must be
-			// captured before the rewrite and restored afterwards.
-			renderBoardSrc, err := extractJSFunction(body, "renderBoardView")
+			// The aria-valuenow/fill width must be computed in
+			// renderStepProgressHTML, not hardcoded in CSS.
+			progressSrc, err := extractJSFunction(body, "renderStepProgressHTML")
 			if err != nil {
-				t.Fatalf("extract renderBoardView: %v", err)
-			}
-			const stepDotsSelector = `querySelectorAll(".kcard[data-run-id] .step-dots")`
-			if got := strings.Count(renderBoardSrc, stepDotsSelector); got < 2 {
-				t.Fatalf("expected renderBoardView to both capture and restore .step-dots scroll offsets (selector %q, found %d occurrences)", stepDotsSelector, got)
-			}
-			captureIdx := strings.Index(renderBoardSrc, stepDotsSelector)
-			innerHTMLIdx := strings.Index(renderBoardSrc, "boardEl.innerHTML")
-			fadesIdx := strings.Index(renderBoardSrc, "syncStepDotsFades(boardEl)")
-			restoreIdx := strings.LastIndex(renderBoardSrc, stepDotsSelector)
-			if innerHTMLIdx < 0 || fadesIdx < 0 {
-				t.Fatalf("expected boardEl.innerHTML assignment and syncStepDotsFades(boardEl) call in renderBoardView")
-			}
-			if !(captureIdx < innerHTMLIdx && fadesIdx < restoreIdx) {
-				t.Errorf("expected .step-dots scroll offsets captured before boardEl.innerHTML and restored after syncStepDotsFades (capture=%d innerHTML=%d fades=%d restore=%d)", captureIdx, innerHTMLIdx, fadesIdx, restoreIdx)
+				t.Fatalf("extract renderStepProgressHTML: %v", err)
 			}
 			for _, want := range []string{
-				"stepScrolls[card.dataset.runId] =",
-				"const saved = stepScrolls[card.dataset.runId]",
-				"Math.min(saved, maxScroll)",
+				`role="progressbar"`,
+				`aria-valuenow="`,
+				"step-progress-fill",
+				`style="width:`,
 			} {
-				if !strings.Contains(renderBoardSrc, want) {
-					t.Errorf("expected renderBoardView to preserve .step-dots scrollLeft per run card (missing %q)", want)
+				if !strings.Contains(progressSrc, want) {
+					t.Errorf("expected renderStepProgressHTML to emit %q in ui.html", want)
 				}
 			}
 		})
@@ -2615,8 +2601,6 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 				"isDeletableRun",
 				"isDeleteRunModalOpen",
 				"findCardElementByRunId",
-				"syncStepDotsFade",
-				"syncStepDotsFades",
 				"renderBoardView",
 				"closeSettingsMenu",
 				"openKeybindingsModal",
