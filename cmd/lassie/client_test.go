@@ -506,12 +506,13 @@ func TestRunCoordinatorReportStepRewindValidation(t *testing.T) {
 }
 
 type fakeClientCoordinator struct {
-	deleted    []string
-	deleteErr  error
-	messages   []string
-	messageErr error
-	briefing   app.CoordinatorBriefing
-	wait       app.WaitOutcome
+	deleted     []string
+	deleteErr   error
+	messages    []string
+	messageErr  error
+	briefing    app.CoordinatorBriefing
+	wait        app.WaitOutcome
+	waitedSteps []string
 }
 
 func (f *fakeClientCoordinator) Cancel(ctx context.Context, runID string) error { return nil }
@@ -529,6 +530,10 @@ func (f *fakeClientCoordinator) StartStep(ctx context.Context, runID, stepID, pr
 	return app.StepStart{}, nil
 }
 func (f *fakeClientCoordinator) WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error) {
+	return f.wait, nil
+}
+func (f *fakeClientCoordinator) WaitSteps(ctx context.Context, runID string, stepIDs []string) (app.WaitOutcome, error) {
+	f.waitedSteps = stepIDs
 	return f.wait, nil
 }
 func (f *fakeClientCoordinator) ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error {
@@ -643,6 +648,42 @@ func TestCoordinatorWaitStepPrintsWorkerOutput(t *testing.T) {
 				t.Errorf("stdout = %q, want %q", output, tc.want)
 			}
 		})
+	}
+}
+
+func TestCoordinatorWaitStepOnSeveralSteps(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+	coordinator := &fakeClientCoordinator{wait: app.WaitOutcome{Step: "security_review", State: "done"}}
+	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{Version: 1}, nil, coordinator)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+	paths := runtimePaths{socket: socket}
+
+	output := captureStdout(t, func() {
+		err := runCoordinatorCommand(paths, []string{"wait-step", "--run", "run-1", "--step", "code_review", "--step", "security_review"})
+		if err != nil {
+			t.Fatalf("wait-step unexpected error: %v", err)
+		}
+	})
+	if strings.Join(coordinator.waitedSteps, ",") != "code_review,security_review" {
+		t.Errorf("waited steps = %v, want both steps", coordinator.waitedSteps)
+	}
+	if output != "step security_review settled: done\n" {
+		t.Errorf("stdout = %q, want the step that settled first", output)
+	}
+
+	err = runCoordinatorCommand(paths, []string{"report-step", "--run", "run-1", "--step", "a", "--step", "b", "--status", "succeeded"})
+	if err == nil || !strings.Contains(err.Error(), "only wait-step accepts more than one --step") {
+		t.Errorf("report-step with two steps error = %v, want a refusal", err)
 	}
 }
 

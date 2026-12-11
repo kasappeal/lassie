@@ -15,7 +15,7 @@ func TestEmbeddedPrompts(t *testing.T) {
 	}
 
 	protocol := CoordinatorProtocol("run-1")
-	for _, fragment := range []string{"## Protocol", "select-workflow", "--title", "report-step", `shell:`, "settled", "parallel group", "start every step of the"} {
+	for _, fragment := range []string{"## Protocol", "select-workflow", "--title", "report-step", `shell:`, "settled", "parallel group", "start every step of the", "--step <step> [--step <step>...]"} {
 		if !strings.Contains(protocol, fragment) {
 			t.Errorf("protocol missing %q", fragment)
 		}

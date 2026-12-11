@@ -74,7 +74,7 @@ A [parallel group](configuration.md#parallel-groups) is a set of steps meant to 
 - An **agent child** starts its worker and returns at once, as usual.
 - A **command child** also returns at once: the command runs on in the background and Lassie settles it from the exit code. `wait-step` on it blocks until the command finishes and prints `succeeded` or `failed`.
 
-The coordinator then waits on and reports each agent child. The group settles when its last child settles:
+The coordinator then waits on all open children at once (`wait-step --step a --step b`), which returns as soon as the first of them settles. It checks and reports that child (agent children only; command children are already settled), then waits again on the children still open. The group settles when its last child settles:
 
 - every child succeeded: the plan moves on to the step after the group;
 - any child failed: the group fails. A failed child does not stop its siblings or the run by itself; Lassie waits for all of them first.

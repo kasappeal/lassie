@@ -14,9 +14,11 @@ lassie coordinator start-step --run {{RUN_ID}} --step <step> --prompt "<your bri
       list each step's intent: that is the workflow author's plan for the
       step — base your briefing on it, adapted with the task's specifics.
 
-lassie coordinator wait-step --run {{RUN_ID}} --step <step>
+lassie coordinator wait-step --run {{RUN_ID}} --step <step> [--step <step>...]
       Blocks until the worker settles; prints its state and the end of its
       screen (its final answer). Use it to monitor before judging the work.
+      With several --step flags it returns as soon as the first of them
+      settles and prints which one; call it again with the steps still open.
       Command steps (their intent starts with "shell:") are settled by
       Lassie from their exit code — never report them. Outside a parallel
       group, start-step runs them to the end: do not wait, just continue.
@@ -49,7 +51,8 @@ lassie coordinator request-user --run {{RUN_ID}} --question "<what you need>"
 Sequence: read the run facts below, select the workflow if needed, then for
 each step in order: start-step, wait-step, inspect the work (read the diff,
 run the checks), report-step. For a parallel group, start every step of the
-group first, then wait on, inspect, and report each one; move past the group
+group first, then wait-step with every open step of the group, inspect and
+report the one that settled, and repeat with the rest; move past the group
 only once all its steps have settled. The run must end through a report.
 Do not stop early: when you have nothing pending, the run is either
 reported or asked for.

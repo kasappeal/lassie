@@ -109,6 +109,10 @@ A **command step inside a parallel group** does not block: the response comes ba
 
 Long-poll: blocks until the step's agent settles, returns `{"step": "...", "state": "done|idle|blocked|unknown", "output": "..."}`. `output` is the end of the worker's screen — its final answer — when the executor can read it (omitted otherwise); a failed read gives `(worker output unavailable: <reason>)` instead of failing the wait. The coordinator monitors workers through this — never through the environment directly. For a command step, it blocks until the command has finished and returns the step status as the state (`succeeded` or `failed`), with no `output`.
 
+### `GET /v1/runs/{id}/wait?step=<step>&step=<step>`
+
+Long-poll on several steps at once: blocks until the **first** of the listed steps settles and returns its outcome, in the same shape as the single-step wait (`step` names the one that settled). The waits on the other steps are cancelled. A step that has already settled returns at once, so list only the steps still open. `400` without any `step` parameter · `404` when a listed step does not exist (checked before any wait starts).
+
 ### `POST /v1/runs/{id}/steps/{step}/report`
 
 The coordinator's judgment of a finished step.

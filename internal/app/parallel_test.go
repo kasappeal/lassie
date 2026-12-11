@@ -323,6 +323,41 @@ func TestParallelGroupRewind(t *testing.T) {
 	})
 }
 
+func TestWaitStepsReturnsTheFirstStepToSettle(t *testing.T) {
+	ctx := context.Background()
+	slow := make(chan struct{})
+	workflows := fakeWorkflows{"verify": domain.WorkflowSnapshot{
+		Version: 1, Name: "verify", Description: "Checks in parallel",
+		Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Implement"},
+			{ID: "verify", Type: domain.StepTypeParallel, Steps: []domain.WorkflowStep{
+				{ID: "test", Type: domain.StepTypeCommand, Run: "make test"},
+				{ID: "lint", Type: domain.StepTypeCommand, Run: "make lint"},
+			}},
+		},
+	}}
+	svc, _ := newParallelRun(t, workflows, &gatedCommander{gates: map[string]chan struct{}{"test": slow}})
+	startStep(t, svc, "test")
+	startStep(t, svc, "lint")
+
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	outcome, err := svc.WaitSteps(waitCtx, "run-1", []string{"test", "lint"})
+	if err != nil {
+		t.Fatalf("WaitSteps(): %v", err)
+	}
+	if outcome.Step != "lint" || outcome.State != "succeeded" {
+		t.Errorf("outcome = %+v, want lint succeeded while test still runs", outcome)
+	}
+
+	if _, err := svc.WaitSteps(ctx, "run-1", []string{"lint", "nope"}); !errors.Is(err, app.ErrStepNotFound) {
+		t.Errorf("WaitSteps(unknown) error = %v, want ErrStepNotFound", err)
+	}
+
+	close(slow)
+	waitStep(t, svc, "test")
+}
+
 func TestParallelGroupChildrenSettlingTogetherKeepBothResults(t *testing.T) {
 	gate := make(chan struct{})
 	workflows := fakeWorkflows{"verify": domain.WorkflowSnapshot{

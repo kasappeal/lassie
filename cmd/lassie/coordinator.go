@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -25,7 +26,8 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	workflow := flags.String("workflow", "", "the workflow to select")
 	reason := flags.String("reason", "", "why this workflow fits")
 	title := flags.String("title", "", "concise 3-7 word task title")
-	step := flags.String("step", "", "the step id")
+	var steps stepList
+	flags.Var(&steps, "step", "the step id (wait-step: repeat it to wait for the first of several steps)")
 	prompt := flags.String("prompt", "", "briefing for the step agent")
 	status := flags.String("status", "", "succeeded or failed")
 	summary := flags.String("summary", "", "what happened")
@@ -33,6 +35,13 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	question := flags.String("question", "", "what you need from the user")
 	if err := flags.Parse(rest); err != nil {
 		return err
+	}
+	if len(steps) > 1 && command != "wait-step" {
+		return fmt.Errorf("only wait-step accepts more than one --step")
+	}
+	step := ""
+	if len(steps) > 0 {
+		step = steps[0]
 	}
 
 	// wait-step blocks until the worker settles; the HTTP client must not
@@ -83,25 +92,30 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		}
 		return nil
 	case "start-step":
-		if *step == "" || *prompt == "" {
+		if step == "" || *prompt == "" {
 			return fmt.Errorf(`usage: lassie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]`)
 		}
-		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/steps/"+*step+"/start",
+		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/steps/"+step+"/start",
 			map[string]string{"prompt": *prompt}, &map[string]any{})
 		if err != nil {
 			return err
 		}
 		return coordinatorOutput(status, raw)
 	case "wait-step":
-		if *step == "" {
-			return fmt.Errorf(`usage: lassie coordinator wait-step --step <id> [--run <id>]`)
+		if step == "" {
+			return fmt.Errorf(`usage: lassie coordinator wait-step --step <id> [--step <id>...] [--run <id>]`)
 		}
 		var outcome struct {
 			Step   string `json:"step"`
 			State  string `json:"state"`
 			Output string `json:"output"`
 		}
-		status, raw, err := client.do(http.MethodGet, "/v1/runs/"+*runID+"/steps/"+*step+"/wait", nil, &outcome)
+		path := "/v1/runs/" + *runID + "/steps/" + step + "/wait"
+		if len(steps) > 1 {
+			query := url.Values{"step": steps}
+			path = "/v1/runs/" + *runID + "/wait?" + query.Encode()
+		}
+		status, raw, err := client.do(http.MethodGet, path, nil, &outcome)
 		if err != nil {
 			return err
 		}
@@ -116,7 +130,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		}
 		return nil
 	case "report-step":
-		if *step == "" || *status == "" {
+		if step == "" || *status == "" {
 			return fmt.Errorf(`usage: lassie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--rewind-to <step-id>] [--run <id>]`)
 		}
 		if *rewindTo != "" && *status != "failed" {
@@ -126,7 +140,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		if *rewindTo != "" {
 			body["rewind_to"] = *rewindTo
 		}
-		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/steps/"+*step+"/report",
+		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/steps/"+step+"/report",
 			body, &map[string]any{})
 		if err != nil {
 			return err
@@ -137,7 +151,7 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 			return fmt.Errorf(`usage: lassie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]`)
 		}
 		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/user-request",
-			map[string]string{"question": *question, "step": *step}, &map[string]any{})
+			map[string]string{"question": *question, "step": step}, &map[string]any{})
 		if err != nil {
 			return err
 		}
@@ -163,4 +177,14 @@ func newPollClient(socket string) *apiClient {
 	client := newAPIClient(socket)
 	client.http.Timeout = 24 * time.Hour
 	return client
+}
+
+// stepList collects a repeated --step flag.
+type stepList []string
+
+func (l *stepList) String() string { return strings.Join(*l, ",") }
+
+func (l *stepList) Set(value string) error {
+	*l = append(*l, value)
+	return nil
 }

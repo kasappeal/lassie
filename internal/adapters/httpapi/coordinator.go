@@ -18,6 +18,7 @@ type RunCoordinatorAPI interface {
 	Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error)
 	StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error)
 	WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error)
+	WaitSteps(ctx context.Context, runID string, stepIDs []string) (app.WaitOutcome, error)
 	ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error
 	RequestUser(ctx context.Context, runID, question, stepID string) error
 	Answer(ctx context.Context, runID, answer string) error
@@ -59,6 +60,24 @@ func (s *Server) handleWaitStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	outcome, err := s.coordinator.WaitStep(r.Context(), r.PathValue("id"), r.PathValue("step"))
+	if err != nil {
+		writeCoordinatorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, outcome)
+}
+
+// handleWaitSteps waits for the first of several steps: ?step=a&step=b.
+func (s *Server) handleWaitSteps(w http.ResponseWriter, r *http.Request) {
+	if !s.coordinatorAvailable(w, r) {
+		return
+	}
+	steps := r.URL.Query()["step"]
+	if len(steps) == 0 {
+		writeMessage(w, http.StatusBadRequest, "at least one step query parameter is required")
+		return
+	}
+	outcome, err := s.coordinator.WaitSteps(r.Context(), r.PathValue("id"), steps)
 	if err != nil {
 		writeCoordinatorError(w, err)
 		return

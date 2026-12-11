@@ -614,6 +614,42 @@ func (s *CoordinatorService) WaitStep(ctx context.Context, runID, stepID string)
 	return outcome, nil
 }
 
+// WaitSteps long-polls until the first of the given steps settles and
+// returns its outcome, as WaitStep would. The waits on the other steps are
+// cancelled. A coordinator driving a parallel group waits on all its open
+// steps at once and handles whichever finishes first.
+func (s *CoordinatorService) WaitSteps(ctx context.Context, runID string, stepIDs []string) (WaitOutcome, error) {
+	if len(stepIDs) == 0 {
+		return WaitOutcome{}, fmt.Errorf("%w: no step to wait for", ErrStepNotFound)
+	}
+	// Unknown steps fail at once, before any wait starts.
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return WaitOutcome{}, err
+	}
+	for _, stepID := range stepIDs {
+		if _, err := s.stepByID(run, stepID); err != nil {
+			return WaitOutcome{}, err
+		}
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		outcome WaitOutcome
+		err     error
+	}
+	results := make(chan result, len(stepIDs))
+	for _, stepID := range stepIDs {
+		go func() {
+			outcome, err := s.WaitStep(ctx, run.ID, stepID)
+			results <- result{outcome, err}
+		}()
+	}
+	first := <-results
+	return first.outcome, first.err
+}
+
 // commandPollInterval is how often waitCommand reads the ledger.
 const commandPollInterval = 250 * time.Millisecond
 
