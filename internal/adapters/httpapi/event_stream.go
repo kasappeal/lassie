@@ -59,6 +59,12 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
+	// Firefox fires EventSource's open event only once body data arrives
+	// (https://bugzilla.mozilla.org/show_bug.cgi?id=780396), so the stream
+	// starts with a comment instead of waiting for the first event.
+	if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
+		return
+	}
 	controller := http.NewResponseController(w)
 	if err := controller.Flush(); err != nil {
 		return

@@ -22,8 +22,8 @@ func TestUIRefreshesFromEventStream(t *testing.T) {
 	if strings.Contains(body, "setInterval(pollAll") {
 		t.Errorf("ui.html still polls the API on a timer")
 	}
-	if !strings.Contains(body, "\n  connectEventStream();\n") {
-		t.Errorf("ui.html must connect to the event stream on load")
+	if !strings.Contains(body, "\n  pollAll();\n  connectEventStream();\n") {
+		t.Errorf("ui.html must fetch the board on load, without waiting for the stream, and connect to it")
 	}
 
 	var sources []string
