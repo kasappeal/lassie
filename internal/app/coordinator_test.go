@@ -1788,10 +1788,10 @@ func TestExecLifecycleHookRunner(t *testing.T) {
 	}
 }
 
-// A run's sandbox (whatever setup_script builds) is gone after settlement,
-// a Docker restart, or a reboot. Lassie re-runs setup_script before it hands
-// the coordinator new input, and runs teardown_script when the run is deleted.
-func TestCoordinatorRecreatesSandbox(t *testing.T) {
+// What setup_script prepared is gone after settlement or may be after a
+// restart. Lassie re-runs setup_script before it hands the coordinator new
+// input, and runs teardown_script when the run is deleted.
+func TestCoordinatorRerunsSetupScript(t *testing.T) {
 	ctx := context.Background()
 	const setup, teardown = "/project/.lassie/setup.sh", "/project/.lassie/teardown.sh"
 	configWithScripts := func() domain.Config {
@@ -1838,7 +1838,7 @@ func TestCoordinatorRecreatesSandbox(t *testing.T) {
 		}
 	})
 
-	t.Run("message to a running run does not touch the sandbox", func(t *testing.T) {
+	t.Run("message to a running run does not re-run setup_script", func(t *testing.T) {
 		hooks := &fakeHookRunner{}
 		svc, _, _ := newRun(t, domain.RunRunning, hooks)
 		if err := svc.Message(ctx, "run-1", "hi"); err != nil {
@@ -1872,11 +1872,11 @@ func TestCoordinatorRecreatesSandbox(t *testing.T) {
 			{domain.RunWaitingForUser, func(svc *app.CoordinatorService) error { return svc.Answer(ctx, "run-1", "B") }},
 		} {
 			t.Run(string(tc.status), func(t *testing.T) {
-				hooks := &fakeHookRunner{failFor: map[string]error{setup: errors.New("docker is down")}}
+				hooks := &fakeHookRunner{failFor: map[string]error{setup: errors.New("exit status 1")}}
 				svc, messenger, store := newRun(t, tc.status, hooks)
 				err := tc.deliver(svc)
-				if err == nil || !strings.Contains(err.Error(), "re-create the run's sandbox") || !strings.Contains(err.Error(), "docker is down") {
-					t.Fatalf("error = %v, want a sandbox re-creation error with the cause", err)
+				if err == nil || !strings.Contains(err.Error(), "re-run setup_script") || !strings.Contains(err.Error(), "exit status 1") {
+					t.Fatalf("error = %v, want a setup_script error with the cause", err)
 				}
 				if len(messenger.delivered) != 0 {
 					t.Errorf("delivered = %v, want nothing", messenger.delivered)

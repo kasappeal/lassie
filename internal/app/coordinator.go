@@ -782,7 +782,7 @@ func (s *CoordinatorService) Delete(ctx context.Context, runID string) error {
 	}
 	defer s.releaseRunConfig(run.ID)
 
-	// A message or answer may have re-created the sandbox after settlement.
+	// A message or answer may have re-run setup_script after settlement.
 	_ = runTeardownHook(ctx, s.Hooks, s.configForRun(run.ID), s.Worktrees, run)
 	if s.WorkspaceCloser != nil {
 		_ = s.WorkspaceCloser.CloseRunWorkspace(ctx, run)
@@ -829,9 +829,9 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 	if agentName == "" {
 		return fmt.Errorf("run %s has no coordinator session to answer", run.ID)
 	}
-	// A waiting run may have lost its sandbox (restart, Docker crash): the
-	// coordinator resumes with shell commands, so rebuild it first.
-	if err := s.ensureSandbox(ctx, run); err != nil {
+	// A restart may have undone what setup_script prepared, and the
+	// coordinator resumes with shell commands: re-run it first.
+	if err := s.rerunSetup(ctx, run); err != nil {
 		return err
 	}
 	if err := s.messenger.Deliver(ctx, agentName, answerMessage(answer)); err != nil {
@@ -874,9 +874,9 @@ func (s *CoordinatorService) Message(ctx context.Context, runID, message string)
 	prompt := userMessagePrompt(message)
 	if run.Status.IsFinal() {
 		prompt = settledMessagePrompt(run.Status, message)
-		// teardown_script removed the sandbox at settlement; the coordinator
-		// needs it again for its shell, e.g. to submit new work.
-		if err := s.ensureSandbox(ctx, run); err != nil {
+		// teardown_script undid setup_script at settlement; the coordinator
+		// needs its shell again, e.g. to submit new work.
+		if err := s.rerunSetup(ctx, run); err != nil {
 			return err
 		}
 	}
@@ -891,18 +891,18 @@ func (s *CoordinatorService) Message(ctx context.Context, runID, message string)
 	return s.saveRun(ctx, run, "user_messaged", payload)
 }
 
-// ensureSandbox re-runs the project's setup_script for a run whose sandbox
-// may be gone. setup_script must therefore be safe to run again.
-func (s *CoordinatorService) ensureSandbox(ctx context.Context, run domain.TaskRun) error {
+// rerunSetup re-runs the project's setup_script for a run whose setup may
+// have been undone. setup_script must therefore be safe to run again.
+func (s *CoordinatorService) rerunSetup(ctx context.Context, run domain.TaskRun) error {
 	cfg := s.configForRun(run.ID)
 	_, runDir, err := resolveRunDir(cfg, s.Worktrees, run)
 	if err != nil {
-		return fmt.Errorf("re-create the run's sandbox: %w", err)
+		return fmt.Errorf("re-run setup_script: %w", err)
 	}
 	// Detached from the request: a client giving up must not kill the
-	// script halfway and leave a half-built sandbox.
+	// script halfway.
 	if err := runSetupHook(context.WithoutCancel(ctx), s.Hooks, cfg, run, runDir); err != nil {
-		return fmt.Errorf("re-create the run's sandbox: %w", err)
+		return fmt.Errorf("re-run setup_script: %w", err)
 	}
 	return nil
 }
