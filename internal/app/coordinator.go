@@ -810,7 +810,13 @@ func (s *CoordinatorService) Delete(ctx context.Context, runID string) error {
 			return fmt.Errorf("remove artifacts for run %s: %w", run.ID, err)
 		}
 	}
-	if err := s.repos.DeleteTaskRun(ctx, run.ID); err != nil {
+	deleted := domain.Event{
+		ID:        s.newID(),
+		TaskRunID: run.ID,
+		Type:      "run_deleted",
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := s.repos.DeleteTaskRun(ctx, run.ID, deleted); err != nil {
 		return fmt.Errorf("delete run %s: %w", run.ID, err)
 	}
 	return nil

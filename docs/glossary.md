@@ -10,6 +10,8 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Ledger** — the SQLite state plus the append-only event history. Every transition, spawn, report, and human answer is an event; the ledger is the only complete record of what happened and why.
 
+**Event stream** — the live feed of every run's ledger events (`GET /v1/events/stream`, Server-Sent Events), in commit order. Each event carries a **sequence number** assigned when it is stored and never reused, so a client that reconnects with the last sequence it saw gets everything it missed. Deleting a run removes its history but leaves one `run_deleted` event, so deletions reach clients too. It is how external tools react to runs without polling.
+
 **Executor port** — the interface between Lassie and the outside world of agent environments. One implementation per environment; today: Herdr. Swapping environments changes this layer and nothing else.
 
 **Environment** — the tool Lassie drives agents through (Herdr today). Selected once at service start via `defaults.executor`.

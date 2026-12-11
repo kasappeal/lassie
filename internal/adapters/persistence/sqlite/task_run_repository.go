@@ -65,6 +65,7 @@ func (s *Store) CreateTaskRun(ctx context.Context, run domain.TaskRun, event dom
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit create task run: %w", err)
 	}
+	s.signalEvents()
 	return nil
 }
 
@@ -356,12 +357,17 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit save task run: %w", err)
 	}
+	s.signalEvents()
 	return nil
 }
 
 // DeleteTaskRun removes a run and its dependent events, step runs, and task in
-// child-to-parent order within a single transaction.
-func (s *Store) DeleteTaskRun(ctx context.Context, id string) error {
+// child-to-parent order within a single transaction, then stores the deletion
+// event, which outlives the run.
+func (s *Store) DeleteTaskRun(ctx context.Context, id string, event domain.Event) error {
+	if event.TaskRunID != id {
+		return fmt.Errorf("deletion event task run ID %q does not match run %q", event.TaskRunID, id)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin delete task run: %w", err)
@@ -388,15 +394,19 @@ func (s *Store) DeleteTaskRun(ctx context.Context, id string) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM tasks WHERE id = ?", taskID); err != nil {
 		return fmt.Errorf("delete task %q for run %q: %w", taskID, id, err)
 	}
+	if err := insertEvent(ctx, tx, event); err != nil {
+		return err
+	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit delete task run: %w", err)
 	}
+	s.signalEvents()
 	return nil
 }
 
 func (s *Store) TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, type, data, created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, id, type, data, created_at
 		FROM events WHERE task_run_id = ? ORDER BY created_at, rowid`, taskRunID)
 	if err != nil {
 		return nil, fmt.Errorf("query task run events: %w", err)
@@ -407,7 +417,7 @@ func (s *Store) TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.E
 	for rows.Next() {
 		event := domain.Event{TaskRunID: taskRunID}
 		var createdAt int64
-		if err := rows.Scan(&event.ID, &event.Type, &event.Data, &createdAt); err != nil {
+		if err := rows.Scan(&event.Seq, &event.ID, &event.Type, &event.Data, &createdAt); err != nil {
 			return nil, fmt.Errorf("scan task run event: %w", err)
 		}
 		event.CreatedAt = time.Unix(0, createdAt).UTC()

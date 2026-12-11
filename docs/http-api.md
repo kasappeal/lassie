@@ -52,13 +52,29 @@ Run header (id, state, project, base commit, timestamps, task with `id`, `title`
 
 The append-only event history, ordered: every transition, spawn, triage decision, report, and human answer, plus the user messages delivered to the coordinator, with JSON payloads.
 
+### `GET /v1/events/stream`
+
+The [event stream](glossary.md): every run's ledger events as [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) (`text/event-stream`), in the order they were committed. Each message's `id` is the event's sequence number and its `data` is one event in the same shape as `GET /v1/runs/{id}/events`:
+
+```text
+id: 42
+data: {"id":"01a2…","task_run_id":"01a2…","type":"run_succeeded","data":{…},"created_at":"2026-10-30T12:00:00Z"}
+```
+
+- Without a `Last-Event-ID` header the stream starts at the newest event: only events committed after the connection opened are sent.
+- With `Last-Event-ID: <seq>` (sent automatically by a reconnecting browser `EventSource`), every event after that sequence is replayed first, then live events follow. Sequence numbers are never reused, so nothing is skipped. A deleted run's history is gone, but its `run_deleted` event is still replayed.
+- A `: keepalive` comment is sent every 15 seconds while nothing happens.
+- The stream ends when the service shuts down; clients reconnect with their last `id`.
+
+`400` when `Last-Event-ID` is not a sequence number · `503` when the stream is not wired on the server.
+
 ### `POST /v1/runs/{id}/cancel`
 
 Stop a `queued`, `running`, or `waiting_for_user` run. Records `run_cancelled`, frees capacity; a coordinator mid-turn observes it on its next reload. `409` when the run is already settled.
 
 ### `DELETE /v1/runs/{id}`
 
-Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace, after running the project's `teardown_script` (best-effort). Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
+Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace, after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so [event stream](#get-v1eventsstream) clients learn about the deletion even after reconnecting. Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
 
 ## Coordinator contract
 

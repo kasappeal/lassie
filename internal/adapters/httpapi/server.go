@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/kasappeal/lassie/internal/app"
@@ -50,7 +51,13 @@ type Server struct {
 	starter     RunStarter
 	coordinator RunCoordinatorAPI
 	reloader    Reloader
+	events      EventFeed
 	http        *http.Server
+
+	// done ends open event streams on shutdown: http.Server.Shutdown waits
+	// for active requests and never cancels them.
+	done    chan struct{}
+	closing sync.Once
 }
 
 // New wires the API. Pass a RunStarter in production so submissions reach the
@@ -65,6 +72,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 		config:      app.NewConfigSource(projects),
 		starter:     starter,
 		coordinator: coordinator,
+		done:        make(chan struct{}),
 	}
 
 	mux := http.NewServeMux()
@@ -74,6 +82,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("POST /v1/reload", server.handleReload)
 	mux.HandleFunc("GET /v1/projects", server.handleProjects)
 	mux.HandleFunc("GET /v1/workflows", server.handleWorkflows)
+	mux.HandleFunc("GET /v1/events/stream", server.handleEventStream)
 	mux.HandleFunc("GET /v1/runs", server.handleListRuns)
 	mux.HandleFunc("POST /v1/runs", server.handleSubmitRun)
 	mux.HandleFunc("GET /v1/runs/{id}", server.handleGetRun)
@@ -122,6 +131,7 @@ func (s *Server) Serve(ln net.Listener) error {
 
 // Shutdown gracefully drains in-flight requests.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.closing.Do(func() { close(s.done) })
 	return s.http.Shutdown(ctx)
 }
 

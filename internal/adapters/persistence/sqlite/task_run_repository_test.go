@@ -423,7 +423,8 @@ func TestDeleteTaskRun(t *testing.T) {
 		t.Fatalf("CreateTaskRun(run-2): %v", err)
 	}
 
-	if err := store.DeleteTaskRun(ctx, "run-1"); err != nil {
+	deleted := newTestEvent("event-4", "run-1", "run_deleted", run1.CreatedAt.Add(2*time.Minute))
+	if err := store.DeleteTaskRun(ctx, "run-1", deleted); err != nil {
 		t.Fatalf("DeleteTaskRun(run-1) unexpected error: %v", err)
 	}
 
@@ -434,8 +435,9 @@ func TestDeleteTaskRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TaskRunEvents(run-1): %v", err)
 	}
-	if len(events) != 0 {
-		t.Errorf("len(events) for deleted run = %d, want 0", len(events))
+	// Only the deletion event outlives the run, for event stream clients.
+	if len(events) != 1 || events[0].ID != "event-4" || events[0].Type != "run_deleted" {
+		t.Errorf("events for deleted run = %+v, want only the run_deleted event", events)
 	}
 
 	for _, table := range []struct {
@@ -445,7 +447,7 @@ func TestDeleteTaskRun(t *testing.T) {
 		{"SELECT COUNT(*) FROM tasks WHERE id = ?", "task-1"},
 		{"SELECT COUNT(*) FROM task_runs WHERE id = ?", "run-1"},
 		{"SELECT COUNT(*) FROM step_runs WHERE task_run_id = ?", "run-1"},
-		{"SELECT COUNT(*) FROM events WHERE task_run_id = ?", "run-1"},
+		{"SELECT COUNT(*) FROM events WHERE task_run_id = ? AND type != 'run_deleted'", "run-1"},
 	} {
 		var count int
 		if err := store.db.QueryRowContext(ctx, table.query, table.arg).Scan(&count); err != nil {
@@ -462,7 +464,7 @@ func TestDeleteTaskRun(t *testing.T) {
 	}
 
 	// Deleting a missing run returns ErrTaskRunNotFound.
-	if err := store.DeleteTaskRun(ctx, "run-1"); !errors.Is(err, app.ErrTaskRunNotFound) {
+	if err := store.DeleteTaskRun(ctx, "run-1", newTestEvent("event-5", "run-1", "run_deleted", run1.CreatedAt)); !errors.Is(err, app.ErrTaskRunNotFound) {
 		t.Errorf("DeleteTaskRun(missing) error = %v, want ErrTaskRunNotFound", err)
 	}
 }

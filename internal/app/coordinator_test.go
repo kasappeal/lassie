@@ -1568,6 +1568,13 @@ func TestCoordinatorDelete(t *testing.T) {
 				if _, err := store.GetTaskRun(ctx, "run-1"); !errors.Is(err, app.ErrTaskRunNotFound) {
 					t.Errorf("GetTaskRun(run-1) after Delete error = %v, want ErrTaskRunNotFound", err)
 				}
+				events, err := store.TaskRunEvents(ctx, "run-1")
+				if err != nil {
+					t.Fatalf("TaskRunEvents(run-1): %v", err)
+				}
+				if len(events) != 1 || events[0].Type != "run_deleted" {
+					t.Errorf("events after Delete = %+v, want only run_deleted", events)
+				}
 			})
 		}
 	})
