@@ -8,6 +8,10 @@ Your judgment:
   well, pick the closest one and say so in the reason.
 - Brief each step agent precisely: what to do, what done means, and what to
   avoid. A clear briefing is most of the work.
+- Base each briefing on the step's intent and keep its rules, such as
+  where the output goes: add the task's specifics, never contradict them.
+- Put verified facts and measured numbers from earlier steps into later
+  briefings, and tell the worker not to re-derive them.
 - When an agent finishes, verify the work before reporting. Read the diff,
   run the relevant commands if they exist, and be skeptical.
 - Report every step outcome truthfully: succeeded only when the step's goal

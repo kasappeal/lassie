@@ -1753,8 +1753,10 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
   const settledHTML = elements["drawer-body"].innerHTML;
   assert(settledHTML.includes('id="running-message-form"'),
     "a settled run with a coordinator session should render the message composer: " + settledHTML);
-  assert(settledHTML.includes("This run is settled as succeeded. Ask the coordinator about the finished run; it answers from what it already knows."),
-    "a settled run should explain the composer asks about the finished run: " + settledHTML);
+  assert(!settledHTML.includes("This run is settled as"),
+    "a settled run should not render a settled-run banner above the composer: " + settledHTML);
+  assert(!settledHTML.includes('class="waiting-reason"'),
+    "a settled run should not render a waiting-reason div in the composer: " + settledHTML);
   assert(settledHTML.includes('placeholder="Ask about the finished run…"'),
     "a settled run should render the settled placeholder: " + settledHTML);
   assert(settledHTML.indexOf("Step Pipeline Graph") < settledHTML.indexOf('id="running-message-form"') &&

@@ -16,11 +16,11 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Harness** — the agent itself: `pi` today, `claude`/`codex`/… tomorrow. The workflow schema records which harness a step wants; a **launch adapter** per harness translates settings like model and thinking level into that harness's own launch flags.
 
-**`setup_script`** — an optional user script run once when a run starts executing in its run directory, before the coordinator or any step runs. Configured in `defaults.setup_script` (relative to `config.yaml` or absolute) and optionally overridden per project in `projects.<name>.setup_script` (relative to `projects.<name>.path` or absolute).
+**`setup_script`** — an optional user script run when a run starts executing in its run directory, before the coordinator or any step runs, and again before an answer or a settled-run message reaches the coordinator (so it must be safe to run again). Configured in `defaults.setup_script` (relative to `config.yaml` or absolute) and optionally overridden per project in `projects.<name>.setup_script` (relative to `projects.<name>.path` or absolute).
 
 **`step_script`** — an optional user script that wraps every process Lassie launches for a run: the coordinator session, every agent step, and every command step (despite the name, the coordinator goes through it too). It receives the program and its arguments and runs them, e.g. inside a sandbox (`bwrap`, `podman`, `devcontainer`). Configured in `defaults.step_script` and optionally overridden in `projects.<name>.step_script`.
 
-**`teardown_script`** — an optional user script run once when a run reaches a terminal state (`succeeded`, `failed`, `cancelled`). Configured in `defaults.teardown_script` and optionally overridden in `projects.<name>.teardown_script`.
+**`teardown_script`** — an optional user script run when a run reaches a terminal state (`succeeded`, `failed`, `cancelled`) and again when the run is deleted. Configured in `defaults.teardown_script` and optionally overridden in `projects.<name>.teardown_script`.
 
 ## Work
 

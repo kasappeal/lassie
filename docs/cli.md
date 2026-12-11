@@ -78,11 +78,11 @@ Connects your terminal to the run's coordinator session — the latest coordinat
 
 ### `lassie answer <run-id> <reply...>`
 
-Delivers your reply to a run in `waiting_for_user`. The reply travels to the coordinator as a new prompt ("The user answered your question: … — Continue the run"), the run returns to `running`, and a `user_answered` event is recorded. Every run is coordinated, so every waiting run can be resumed this way; a run whose coordinator session was never persisted (e.g. interrupted between start and session creation) is rejected.
+Delivers your reply to a run in `waiting_for_user`. The project's `setup_script` runs again first, restoring what it prepared in case a restart undid it. The reply travels to the coordinator as a new prompt ("The user answered your question: … — Continue the run"), the run returns to `running`, and a `user_answered` event is recorded. Every run is coordinated, so every waiting run can be resumed this way; a run whose coordinator session was never persisted (e.g. interrupted between start and session creation) is rejected.
 
 ### `lassie message <run-id> <message...>`
 
-Delivers a message to a run's coordinator. For a `running` run it travels to the coordinator session as a new prompt ("The user sent you a message: … — Continue the run"); for a settled run (`succeeded`, `failed`, `cancelled`) the prompt says the run has settled ("The run has settled as … — Answer questions about the finished run from what you already know…"): the coordinator answers questions about the finished run from what it knows, the settled worktree must not be edited, and a request for new work is acted on by the coordinator itself — it submits a new run (`lassie run --project …`) and tells you the new run is queued. In both cases the run state and step states do not change, and a `user_messaged` event is recorded. `queued` and `waiting_for_user` (use `lassie answer`) are rejected with a conflict; a run whose coordinator session was never persisted is rejected as well.
+Delivers a message to a run's coordinator. For a `running` run it travels to the coordinator session as a new prompt ("The user sent you a message: … — Continue the run"); for a settled run (`succeeded`, `failed`, `cancelled`) the prompt says the run has settled ("The run has settled as … — Answer questions about the finished run from what you already know…"): the coordinator answers questions about the finished run from what it knows, the settled worktree must not be edited, and a request for new work is acted on by the coordinator itself — it submits a new run (`lassie run --project …`) and tells you the new run is queued. For a settled run the project's `setup_script` runs again first, restoring what `teardown_script` removed, so the coordinator can run commands again. In both cases the run state and step states do not change, and a `user_messaged` event is recorded. `queued` and `waiting_for_user` (use `lassie answer`) are rejected with a conflict; a run whose coordinator session was never persisted is rejected as well.
 
 ### `lassie cancel <run-id>`
 
@@ -90,7 +90,7 @@ Stops a `queued`, `running`, or `waiting_for_user` run. The state change and a `
 
 ### `lassie delete <run-id>`
 
-Removes a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace. Active runs (`queued`, `running`, `waiting_for_user`) are rejected with a conflict — cancel or settle them first.
+Removes a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace, after running the project's `teardown_script` (best-effort). Active runs (`queued`, `running`, `waiting_for_user`) are rejected with a conflict — cancel or settle them first.
 
 ## Catalog
 
@@ -112,7 +112,7 @@ lassie coordinator report-step --step <id> --status succeeded|failed --summary "
 lassie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]
 ```
 
-The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$LASSIE_RUN_ID`, which coordinator sessions carry. Passing `--title` to `select-workflow` updates the run's task title and re-derives its slug, recording both in the `workflow_selected` event. `wait-step` is a long poll that blocks until the step's agent settles and prints its state. Reporting `succeeded` with `report-step` closes the step's execution tab when `close_tabs` is enabled. `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker. You normally never type these — but they are the same API, useful for debugging a live run.
+The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$LASSIE_RUN_ID`, which coordinator sessions carry. Passing `--title` to `select-workflow` updates the run's task title and re-derives its slug, recording both in the `workflow_selected` event; `select-workflow` prints the selected workflow's steps with their intents as plain text. `wait-step` is a long poll that blocks until the step's agent settles and prints its state. Reporting `succeeded` with `report-step` closes the step's execution tab when `close_tabs` is enabled. `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker. You normally never type these — but they are the same API, useful for debugging a live run.
 
 ## Global flags and conventions
 
