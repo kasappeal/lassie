@@ -1787,3 +1787,115 @@ func TestExecLifecycleHookRunner(t *testing.T) {
 		t.Errorf("hook output = %q, want %q", string(got), want)
 	}
 }
+
+// A run's sandbox (whatever setup_script builds) is gone after settlement,
+// a Docker restart, or a reboot. Lassie re-runs setup_script before it hands
+// the coordinator new input, and runs teardown_script when the run is deleted.
+func TestCoordinatorRecreatesSandbox(t *testing.T) {
+	ctx := context.Background()
+	const setup, teardown = "/project/.lassie/setup.sh", "/project/.lassie/teardown.sh"
+	configWithScripts := func() domain.Config {
+		cfg := coordinatorConfig(nil)
+		project := cfg.Projects["lassie"]
+		project.SetupScript = setup
+		project.TeardownScript = teardown
+		cfg.Projects["lassie"] = project
+		return cfg
+	}
+	// newRun stores a run with a coordinator session in the given state.
+	newRun := func(t *testing.T, status domain.RunStatus, hooks *fakeHookRunner) (*app.CoordinatorService, *fakeMessenger, *sqlite.Store) {
+		t.Helper()
+		messenger := &fakeMessenger{}
+		svc, _, store := newCoordinator(t, t.TempDir(), describedWorkflows, configWithScripts(), nil, messenger)
+		svc.Hooks = hooks
+		run := storeRunningRun(t, store, status)
+		run.Metadata["agent_name"] = "lassie-coordinator"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save metadata: %v", err)
+		}
+		return svc, messenger, store
+	}
+	scripts := func(hooks *fakeHookRunner) []string {
+		var paths []string
+		for _, call := range hooks.recorded() {
+			paths = append(paths, call.scriptPath)
+		}
+		return paths
+	}
+
+	t.Run("message to a settled run re-runs setup_script, then delivers", func(t *testing.T) {
+		hooks := &fakeHookRunner{}
+		svc, messenger, _ := newRun(t, domain.RunSucceeded, hooks)
+		if err := svc.Message(ctx, "run-1", "open a follow-up"); err != nil {
+			t.Fatalf("Message(): %v", err)
+		}
+		calls := hooks.recorded()
+		if len(calls) != 1 || calls[0].scriptPath != setup || calls[0].env.RunID != "run-1" || calls[0].workDir != "/project" {
+			t.Errorf("hook calls = %+v, want one setup_script call for run-1 in /project", calls)
+		}
+		if len(messenger.delivered) != 1 {
+			t.Errorf("delivered = %v, want the message", messenger.delivered)
+		}
+	})
+
+	t.Run("message to a running run does not touch the sandbox", func(t *testing.T) {
+		hooks := &fakeHookRunner{}
+		svc, _, _ := newRun(t, domain.RunRunning, hooks)
+		if err := svc.Message(ctx, "run-1", "hi"); err != nil {
+			t.Fatalf("Message(): %v", err)
+		}
+		if got := scripts(hooks); len(got) != 0 {
+			t.Errorf("hook calls = %v, want none", got)
+		}
+	})
+
+	t.Run("answer re-runs setup_script, then delivers", func(t *testing.T) {
+		hooks := &fakeHookRunner{}
+		svc, messenger, _ := newRun(t, domain.RunWaitingForUser, hooks)
+		if err := svc.Answer(ctx, "run-1", "B"); err != nil {
+			t.Fatalf("Answer(): %v", err)
+		}
+		if got := scripts(hooks); len(got) != 1 || got[0] != setup {
+			t.Errorf("hook calls = %v, want [setup_script]", got)
+		}
+		if len(messenger.delivered) != 1 {
+			t.Errorf("delivered = %v, want the answer", messenger.delivered)
+		}
+	})
+
+	t.Run("a failed setup_script delivers nothing and changes nothing", func(t *testing.T) {
+		for _, tc := range []struct {
+			status  domain.RunStatus
+			deliver func(*app.CoordinatorService) error
+		}{
+			{domain.RunSucceeded, func(svc *app.CoordinatorService) error { return svc.Message(ctx, "run-1", "hi") }},
+			{domain.RunWaitingForUser, func(svc *app.CoordinatorService) error { return svc.Answer(ctx, "run-1", "B") }},
+		} {
+			t.Run(string(tc.status), func(t *testing.T) {
+				hooks := &fakeHookRunner{failFor: map[string]error{setup: errors.New("docker is down")}}
+				svc, messenger, store := newRun(t, tc.status, hooks)
+				err := tc.deliver(svc)
+				if err == nil || !strings.Contains(err.Error(), "re-create the run's sandbox") || !strings.Contains(err.Error(), "docker is down") {
+					t.Fatalf("error = %v, want a sandbox re-creation error with the cause", err)
+				}
+				if len(messenger.delivered) != 0 {
+					t.Errorf("delivered = %v, want nothing", messenger.delivered)
+				}
+				if run, _ := store.GetTaskRun(ctx, "run-1"); run.Status != tc.status {
+					t.Errorf("status = %q, want unchanged %q", run.Status, tc.status)
+				}
+			})
+		}
+	})
+
+	t.Run("delete runs teardown_script", func(t *testing.T) {
+		hooks := &fakeHookRunner{}
+		svc, _, _ := newRun(t, domain.RunSucceeded, hooks)
+		if err := svc.Delete(ctx, "run-1"); err != nil {
+			t.Fatalf("Delete(): %v", err)
+		}
+		if got := scripts(hooks); len(got) != 1 || got[0] != teardown {
+			t.Errorf("hook calls = %v, want [teardown_script]", got)
+		}
+	})
+}

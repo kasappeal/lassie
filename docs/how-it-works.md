@@ -32,7 +32,7 @@ With `-w <workflow>` the workflow is preselected. Without it, the coordinator ch
 
 ### 2. The scheduler starts it
 
-When a slot is free (`limits.max_parallel_runs`), the scheduler claims the run and moves it to `running`. If the project has a `setup_script`, it runs once in the run's directory first. A non-zero exit fails the run before any agent starts.
+When a slot is free (`limits.max_parallel_runs`), the scheduler claims the run and moves it to `running`. If the project has a `setup_script`, it runs in the run's directory first (and again later if the run's sandbox may be gone; see [configuration](configuration.md#lifecycle-hooks-setup_script-teardown_script)). A non-zero exit fails the run before any agent starts.
 
 The scheduler does not poll. It reacts to a new submission, to a run that settles, and to `lassie reload`.
 

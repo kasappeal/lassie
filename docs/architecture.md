@@ -39,7 +39,7 @@ Use cases and **ports** — the interfaces adapters fulfill and the app consumes
 - `Git` — inspection, worktree creation, and worktree/branch removal on run deletion. A deep module: four methods, a lot of behavior (orphan-branch recovery, reattachment, base-commit pinning, safe teardown).
 - `WorkflowSource` — resolve a named workflow into an immutable snapshot; list names.
 - `RunExecutor` — runs one run to settlement, returning facts (the scheduler owns transitions).
-- `LifecycleHookRunner` — runs a project's `setup_script` before execution and `teardown_script` on terminal settlement (`succeeded`, `failed`, `cancelled`).
+- `LifecycleHookRunner` — runs a project's `setup_script` before execution and again before an answer or a settled-run message (re-creating a lost sandbox), and `teardown_script` on terminal settlement (`succeeded`, `failed`, `cancelled`) and on delete.
 - `StepAgentSpawner`, `AgentMessenger`, `StepWatcher`, `StepCommandRunner`, `StepTabCloser` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker, run a deterministic command step, and close a step's execution tab once the step succeeds.
 - `BuildBriefing` — the single builder of run facts, shared by the socket API (when it existed) and the executors that inject facts into prompts.
 

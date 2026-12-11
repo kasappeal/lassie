@@ -474,7 +474,7 @@ func runAnswerCommand(paths runtimePaths, args []string) error {
 	var response struct {
 		Status string `json:"status"`
 	}
-	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs/"+runID+"/answer", map[string]string{
+	status, raw, err := newPollClient(paths.socket).do(http.MethodPost, "/v1/runs/"+runID+"/answer", map[string]string{
 		"answer": answer,
 	}, &response)
 	if err != nil {
@@ -504,7 +504,7 @@ func runMessageCommand(paths runtimePaths, args []string) error {
 	var response struct {
 		Status string `json:"status"`
 	}
-	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs/"+runID+"/message", map[string]string{
+	status, raw, err := newPollClient(paths.socket).do(http.MethodPost, "/v1/runs/"+runID+"/message", map[string]string{
 		"message": message,
 	}, &response)
 	if err != nil {
