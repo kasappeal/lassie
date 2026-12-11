@@ -88,7 +88,7 @@ For a **command step** the same call executes and settles the step itself — no
 
 ### `GET /v1/runs/{id}/steps/{step}/wait`
 
-Long-poll: blocks until the step's agent settles, returns `{"step": "...", "state": "done|idle|blocked|unknown"}`. The coordinator monitors workers through this — never through the environment directly.
+Long-poll: blocks until the step's agent settles, returns `{"step": "...", "state": "done|idle|blocked|unknown", "output": "..."}`. `output` is the end of the worker's screen — its final answer — when the executor can read it (omitted otherwise); a failed read gives `(worker output unavailable: <reason>)` instead of failing the wait. The coordinator monitors workers through this — never through the environment directly.
 
 ### `POST /v1/runs/{id}/steps/{step}/report`
 

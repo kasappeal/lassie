@@ -1788,6 +1788,60 @@ func TestExecLifecycleHookRunner(t *testing.T) {
 	}
 }
 
+// fakeOutputWatcher settles every step and, as an optional StepOutputReader,
+// returns the worker's last output.
+type fakeOutputWatcher struct {
+	output string
+	err    error
+}
+
+func (f fakeOutputWatcher) WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (string, error) {
+	return "done", nil
+}
+
+func (f fakeOutputWatcher) StepOutput(ctx context.Context, run domain.TaskRun, stepID string) (string, error) {
+	return f.output, f.err
+}
+
+// stateOnlyWatcher cannot read output: it does not implement StepOutputReader.
+type stateOnlyWatcher struct{}
+
+func (stateOnlyWatcher) WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (string, error) {
+	return "done", nil
+}
+
+func TestWaitStepReturnsWorkerOutput(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		watcher app.StepWatcher
+		want    string
+	}{
+		{"output of a settled worker", fakeOutputWatcher{output: "VERDICT: PROVEN"}, "VERDICT: PROVEN"},
+		{"a failed read is named, not hidden", fakeOutputWatcher{err: errors.New("pane gone")}, "(worker output unavailable: pane gone)"},
+		{"a watcher without output support", stateOnlyWatcher{}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openTestStore(t, t.TempDir())
+			run := storePreselectedRun(t, store, domain.RunRunning, describedWorkflows["quick-fix"])
+			run.Metadata["agent_name.implement"] = "lassie-step"
+			if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-agent", TaskRunID: run.ID, Type: "noop"}); err != nil {
+				t.Fatalf("save agent metadata: %v", err)
+			}
+			svc := app.NewCoordinatorService(store, describedWorkflows, coordinatorConfig(nil), t.TempDir(), &fakeSpawner{}, &fakeCommander{}, &fakeMessenger{}, tc.watcher)
+
+			outcome, err := svc.WaitStep(ctx, run.ID, "implement")
+			if err != nil {
+				t.Fatalf("WaitStep() unexpected error: %v", err)
+			}
+			if outcome.State != "done" || outcome.Output != tc.want {
+				t.Errorf("outcome = %+v, want state done and output %q", outcome, tc.want)
+			}
+		})
+	}
+}
+
 // What setup_script prepared is gone after settlement or may be after a
 // restart. Lassie re-runs setup_script before it hands the coordinator new
 // input, and runs teardown_script when the run is deleted.

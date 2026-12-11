@@ -92,17 +92,23 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 			return fmt.Errorf(`usage: lassie coordinator wait-step --step <id> [--run <id>]`)
 		}
 		var outcome struct {
-			Step  string `json:"step"`
-			State string `json:"state"`
+			Step   string `json:"step"`
+			State  string `json:"state"`
+			Output string `json:"output"`
 		}
 		status, raw, err := client.do(http.MethodGet, "/v1/runs/"+*runID+"/steps/"+*step+"/wait", nil, &outcome)
 		if err != nil {
 			return err
 		}
-		if err := coordinatorOutput(status, raw); err != nil {
-			return err
+		if status != http.StatusOK {
+			return coordinatorOutput(status, raw)
 		}
 		fmt.Printf("step %s settled: %s\n", outcome.Step, outcome.State)
+		// Plain text, not escaped JSON: the worker's final answer is what
+		// the coordinator judges.
+		if outcome.Output != "" {
+			fmt.Printf("\nworker output (end of its screen):\n%s\n", outcome.Output)
+		}
 		return nil
 	case "report-step":
 		if *step == "" || *status == "" {

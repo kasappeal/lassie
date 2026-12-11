@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -471,6 +472,16 @@ func (c Client) Wait(ctx context.Context, target string, until ...string) (strin
 		return "", fmt.Errorf("wait response has no agent status")
 	}
 	return result.state(), nil
+}
+
+// Read returns the last lines of an agent's terminal, unwrapped, as text.
+func (c Client) Read(ctx context.Context, target string, lines int) (string, error) {
+	output, err := c.runnerOrDefault().Output(ctx, "agent", "read", target,
+		"--source", "recent-unwrapped", "--lines", strconv.Itoa(lines))
+	if err != nil {
+		return "", fmt.Errorf("read agent %q: %w", target, err)
+	}
+	return output, nil
 }
 
 // Attach returns the command that connects the user's terminal to the agent.
