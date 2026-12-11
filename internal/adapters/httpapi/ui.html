@@ -706,6 +706,28 @@ main {
 .dag-arrow.active { color: var(--running); }
 .dag-arrow.done { color: var(--succeeded); }
 .dag-arrow svg { width: 28px; height: 16px; overflow: visible; }
+/* A parallel group is one branch column: its children stack vertically and the
+   column takes a node's width so columns stay aligned with linear nodes. */
+.dag-branch {
+  flex: 0 0 185px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.dag-branch .dag-node {
+  flex: 0 0 auto;
+  width: 100%;
+}
+.dag-branch-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+}
+.dag-branch-head .dag-step-id {
+  color: var(--faint);
+}
 
 /* Run Detail Modal */
 .run-modal-backdrop {
@@ -2534,6 +2556,77 @@ main {
     }
   }
 
+  function dagNodeHTML(st, selectedStepId, stepDurations) {
+    const s = st.status || "pending";
+    const isSelected = selectedStepId === st.step_id;
+    const attemptHTML = st.attempts && st.attempts > 0
+      ? `<span class="attempt-badge">attempt ${escapeHTML(st.attempts)}</span>`
+      : "";
+    const duration = stepDurations[st.step_id];
+    const liveAttr = duration && duration.openStart !== null
+      ? ` data-live-duration="step:${escapeHTML(st.step_id)}"`
+      : "";
+    const timeHTML = duration
+      ? `<span class="dag-step-time" title="time spent on this step"${liveAttr}>${formatDuration(duration.totalMs)}</span>`
+      : "";
+    return `
+        <div class="dag-node s-${escapeHTML(s)}${isSelected ? " selected" : ""}" role="button" tabindex="0" aria-pressed="${isSelected ? "true" : "false"}" data-step-id="${escapeHTML(st.step_id)}">
+          <div class="dag-node-head">
+            <span class="dag-step-id" title="${escapeHTML(st.step_id)}">${escapeHTML(st.step_id)}</span>
+            ${attemptHTML}
+            ${stateIconSVG(s)}
+          </div>
+          ${timeHTML}
+        </div>
+      `;
+  }
+
+  function dagArrowHTML(arrowClass) {
+    return `
+          <div class="dag-arrow ${arrowClass}" aria-hidden="true">
+            <svg viewBox="0 0 28 16">
+              <line x1="0" y1="8" x2="22" y2="8" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M18 3.5L24.5 8L18 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+        `;
+  }
+
+  // Consecutive steps sharing a non-empty group id form one parallel-branch
+  // unit; groupless steps stay single-step units.
+  function dagUnits(steps) {
+    const units = [];
+    steps.forEach(st => {
+      const group = st.group || "";
+      const last = units[units.length - 1];
+      if (group && last && last.group === group) {
+        last.steps.push(st);
+        return;
+      }
+      units.push({ group, steps: [st] });
+    });
+    return units;
+  }
+
+  // A branch is one pseudo-node: done when all children succeeded, active when
+  // any child runs, so its arrows colour like a single node's would.
+  function dagUnitStatus(unit) {
+    if (!unit.group) return unit.steps[0].status || "pending";
+    const statuses = unit.steps.map(st => st.status || "pending");
+    if (statuses.every(s => s === "succeeded")) return "succeeded";
+    if (statuses.some(s => s === "running")) return "running";
+    return "pending";
+  }
+
+  function dagUnitHTML(unit, selectedStepId, stepDurations) {
+    if (!unit.group) return dagNodeHTML(unit.steps[0], selectedStepId, stepDurations);
+    const nodes = unit.steps.map(st => dagNodeHTML(st, selectedStepId, stepDurations)).join("");
+    return `
+        <div class="dag-branch" data-group="${escapeHTML(unit.group)}">
+          <div class="dag-branch-head"><span class="dag-step-id" title="${escapeHTML(unit.group)}">${escapeHTML(unit.group)}</span></div>${nodes}</div>
+      `;
+  }
+
   function renderDAGRowHTML(run) {
     const steps = run.steps || [];
     if (steps.length === 0) {
@@ -2553,40 +2646,14 @@ main {
 
     const selectedStepId = (state.selectedStepByRun && state.selectedStepByRun[run.id]) || null;
     const stepDurations = computeStepDurations(state.eventsByRun[run.id] || [], Date.now());
+    const units = dagUnits(steps);
     const parts = [];
-    steps.forEach((st, idx) => {
-      const s = st.status || "pending";
-      const isSelected = selectedStepId === st.step_id;
-      const attemptHTML = st.attempts && st.attempts > 0
-        ? `<span class="attempt-badge">attempt ${escapeHTML(st.attempts)}</span>`
-        : "";
-      const duration = stepDurations[st.step_id];
-      const liveAttr = duration && duration.openStart !== null
-        ? ` data-live-duration="step:${escapeHTML(st.step_id)}"`
-        : "";
-      const timeHTML = duration
-        ? `<span class="dag-step-time" title="time spent on this step"${liveAttr}>${formatDuration(duration.totalMs)}</span>`
-        : "";
-      parts.push(`
-        <div class="dag-node s-${escapeHTML(s)}${isSelected ? " selected" : ""}" role="button" tabindex="0" aria-pressed="${isSelected ? "true" : "false"}" data-step-id="${escapeHTML(st.step_id)}">
-          <div class="dag-node-head">
-            <span class="dag-step-id" title="${escapeHTML(st.step_id)}">${escapeHTML(st.step_id)}</span>
-            ${attemptHTML}
-            ${stateIconSVG(s)}
-          </div>
-          ${timeHTML}
-        </div>
-      `);
-      if (idx < steps.length - 1) {
+    units.forEach((unit, idx) => {
+      parts.push(dagUnitHTML(unit, selectedStepId, stepDurations));
+      if (idx < units.length - 1) {
+        const s = dagUnitStatus(unit);
         const arrowClass = s === "succeeded" ? "done" : (s === "running" ? "active" : "");
-        parts.push(`
-          <div class="dag-arrow ${arrowClass}" aria-hidden="true">
-            <svg viewBox="0 0 28 16">
-              <line x1="0" y1="8" x2="22" y2="8" stroke="currentColor" stroke-width="1.8"/>
-              <path d="M18 3.5L24.5 8L18 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </div>
-        `);
+        parts.push(dagArrowHTML(arrowClass));
       }
     });
     return `<div class="dag-row-wrap"><div class="dag-row">${parts.join("")}</div></div>`;

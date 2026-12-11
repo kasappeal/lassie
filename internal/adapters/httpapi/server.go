@@ -351,19 +351,24 @@ type stepResponse struct {
 	Attempts      int    `json:"attempts,omitempty"`
 	ResultSummary string `json:"result_summary,omitempty"`
 	Error         string `json:"error,omitempty"`
+	Group         string `json:"group,omitempty"`
 }
 
 func runResponseFrom(run domain.TaskRun) runResponse {
 	steps := make([]stepResponse, 0, len(run.Steps))
 	for _, step := range run.Steps {
-		steps = append(steps, stepResponse{
+		resp := stepResponse{
 			ID:            step.ID,
 			StepID:        step.StepID,
 			Status:        string(step.Status),
 			Attempts:      step.Attempts,
 			ResultSummary: step.ResultSummary,
 			Error:         step.Error,
-		})
+		}
+		if group, ok := run.Workflow.GroupOf(step.StepID); ok {
+			resp.Group = group.ID
+		}
+		steps = append(steps, resp)
 	}
 
 	return runResponse{
