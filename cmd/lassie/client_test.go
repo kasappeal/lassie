@@ -510,6 +510,7 @@ type fakeClientCoordinator struct {
 	deleteErr  error
 	messages   []string
 	messageErr error
+	briefing   app.CoordinatorBriefing
 }
 
 func (f *fakeClientCoordinator) Cancel(ctx context.Context, runID string) error { return nil }
@@ -519,6 +520,9 @@ func (f *fakeClientCoordinator) Delete(ctx context.Context, runID string) error 
 }
 func (f *fakeClientCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, reason string, title ...string) error {
 	return nil
+}
+func (f *fakeClientCoordinator) Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error) {
+	return f.briefing, nil
 }
 func (f *fakeClientCoordinator) StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error) {
 	return app.StepStart{}, nil
@@ -598,6 +602,41 @@ func TestRunDeleteCommand(t *testing.T) {
 			t.Fatalf("runDeleteCommand(a, b) error = %v, want usage error", err)
 		}
 	})
+}
+
+func TestCoordinatorSelectWorkflowPrintsStepIntents(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+	coordinator := &fakeClientCoordinator{briefing: app.CoordinatorBriefing{Steps: []app.CoordinatorStepBriefing{
+		{ID: "implement", Prompt: "Build it."},
+		{ID: "proof", Prompt: "Put the bundle in .lassie/proof/.\n"},
+	}}}
+	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{Version: 1}, nil, coordinator)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+
+	output := captureStdout(t, func() {
+		err := runCoordinatorCommand(runtimePaths{socket: socket},
+			[]string{"select-workflow", "--run", "run-1", "--workflow", "small-change"})
+		if err != nil {
+			t.Fatalf("select-workflow unexpected error: %v", err)
+		}
+	})
+
+	want := "workflow small-change selected. Steps and their intents (base each briefing on its intent):\n" +
+		"\n## step implement\nBuild it.\n" +
+		"\n## step proof\nPut the bundle in .lassie/proof/.\n"
+	if output != want {
+		t.Errorf("stdout = %q, want %q", output, want)
+	}
 }
 
 func TestRunMessageCommand(t *testing.T) {

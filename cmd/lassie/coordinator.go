@@ -55,12 +55,28 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		if *title != "" {
 			body["title"] = *title
 		}
-		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/workflow",
-			body, &map[string]any{})
+		var selected struct {
+			Status   string `json:"status"`
+			Workflow string `json:"workflow"`
+			Steps    []struct {
+				ID     string `json:"id"`
+				Intent string `json:"intent"`
+			} `json:"steps"`
+		}
+		status, raw, err := client.do(http.MethodPost, "/v1/runs/"+*runID+"/workflow", body, &selected)
 		if err != nil {
 			return err
 		}
-		return coordinatorOutput(status, raw)
+		if status != http.StatusOK {
+			return coordinatorOutput(status, raw)
+		}
+		// Plain text, not escaped JSON: the intents are the plan the
+		// coordinator reads before briefing each worker.
+		fmt.Printf("workflow %s selected. Steps and their intents (base each briefing on its intent):\n", selected.Workflow)
+		for _, step := range selected.Steps {
+			fmt.Printf("\n## step %s\n%s\n", step.ID, strings.TrimSpace(step.Intent))
+		}
+		return nil
 	case "start-step":
 		if *step == "" || *prompt == "" {
 			return fmt.Errorf(`usage: lassie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]`)
