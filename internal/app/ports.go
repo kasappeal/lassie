@@ -36,7 +36,10 @@ type TaskRunRepository interface {
 	StartTaskRun(context.Context, domain.TaskRun) (domain.TaskRun, error)
 	GetTaskRun(context.Context, string) (domain.TaskRun, error)
 	SaveTaskRun(context.Context, domain.TaskRun, domain.Event) error
-	DeleteTaskRun(context.Context, string) error
+	// DeleteTaskRun removes a run with its history and stores the given
+	// run_deleted event in the same transaction; that event stays in the
+	// ledger so event stream clients learn about the deletion.
+	DeleteTaskRun(context.Context, string, domain.Event) error
 	TaskRunEvents(context.Context, string) ([]domain.Event, error)
 	HasActiveTaskRun(context.Context, string) (bool, error)
 	ListTaskRuns(context.Context) ([]domain.TaskRun, error)

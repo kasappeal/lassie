@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kasappeal/lassie/internal/domain"
@@ -30,6 +31,9 @@ type migration struct {
 
 type Store struct {
 	db *sql.DB
+
+	eventsMu      sync.Mutex
+	eventsChanged chan struct{}
 }
 
 // Open opens a SQLite database and applies pending migrations.

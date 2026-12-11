@@ -159,6 +159,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	api := httpapi.New(submitter, store, workflows, loaded, scheduler, coordinatorService)
 	api.SetConfigSource(configSource)
 	api.SetReloader(reloader)
+	api.SetEventFeed(store)
 	uiServer := &http.Server{Handler: api.Handler()}
 	serveErr := make(chan error, 2)
 	go func() {
