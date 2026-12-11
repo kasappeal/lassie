@@ -386,6 +386,32 @@ func TestCoordinatorSelectWorkflow(t *testing.T) {
 		}
 	})
 
+	t.Run("plans one step per parallel group child", func(t *testing.T) {
+		dir := t.TempDir()
+		workflows := fakeWorkflows{"verify": domain.WorkflowSnapshot{
+			Version:     1,
+			Name:        "verify",
+			Description: "Checks in parallel",
+			Steps: []domain.WorkflowStep{{ID: "checks", Type: domain.StepTypeParallel, Steps: []domain.WorkflowStep{
+				{ID: "test", Type: domain.StepTypeCommand, Run: "make test"},
+				{ID: "lint", Type: domain.StepTypeCommand, Run: "make lint"},
+			}}},
+		}}
+		svc, _, store := newCoordinator(t, dir, workflows, coordinatorConfig(nil), nil, nil)
+		storeRunningRun(t, store, domain.RunRunning)
+
+		if err := svc.SelectWorkflow(ctx, "run-1", "verify", ""); err != nil {
+			t.Fatalf("SelectWorkflow() unexpected error: %v", err)
+		}
+		run, err := store.GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if len(run.Steps) != 2 || run.Steps[0].StepID != "test" || run.Steps[1].StepID != "lint" {
+			t.Errorf("steps = %+v, want the group's children test and lint", run.Steps)
+		}
+	})
+
 	t.Run("rejects unknown workflows", func(t *testing.T) {
 		dir := t.TempDir()
 		svc, _, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig(nil), nil, nil)

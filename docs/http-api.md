@@ -86,9 +86,11 @@ The state moves first (saved before the session exists — a crash leaves a reco
 
 For a **command step** the same call executes and settles the step itself — no worker, no briefing: Lassie runs the command in a fresh shell tab, the exit code decides, and the response is `{"kind": "command", "exit_code": 0, "summary": "..."}` with the run already advanced (or failed). When `close_tabs` is enabled for the project's coordinator, the command step's shell tab is closed on exit code `0` (and kept open on a non-zero exit code for inspection). The coordinator neither waits for nor reports command steps.
 
+A **command step inside a parallel group** does not block: the response comes back at once with `"background": true`, the command runs on, and Lassie settles the step when it exits. The coordinator learns the outcome with `wait`.
+
 ### `GET /v1/runs/{id}/steps/{step}/wait`
 
-Long-poll: blocks until the step's agent settles, returns `{"step": "...", "state": "done|idle|blocked|unknown", "output": "..."}`. `output` is the end of the worker's screen — its final answer — when the executor can read it (omitted otherwise); a failed read gives `(worker output unavailable: <reason>)` instead of failing the wait. The coordinator monitors workers through this — never through the environment directly.
+Long-poll: blocks until the step's agent settles, returns `{"step": "...", "state": "done|idle|blocked|unknown", "output": "..."}`. `output` is the end of the worker's screen — its final answer — when the executor can read it (omitted otherwise); a failed read gives `(worker output unavailable: <reason>)` instead of failing the wait. The coordinator monitors workers through this — never through the environment directly. For a command step, it blocks until the command has finished and returns the step status as the state (`succeeded` or `failed`), with no `output`.
 
 ### `POST /v1/runs/{id}/steps/{step}/report`
 
@@ -98,7 +100,11 @@ The coordinator's judgment of a finished step.
 {"status": "succeeded", "summary": "what happened", "rewind_to": ""}
 ```
 
-Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid only when `status` is `"failed"` (it must name the current step or an earlier step in the workflow). The result artifact is written **before** any state change. When `status` is `"succeeded"`, Lassie closes the step's execution tab (best-effort) if `close_tabs` is enabled for the project's coordinator. Without `rewind_to`, a failed step fails the run; with `rewind_to`, Lassie increments `attempts` and resets status back to `pending` for every step from `rewind_to` through the failed step, and either records `step_rewound` (when the target step's `attempts < max_attempts`) or trips the deterministic circuit breaker into `waiting_for_user` with `run_needs_user` (`door: "max_retries"`) when the target step's `attempts >= max_attempts`. The last succeeding report settles the run as `succeeded` and frees capacity. `400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
+Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid only when `status` is `"failed"` (it must name the current step or an earlier step in the workflow). The result artifact is written **before** any state change. When `status` is `"succeeded"`, Lassie closes the step's execution tab (best-effort) if `close_tabs` is enabled for the project's coordinator. Without `rewind_to`, a failed step fails the run; with `rewind_to`, Lassie increments `attempts` and resets status back to `pending` for every step from `rewind_to` through the failed step, and either records `step_rewound` (when the target step's `attempts < max_attempts`) or trips the deterministic circuit breaker into `waiting_for_user` with `run_needs_user` (`door: "max_retries"`) when the target step's `attempts >= max_attempts`. The last succeeding report settles the run as `succeeded` and frees capacity.
+
+For a child of a parallel group, a report never settles the run by itself: Lassie waits until every child of the group has settled, then a failed child fails the run (or the report rewinds). `rewind_to` is accepted only on the report of the group's last open child, rewinds the whole group, and may name the group or an earlier step, never a single child. For a group target, the circuit breaker checks each child's own `max_attempts`.
+
+`400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
 
 ### `POST /v1/runs/{id}/user-request`
 

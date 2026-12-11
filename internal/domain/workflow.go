@@ -13,6 +13,7 @@ const (
 	StepTypeAgent    StepType = "agent"
 	StepTypeApproval StepType = "approval"
 	StepTypeCommand  StepType = "command"
+	StepTypeParallel StepType = "parallel"
 
 	DefaultMaxStepAttempts = 1
 )
@@ -36,6 +37,9 @@ type WorkflowStep struct {
 	Message     string
 	Run         string
 	MaxAttempts int
+	// Steps are the children of a parallel group: agent or command steps
+	// that run at the same time. Empty for every other step type.
+	Steps []WorkflowStep
 }
 
 // EffectiveMaxAttempts returns the step's retry budget: the configured limit
@@ -63,13 +67,61 @@ type WorkflowSnapshot struct {
 }
 
 func (w Workflow) Snapshot() WorkflowSnapshot {
-	steps := append([]WorkflowStep(nil), w.Steps...)
+	steps := copySteps(w.Steps)
 	return WorkflowSnapshot{
 		Version:     w.Version,
 		Name:        w.Name,
 		Description: w.Description,
 		Steps:       steps,
 	}
+}
+
+// RunSteps returns the steps a run executes, in workflow order: every
+// top-level step, with each parallel group replaced by its children.
+func (w WorkflowSnapshot) RunSteps() []WorkflowStep {
+	steps := make([]WorkflowStep, 0, len(w.Steps))
+	for _, step := range w.Steps {
+		if step.Type == StepTypeParallel {
+			steps = append(steps, step.Steps...)
+			continue
+		}
+		steps = append(steps, step)
+	}
+	return steps
+}
+
+// GroupOf returns the parallel group that holds stepID, if any.
+func (w WorkflowSnapshot) GroupOf(stepID string) (WorkflowStep, bool) {
+	for _, step := range w.Steps {
+		for _, child := range step.Steps {
+			if child.ID == stepID {
+				return step, true
+			}
+		}
+	}
+	return WorkflowStep{}, false
+}
+
+// Group returns the parallel group with the given id, if any.
+func (w WorkflowSnapshot) Group(id string) (WorkflowStep, bool) {
+	for _, step := range w.Steps {
+		if step.ID == id && step.Type == StepTypeParallel {
+			return step, true
+		}
+	}
+	return WorkflowStep{}, false
+}
+
+func copySteps(steps []WorkflowStep) []WorkflowStep {
+	if steps == nil {
+		return nil
+	}
+	copied := make([]WorkflowStep, len(steps))
+	for position, step := range steps {
+		step.Steps = copySteps(step.Steps)
+		copied[position] = step
+	}
+	return copied
 }
 
 func (w Workflow) Validate() error {
@@ -83,58 +135,115 @@ func (w Workflow) Validate() error {
 		return fmt.Errorf("workflow must contain at least one step")
 	}
 
-	previousSteps := make(map[string]bool, len(w.Steps))
+	seenIDs := map[string]bool{}
+	previousSteps := map[string]bool{}
 	for position, step := range w.Steps {
 		if step.ID == "" {
 			return fmt.Errorf("step %d: id is required", position+1)
 		}
-		if previousSteps[step.ID] {
-			return fmt.Errorf("step %q: duplicate id", step.ID)
-		}
-		if step.MaxAttempts < 0 {
-			return fmt.Errorf("step %q: max_attempts must be at least 1, got %d", step.ID, step.MaxAttempts)
-		}
-
-		var templateText string
-		switch step.Type {
-		case StepTypeAgent:
-			if (step.Prompt == "") == (step.PromptFile == "") {
-				return fmt.Errorf("step %q: exactly one of prompt or prompt_file is required", step.ID)
+		if step.Type != StepTypeParallel {
+			if err := validateStep(step, seenIDs, previousSteps); err != nil {
+				return err
 			}
-			if filepath.IsAbs(step.PromptFile) {
-				return fmt.Errorf("step %q: prompt_file must be relative to the workflow file", step.ID)
-			}
-			if step.Harness != "" && step.Harness != DefaultHarness {
-				return fmt.Errorf("step %q: unsupported harness %q", step.ID, step.Harness)
-			}
-			if step.Thinking != "" && !piThinkingLevels[step.Thinking] {
-				return fmt.Errorf("step %q: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", step.ID, step.Thinking, DefaultHarness)
-			}
-			templateText = step.Prompt
-		case StepTypeApproval:
-			if step.Title == "" {
-				return fmt.Errorf("step %q: approval title is required", step.ID)
-			}
-			if step.Harness != "" || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
-				return fmt.Errorf("step %q: harness, model, thinking, and prompts are only valid for agent steps", step.ID)
-			}
-			templateText = step.Message
-		case StepTypeCommand:
-			if step.Run == "" {
-				return fmt.Errorf("step %q: command run value is required", step.ID)
-			}
-			templateText = step.Run
-			if step.Harness != "" || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
-				return fmt.Errorf("step %q: harness, model, thinking, and prompts are only valid for agent steps", step.ID)
-			}
-		default:
-			return fmt.Errorf("step %q: unsupported type %q", step.ID, step.Type)
+			previousSteps[step.ID] = true
+			continue
 		}
 
-		if err := validateTemplate(templateText, previousSteps); err != nil {
-			return fmt.Errorf("step %q: %w", step.ID, err)
+		if err := validateParallelGroup(step, seenIDs, previousSteps); err != nil {
+			return err
 		}
-		previousSteps[step.ID] = true
+		// Children see only the steps before their group; the steps after
+		// the group see every child.
+		for _, child := range step.Steps {
+			previousSteps[child.ID] = true
+		}
+	}
+	return nil
+}
+
+// validateParallelGroup checks a group and its children. A group carries no
+// work of its own: only an id and at least two agent or command children.
+func validateParallelGroup(group WorkflowStep, seenIDs, previousSteps map[string]bool) error {
+	if seenIDs[group.ID] {
+		return fmt.Errorf("step %q: duplicate id", group.ID)
+	}
+	seenIDs[group.ID] = true
+	if group.Harness != "" || group.Model != "" || group.Thinking != "" || group.Prompt != "" || group.PromptFile != "" ||
+		group.Title != "" || group.Message != "" || group.Run != "" {
+		return fmt.Errorf("step %q: a parallel group only declares id, type, and steps", group.ID)
+	}
+	if group.MaxAttempts != 0 {
+		return fmt.Errorf("step %q: max_attempts belongs on the group's children, not on the group", group.ID)
+	}
+	if len(group.Steps) < 2 {
+		return fmt.Errorf("step %q: a parallel group needs at least two steps", group.ID)
+	}
+	for position, child := range group.Steps {
+		if child.ID == "" {
+			return fmt.Errorf("step %q: child %d: id is required", group.ID, position+1)
+		}
+		if child.Type != StepTypeAgent && child.Type != StepTypeCommand {
+			return fmt.Errorf("step %q: child %q: a parallel group only holds agent and command steps, got %q", group.ID, child.ID, child.Type)
+		}
+		if err := validateStep(child, seenIDs, previousSteps); err != nil {
+			return fmt.Errorf("step %q: %w", group.ID, err)
+		}
+	}
+	return nil
+}
+
+// validateStep checks one agent, approval, or command step and records its
+// id. Its templates may only reference the steps in previousSteps.
+func validateStep(step WorkflowStep, seenIDs, previousSteps map[string]bool) error {
+	if seenIDs[step.ID] {
+		return fmt.Errorf("step %q: duplicate id", step.ID)
+	}
+	seenIDs[step.ID] = true
+	if step.MaxAttempts < 0 {
+		return fmt.Errorf("step %q: max_attempts must be at least 1, got %d", step.ID, step.MaxAttempts)
+	}
+	if len(step.Steps) > 0 {
+		return fmt.Errorf("step %q: only parallel groups declare steps", step.ID)
+	}
+
+	var templateText string
+	switch step.Type {
+	case StepTypeAgent:
+		if (step.Prompt == "") == (step.PromptFile == "") {
+			return fmt.Errorf("step %q: exactly one of prompt or prompt_file is required", step.ID)
+		}
+		if filepath.IsAbs(step.PromptFile) {
+			return fmt.Errorf("step %q: prompt_file must be relative to the workflow file", step.ID)
+		}
+		if step.Harness != "" && step.Harness != DefaultHarness {
+			return fmt.Errorf("step %q: unsupported harness %q", step.ID, step.Harness)
+		}
+		if step.Thinking != "" && !piThinkingLevels[step.Thinking] {
+			return fmt.Errorf("step %q: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", step.ID, step.Thinking, DefaultHarness)
+		}
+		templateText = step.Prompt
+	case StepTypeApproval:
+		if step.Title == "" {
+			return fmt.Errorf("step %q: approval title is required", step.ID)
+		}
+		if step.Harness != "" || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
+			return fmt.Errorf("step %q: harness, model, thinking, and prompts are only valid for agent steps", step.ID)
+		}
+		templateText = step.Message
+	case StepTypeCommand:
+		if step.Run == "" {
+			return fmt.Errorf("step %q: command run value is required", step.ID)
+		}
+		templateText = step.Run
+		if step.Harness != "" || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
+			return fmt.Errorf("step %q: harness, model, thinking, and prompts are only valid for agent steps", step.ID)
+		}
+	default:
+		return fmt.Errorf("step %q: unsupported type %q", step.ID, step.Type)
+	}
+
+	if err := validateTemplate(templateText, previousSteps); err != nil {
+		return fmt.Errorf("step %q: %w", step.ID, err)
 	}
 	return nil
 }

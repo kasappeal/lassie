@@ -45,6 +45,35 @@ steps:
 	}
 }
 
+func TestSnapshotResolvesParallelChildPromptFiles(t *testing.T) {
+	directory := t.TempDir()
+	workflowPath := filepath.Join(directory, "verify.yaml")
+	writeTestFile(t, filepath.Join(directory, "review.md"), "Review {{ task.input }}.\n")
+	writeTestFile(t, workflowPath, `
+version: 1
+name: verify
+steps:
+  - id: verify
+    type: parallel
+    steps:
+      - id: test
+        type: command
+        run: make test
+      - id: review
+        type: agent
+        prompt_file: review.md
+`)
+
+	snapshot, err := Snapshot(workflowPath)
+	if err != nil {
+		t.Fatalf("Snapshot() unexpected error: %v", err)
+	}
+	review := snapshot.Steps[0].Steps[1]
+	if review.Prompt != "Review {{ task.input }}.\n" || review.PromptFile != "" {
+		t.Errorf("review child = %+v, want the resolved prompt file", review)
+	}
+}
+
 func TestSnapshotRejectsInvalidPromptFiles(t *testing.T) {
 	t.Run("missing file", func(t *testing.T) {
 		directory := t.TempDir()

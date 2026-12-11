@@ -201,7 +201,7 @@ func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submiss
 		Status:     domain.RunQueued,
 		CreatedAt:  createdAt,
 	}
-	for _, step := range snapshot.Steps {
+	for _, step := range snapshot.RunSteps() {
 		run.Steps = append(run.Steps, domain.StepRun{
 			ID:     s.newID(),
 			RunID:  run.ID,

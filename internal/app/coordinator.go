@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/kasappeal/lassie/internal/domain"
@@ -113,6 +115,11 @@ type CoordinatorService struct {
 	watcher   StepWatcher
 	artifacts string
 	newID     func() string
+
+	// runLocks holds one mutex per run ID. Every change to a run happens
+	// under its lock on a freshly loaded copy, so parallel steps settling
+	// at the same time never overwrite each other's results.
+	runLocks sync.Map
 
 	// OnSettled runs after a run reached a terminal state. Optional; serve.go
 	// wires it to the scheduler so the queue keeps flowing.
@@ -231,7 +238,7 @@ func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows Workf
 			summaries[step.StepID] = step.ResultSummary
 		}
 	}
-	for _, definition := range run.Workflow.Steps {
+	for _, definition := range run.Workflow.RunSteps() {
 		rendered, err := domain.RenderPrompt(definition.Prompt, domain.PromptContext{
 			TaskInput:     run.Task.Input,
 			ProjectName:   run.Project,
@@ -287,10 +294,11 @@ func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows Workf
 // SelectWorkflow performs triage: exactly once per run, only while running,
 // only within the project allowlist, and only for described workflows.
 func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, reason string, title ...string) error {
-	run, err := s.loadRun(ctx, runID)
+	run, unlock, err := s.loadLockedRun(ctx, runID)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	if run.Workflow.Name != "" {
 		return fmt.Errorf("%w: %q", ErrWorkflowAlreadySelected, run.Workflow.Name)
 	}
@@ -335,7 +343,7 @@ func (s *CoordinatorService) SelectWorkflow(ctx context.Context, runID, name, re
 
 	run.Workflow = snapshot
 	run.Steps = nil
-	for _, step := range snapshot.Steps {
+	for _, step := range snapshot.RunSteps() {
 		run.Steps = append(run.Steps, domain.StepRun{
 			ID:     s.newID(),
 			RunID:  run.ID,
@@ -372,31 +380,17 @@ func (s *CoordinatorService) renameRunWorkspace(ctx context.Context, run domain.
 
 // StartStep brings a pending step into execution: the state moves first and
 // is saved before the agent session exists, so a crash between the two
-// leaves a reconcilable run instead of a lost one.
+// leaves a reconcilable run instead of a lost one. The run is locked only
+// while its state changes, never while a session starts or a command runs,
+// so the children of a parallel group can run side by side.
 func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, prompt string) (StepStart, error) {
-	run, err := s.loadRun(ctx, runID)
+	run, unlock, err := s.loadLockedRun(ctx, runID)
 	if err != nil {
 		return StepStart{}, err
 	}
-	if err := s.checkCoordinated(ctx, run); err != nil {
-		return StepStart{}, err
-	}
-	step, err := s.stepByID(run, stepID)
+	run, err = s.markStepStarted(ctx, run, stepID)
+	unlock()
 	if err != nil {
-		return StepStart{}, err
-	}
-	if step.Status != domain.StepPending {
-		return StepStart{}, fmt.Errorf("%w: %q is %q", ErrStepNotPending, stepID, step.Status)
-	}
-	if err := step.TransitionTo(domain.StepRunning); err != nil {
-		return StepStart{}, err
-	}
-
-	payload, err := json.Marshal(StepStartedEvent{Step: stepID})
-	if err != nil {
-		return StepStart{}, fmt.Errorf("encode step started event: %w", err)
-	}
-	if err := s.saveRun(ctx, run, "step_started", payload); err != nil {
 		return StepStart{}, err
 	}
 
@@ -406,19 +400,19 @@ func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, promp
 		if s.commander == nil {
 			return StepStart{}, errors.New("no step command runner configured")
 		}
+		if _, grouped := run.Workflow.GroupOf(stepID); grouped {
+			// A parallel child must not hold up its siblings: the command
+			// runs on in the background, Lassie settles it, and wait-step
+			// reports when it is done.
+			background := context.WithoutCancel(ctx)
+			go func() {
+				exitCode, summary, err := s.commander.RunStepCommand(background, run, *definition)
+				_, _ = s.settleCommand(background, run.ID, stepID, exitCode, summary, err)
+			}()
+			return StepStart{Kind: "command", Background: true}, nil
+		}
 		exitCode, summary, err := s.commander.RunStepCommand(ctx, run, *definition)
-		if err != nil {
-			cause := fmt.Errorf("run command for step %q: %w", stepID, err)
-			if failErr := s.failRun(ctx, run, cause); failErr != nil {
-				return StepStart{}, failErr
-			}
-			return StepStart{}, cause
-		}
-		start, err := s.recordCommandOutcome(ctx, run, stepID, exitCode, summary)
-		if err != nil {
-			return StepStart{}, err
-		}
-		return start, nil
+		return s.settleCommand(ctx, run.ID, stepID, exitCode, summary, err)
 	}
 
 	if s.spawner == nil {
@@ -430,24 +424,12 @@ func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, promp
 	session, err := s.spawner.StartStepAgent(ctx, run, stepID)
 	if err != nil {
 		cause := fmt.Errorf("start agent for step %q: %w", stepID, err)
-		if failErr := s.failRun(ctx, run, cause); failErr != nil {
+		if failErr := s.failRunLocked(ctx, run.ID, cause); failErr != nil {
 			return StepStart{}, failErr
 		}
 		return StepStart{}, cause
 	}
-
-	run.Metadata[metadataAgentKey(stepID)] = session.AgentName
-	if session.PaneID != "" {
-		run.Metadata[metadataPaneKey(stepID)] = session.PaneID
-	}
-	if session.WorkspaceID != "" {
-		run.Metadata["workspace_id"] = session.WorkspaceID
-	}
-	payload, err = json.Marshal(StepAgentStartedEvent{Step: stepID, AgentName: session.AgentName})
-	if err != nil {
-		return StepStart{}, fmt.Errorf("encode step agent started event: %w", err)
-	}
-	if err := s.saveRun(ctx, run, "step_agent_started", payload); err != nil {
+	if err := s.recordStepAgent(ctx, run.ID, stepID, session); err != nil {
 		return StepStart{}, err
 	}
 
@@ -456,16 +438,61 @@ func (s *CoordinatorService) StartStep(ctx context.Context, runID, stepID, promp
 	// a known session, not a lost one.
 	if prompt != "" {
 		if err := s.messenger.Deliver(ctx, session.AgentName, prompt); err != nil {
-			return StepStart{}, s.failRun(ctx, run, fmt.Errorf("brief step %q agent: %w", stepID, err))
+			return StepStart{}, s.failRunLocked(ctx, run.ID, fmt.Errorf("brief step %q agent: %w", stepID, err))
 		}
 	}
 	return StepStart{Kind: "agent", Session: &session}, nil
 }
 
+// markStepStarted moves a pending step to running and records step_started.
+// The caller holds the run lock.
+func (s *CoordinatorService) markStepStarted(ctx context.Context, run domain.TaskRun, stepID string) (domain.TaskRun, error) {
+	if err := s.checkCoordinated(ctx, run); err != nil {
+		return run, err
+	}
+	step, err := s.stepByID(run, stepID)
+	if err != nil {
+		return run, err
+	}
+	if step.Status != domain.StepPending {
+		return run, fmt.Errorf("%w: %q is %q", ErrStepNotPending, stepID, step.Status)
+	}
+	if err := step.TransitionTo(domain.StepRunning); err != nil {
+		return run, err
+	}
+	payload, err := json.Marshal(StepStartedEvent{Step: stepID})
+	if err != nil {
+		return run, fmt.Errorf("encode step started event: %w", err)
+	}
+	return run, s.saveRun(ctx, run, "step_started", payload)
+}
+
+// recordStepAgent saves a started step agent's session identifiers.
+func (s *CoordinatorService) recordStepAgent(ctx context.Context, runID, stepID string, session StepSession) error {
+	run, unlock, err := s.loadLockedRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	run.Metadata[metadataAgentKey(stepID)] = session.AgentName
+	if session.PaneID != "" {
+		run.Metadata[metadataPaneKey(stepID)] = session.PaneID
+	}
+	if session.WorkspaceID != "" {
+		run.Metadata["workspace_id"] = session.WorkspaceID
+	}
+	payload, err := json.Marshal(StepAgentStartedEvent{Step: stepID, AgentName: session.AgentName})
+	if err != nil {
+		return fmt.Errorf("encode step agent started event: %w", err)
+	}
+	return s.saveRun(ctx, run, "step_agent_started", payload)
+}
+
 // commandDefinition returns the snapshot's definition when the step is a
 // command step, nil otherwise.
 func (s *CoordinatorService) commandDefinition(run domain.TaskRun, stepID string) *domain.WorkflowStep {
-	for _, definition := range run.Workflow.Steps {
+	for _, definition := range run.Workflow.RunSteps() {
 		if definition.ID == stepID {
 			if definition.Type == domain.StepTypeCommand {
 				definition := definition
@@ -477,24 +504,44 @@ func (s *CoordinatorService) commandDefinition(run domain.TaskRun, stepID string
 	return nil
 }
 
-// recordCommandOutcome lands a finished command step in the ledger: artifact
-// first, then the step transition and the event; failure settles the run.
-func (s *CoordinatorService) recordCommandOutcome(ctx context.Context, run domain.TaskRun, stepID string, exitCode int, summary string) (StepStart, error) {
-	status := "succeeded"
-	if exitCode != 0 {
-		status = "failed"
-	}
-	if err := WriteResultArtifact(s.artifacts, run.ID, stepID, status, summary); err != nil {
+// settleCommand lands a finished command step in the ledger: artifact first,
+// then the step transition and the event. It works on a fresh copy of the
+// run, since siblings may have settled while the command ran; a run or step
+// that moved on meanwhile (for example a cancelled run) keeps its state.
+func (s *CoordinatorService) settleCommand(ctx context.Context, runID, stepID string, exitCode int, summary string, runErr error) (StepStart, error) {
+	run, unlock, err := s.loadLockedRun(ctx, runID)
+	if err != nil {
 		return StepStart{}, err
 	}
+	defer unlock()
 
+	if runErr != nil {
+		cause := fmt.Errorf("run command for step %q: %w", stepID, runErr)
+		if run.Status == domain.RunRunning {
+			if err := s.failRun(ctx, run, cause); err != nil {
+				return StepStart{}, err
+			}
+		}
+		return StepStart{}, cause
+	}
+
+	result := StepStart{Kind: "command", ExitCode: exitCode, Summary: summary}
 	step, err := s.stepByID(run, stepID)
 	if err != nil {
 		return StepStart{}, err
 	}
+	if run.Status != domain.RunRunning || step.Status != domain.StepRunning {
+		return result, nil
+	}
+
+	status := "succeeded"
 	next := domain.StepSucceeded
 	if exitCode != 0 {
+		status = "failed"
 		next = domain.StepFailed
+	}
+	if err := WriteResultArtifact(s.artifacts, run.ID, stepID, status, summary); err != nil {
+		return StepStart{}, err
 	}
 	if err := step.TransitionTo(next); err != nil {
 		return StepStart{}, err
@@ -503,12 +550,7 @@ func (s *CoordinatorService) recordCommandOutcome(ctx context.Context, run domai
 	if exitCode != 0 {
 		step.Error = summary
 	}
-	for position, candidate := range run.Steps {
-		if candidate.StepID == stepID {
-			run.CurrentStep = position + 1
-			break
-		}
-	}
+	advance(&run)
 	payload, err := json.Marshal(StepReportedEvent{Step: stepID, Status: status, Summary: summary})
 	if err != nil {
 		return StepStart{}, fmt.Errorf("encode step reported event: %w", err)
@@ -517,32 +559,30 @@ func (s *CoordinatorService) recordCommandOutcome(ctx context.Context, run domai
 		return StepStart{}, err
 	}
 
+	var failure error
 	if exitCode != 0 {
-		if err := s.failRun(ctx, run, fmt.Errorf("step %q failed (exit %d): %s", stepID, exitCode, summary)); err != nil {
-			return StepStart{}, err
-		}
-		return StepStart{Kind: "command", ExitCode: exitCode, Summary: summary}, nil
+		failure = fmt.Errorf("step %q failed (exit %d): %s", stepID, exitCode, summary)
 	}
-	if run.CurrentStep >= len(run.Steps) {
-		if err := s.settleSucceeded(ctx, run); err != nil {
-			return StepStart{}, err
-		}
-	}
-	return StepStart{Kind: "command", ExitCode: exitCode, Summary: summary}, nil
+	return result, s.continueRun(ctx, run, stepID, failure)
 }
 
-// WaitStep long-polls until the step's agent settles and returns its state.
+// WaitStep long-polls until the step settles. For an agent step it returns
+// the executor-reported state of the agent; for a command step, which Lassie
+// settles itself, it returns the step status once the command has finished.
 func (s *CoordinatorService) WaitStep(ctx context.Context, runID, stepID string) (WaitOutcome, error) {
 	run, err := s.loadRun(ctx, runID)
 	if err != nil {
 		return WaitOutcome{}, err
 	}
-	if s.watcher == nil {
-		return WaitOutcome{}, errors.New("no step watcher configured")
-	}
 	step, err := s.stepByID(run, stepID)
 	if err != nil {
 		return WaitOutcome{}, err
+	}
+	if s.commandDefinition(run, stepID) != nil {
+		return s.waitCommand(ctx, run.ID, stepID)
+	}
+	if s.watcher == nil {
+		return WaitOutcome{}, errors.New("no step watcher configured")
 	}
 	agentName := run.Metadata[metadataAgentKey(stepID)]
 	if agentName == "" {
@@ -565,9 +605,43 @@ func (s *CoordinatorService) WaitStep(ctx context.Context, runID, stepID string)
 	return outcome, nil
 }
 
+// commandPollInterval is how often waitCommand reads the ledger.
+const commandPollInterval = 250 * time.Millisecond
+
+// waitCommand polls the ledger until a started command step is no longer
+// running. Reading the ledger, not an in-memory signal, keeps the wait
+// truthful across service restarts.
+func (s *CoordinatorService) waitCommand(ctx context.Context, runID, stepID string) (WaitOutcome, error) {
+	for {
+		run, err := s.loadRun(ctx, runID)
+		if err != nil {
+			return WaitOutcome{}, err
+		}
+		step, err := s.stepByID(run, stepID)
+		if err != nil {
+			return WaitOutcome{}, err
+		}
+		switch step.Status {
+		case domain.StepPending:
+			return WaitOutcome{}, fmt.Errorf("step %q has not started", stepID)
+		case domain.StepRunning:
+		default:
+			return WaitOutcome{State: string(step.Status), Step: stepID}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return WaitOutcome{}, ctx.Err()
+		case <-time.After(commandPollInterval):
+		}
+	}
+}
+
 // ReportStep records the coordinator's judgment of a finished step. The
 // result artifact is written before any state change: the durable outcome
 // must exist even if the transaction fails. The last report settles the run.
+// A child of a parallel group only moves the run once all its siblings have
+// settled, so a rewind is accepted only on the report of the group's last
+// open child.
 func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error {
 	if status != "succeeded" && status != "failed" {
 		return fmt.Errorf("report status must be succeeded or failed, got %q", status)
@@ -576,10 +650,11 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 		return fmt.Errorf("%w: rewind_to is only valid when status is failed", ErrInvalidRewindTarget)
 	}
 
-	run, err := s.loadRun(ctx, runID)
+	run, unlock, err := s.loadLockedRun(ctx, runID)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	if err := s.checkCoordinated(ctx, run); err != nil {
 		return err
 	}
@@ -591,14 +666,21 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 		return fmt.Errorf("%w: %q is %q", ErrStepNotRunning, stepID, step.Status)
 	}
 
-	stepPosition := s.stepIndex(run, stepID)
-	targetPosition := -1
+	fromIndex := s.stepIndex(run, stepID)
+	toIndex := -1
 	if rewindTo != "" {
-		if _, err := s.stepByID(run, rewindTo); err != nil {
+		if group, grouped := run.Workflow.GroupOf(stepID); grouped {
+			if !onlyOpenChild(run, group, stepID) {
+				return fmt.Errorf("%w: other steps of parallel group %q are still open; report them first and rewind with the group's last report", ErrInvalidRewindTarget, group.ID)
+			}
+			// The whole group runs again, so the rewind reaches its last child.
+			fromIndex = s.stepIndex(run, group.Steps[len(group.Steps)-1].ID)
+		}
+		toIndex, err = s.rewindTargetIndex(run, rewindTo)
+		if err != nil {
 			return err
 		}
-		targetPosition = s.stepIndex(run, rewindTo)
-		if targetPosition > stepPosition {
+		if toIndex > fromIndex {
 			return fmt.Errorf("%w: %q is after %q in the workflow", ErrInvalidRewindTarget, rewindTo, stepID)
 		}
 	}
@@ -618,7 +700,7 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 	if status == "failed" {
 		step.Error = summary
 	}
-	run.CurrentStep = stepPosition + 1
+	advance(&run)
 
 	payload, err := json.Marshal(StepReportedEvent{Step: stepID, Status: status, Summary: summary})
 	if err != nil {
@@ -628,17 +710,106 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 		return err
 	}
 
-	if status == "failed" {
-		if rewindTo != "" {
-			return s.rewindStep(ctx, run, stepPosition, targetPosition, summary)
-		}
-		return s.failRun(ctx, run, fmt.Errorf("step %q failed: %s", stepID, summary))
+	if status == "succeeded" {
+		s.closeStepTab(ctx, run, stepID)
 	}
-	s.closeStepTab(ctx, run, stepID)
+	if rewindTo != "" {
+		return s.rewindStep(ctx, run, stepID, rewindTo, fromIndex, toIndex, summary)
+	}
+	var failure error
+	if status == "failed" {
+		failure = fmt.Errorf("step %q failed: %s", stepID, summary)
+	}
+	return s.continueRun(ctx, run, stepID, failure)
+}
+
+// continueRun decides what a settled step means for the run. A child of a
+// parallel group counts only once all its siblings have settled; then any
+// failed child fails the group. A failure fails the run; the last success
+// settles it. The caller holds the run lock.
+func (s *CoordinatorService) continueRun(ctx context.Context, run domain.TaskRun, stepID string, failure error) error {
+	if group, grouped := run.Workflow.GroupOf(stepID); grouped {
+		settled, groupFailure := groupOutcome(run, group)
+		if !settled {
+			return nil
+		}
+		failure = groupFailure
+	}
+	if failure != nil {
+		return s.failRun(ctx, run, failure)
+	}
 	if run.CurrentStep >= len(run.Steps) {
 		return s.settleSucceeded(ctx, run)
 	}
 	return nil
+}
+
+// groupOutcome reports whether every child of the group has settled and,
+// if any failed, an error naming the failed children.
+func groupOutcome(run domain.TaskRun, group domain.WorkflowStep) (bool, error) {
+	var failed []string
+	for _, child := range group.Steps {
+		for _, step := range run.Steps {
+			if step.StepID != child.ID {
+				continue
+			}
+			switch step.Status {
+			case domain.StepSucceeded:
+			case domain.StepFailed:
+				failed = append(failed, fmt.Sprintf("step %q: %s", step.StepID, step.Error))
+			default:
+				return false, nil
+			}
+		}
+	}
+	if len(failed) > 0 {
+		return true, fmt.Errorf("parallel group %q failed: %s", group.ID, strings.Join(failed, "; "))
+	}
+	return true, nil
+}
+
+// onlyOpenChild reports whether every sibling of stepID in the group has
+// already succeeded or failed.
+func onlyOpenChild(run domain.TaskRun, group domain.WorkflowStep, stepID string) bool {
+	for _, child := range group.Steps {
+		if child.ID == stepID {
+			continue
+		}
+		for _, step := range run.Steps {
+			if step.StepID == child.ID && step.Status != domain.StepSucceeded && step.Status != domain.StepFailed {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// rewindTargetIndex resolves a rewind target to the first run step it
+// resets: a top-level step, or the first child of a parallel group. A
+// single child of a group is not a valid target.
+func (s *CoordinatorService) rewindTargetIndex(run domain.TaskRun, target string) (int, error) {
+	if group, ok := run.Workflow.Group(target); ok {
+		return s.stepIndex(run, group.Steps[0].ID), nil
+	}
+	if group, ok := run.Workflow.GroupOf(target); ok {
+		return -1, fmt.Errorf("%w: %q is inside parallel group %q; rewind to the group", ErrInvalidRewindTarget, target, group.ID)
+	}
+	if _, err := s.stepByID(run, target); err != nil {
+		return -1, err
+	}
+	return s.stepIndex(run, target), nil
+}
+
+// advance points CurrentStep at the first step that has not succeeded, or
+// past the end when every step has.
+func advance(run *domain.TaskRun) {
+	run.CurrentStep = len(run.Steps)
+	for position, step := range run.Steps {
+		if step.Status != domain.StepSucceeded {
+			run.CurrentStep = position
+			return
+		}
+	}
 }
 
 func (s *CoordinatorService) closeStepTab(ctx context.Context, run domain.TaskRun, stepID string) {
@@ -651,12 +822,10 @@ func (s *CoordinatorService) closeStepTab(ctx context.Context, run domain.TaskRu
 // rewindStep resets the plan from the rewind target through the failed step
 // back to pending, incrementing attempts across the rewound range so re-run
 // steps spawn distinct sessions. The deterministic circuit breaker counts
-// attempts on the target step and halts in waiting_for_user when max_attempts
-// is reached.
-func (s *CoordinatorService) rewindStep(ctx context.Context, run domain.TaskRun, fromIndex, toIndex int, summary string) error {
-	fromStepID := run.Steps[fromIndex].StepID
-	target := &run.Steps[toIndex]
-
+// attempts on the target step (for a parallel group, on the child closest
+// to its own max_attempts) and halts in waiting_for_user when the limit is
+// reached.
+func (s *CoordinatorService) rewindStep(ctx context.Context, run domain.TaskRun, fromStepID, targetID string, fromIndex, toIndex int, summary string) error {
 	for position := toIndex; position <= fromIndex; position++ {
 		run.Steps[position].Attempts++
 		if run.Steps[position].Status != domain.StepPending {
@@ -667,18 +836,18 @@ func (s *CoordinatorService) rewindStep(ctx context.Context, run domain.TaskRun,
 		delete(run.Metadata, metadataAgentKey(run.Steps[position].StepID))
 		delete(run.Metadata, metadataPaneKey(run.Steps[position].StepID))
 	}
-	maxAttempts := s.stepMaxAttempts(run, target.StepID)
+	attempts, maxAttempts := s.rewindBudget(run, targetID)
 	run.CurrentStep = toIndex
 
-	if target.Attempts >= maxAttempts {
+	if attempts >= maxAttempts {
 		if err := run.TransitionTo(domain.RunWaitingForUser); err != nil {
 			return err
 		}
 		reason := fmt.Sprintf("step %q exceeded max_attempts (%d/%d) on rewind from %q: %s",
-			target.StepID, target.Attempts, maxAttempts, fromStepID, summary)
+			targetID, attempts, maxAttempts, fromStepID, summary)
 		payload, err := json.Marshal(RunNeedsUserEvent{
 			Reason: reason,
-			Step:   target.StepID,
+			Step:   targetID,
 			Door:   "max_retries",
 		})
 		if err != nil {
@@ -689,8 +858,8 @@ func (s *CoordinatorService) rewindStep(ctx context.Context, run domain.TaskRun,
 
 	payload, err := json.Marshal(StepRewoundEvent{
 		FromStep:    fromStepID,
-		ToStep:      target.StepID,
-		Attempt:     target.Attempts,
+		ToStep:      targetID,
+		Attempt:     attempts,
 		MaxAttempts: maxAttempts,
 		Summary:     summary,
 	})
@@ -698,6 +867,31 @@ func (s *CoordinatorService) rewindStep(ctx context.Context, run domain.TaskRun,
 		return fmt.Errorf("encode step rewound event: %w", err)
 	}
 	return s.saveRun(ctx, run, "step_rewound", payload)
+}
+
+// rewindBudget returns the attempts and max_attempts the circuit breaker
+// compares for a rewind target. For a parallel group it is the child with
+// the fewest attempts left, since each child keeps its own budget.
+func (s *CoordinatorService) rewindBudget(run domain.TaskRun, targetID string) (int, int) {
+	ids := []string{targetID}
+	if group, ok := run.Workflow.Group(targetID); ok {
+		ids = ids[:0]
+		for _, child := range group.Steps {
+			ids = append(ids, child.ID)
+		}
+	}
+	attempts, maxAttempts := 0, 0
+	for position, id := range ids {
+		step, err := s.stepByID(run, id)
+		if err != nil {
+			continue
+		}
+		limit := s.stepMaxAttempts(run, id)
+		if position == 0 || limit-step.Attempts < maxAttempts-attempts {
+			attempts, maxAttempts = step.Attempts, limit
+		}
+	}
+	return attempts, maxAttempts
 }
 
 func (s *CoordinatorService) stepIndex(run domain.TaskRun, stepID string) int {
@@ -710,7 +904,7 @@ func (s *CoordinatorService) stepIndex(run domain.TaskRun, stepID string) int {
 }
 
 func (s *CoordinatorService) stepMaxAttempts(run domain.TaskRun, stepID string) int {
-	for _, definition := range run.Workflow.Steps {
+	for _, definition := range run.Workflow.RunSteps() {
 		if definition.ID == stepID {
 			return definition.EffectiveMaxAttempts()
 		}
@@ -722,10 +916,11 @@ func (s *CoordinatorService) stepMaxAttempts(run domain.TaskRun, stepID string) 
 // the situation and needs the human. The run waits; the current step keeps
 // its place.
 func (s *CoordinatorService) RequestUser(ctx context.Context, runID, question, stepID string) error {
-	run, err := s.loadRun(ctx, runID)
+	run, unlock, err := s.loadLockedRun(ctx, runID)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	if run.Status != domain.RunRunning {
 		return fmt.Errorf("%w: status %q", ErrRunNotRunning, run.Status)
 	}
@@ -750,10 +945,11 @@ type CancelledEvent struct {
 // the executor reloads the run after its prompt settles, and its worker
 // sessions are left for the user to close.
 func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
-	run, err := s.loadRun(ctx, runID)
+	run, unlock, err := s.loadLockedRun(ctx, runID)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	if run.Status != domain.RunQueued && run.Status != domain.RunRunning && run.Status != domain.RunWaitingForUser {
 		return fmt.Errorf("run %s is %q and cannot be cancelled", run.ID, run.Status)
 	}
@@ -785,10 +981,11 @@ func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
 // workspace. Active runs (queued, running, waiting_for_user) must be settled
 // or cancelled first.
 func (s *CoordinatorService) Delete(ctx context.Context, runID string) error {
-	run, err := s.loadRun(ctx, runID)
+	run, unlock, err := s.loadLockedRun(ctx, runID)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	if !run.Status.IsFinal() {
 		return fmt.Errorf("%w: run %s is %q", ErrRunNotSettled, run.ID, run.Status)
 	}
@@ -826,10 +1023,11 @@ func (s *CoordinatorService) Briefing(ctx context.Context, runID string) (Coordi
 // session before the state changes, so a failed delivery leaves the run
 // waiting and the user can retry.
 func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) error {
-	run, err := s.loadRun(ctx, runID)
+	run, unlock, err := s.loadLockedRun(ctx, runID)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	if run.Status != domain.RunWaitingForUser {
 		return fmt.Errorf("%w: status %q", ErrRunNotWaiting, run.Status)
 	}
@@ -864,10 +1062,11 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 // Unlike Answer it does not change the run state: the message is prompt
 // delivery into the live session, recorded as one user_messaged event.
 func (s *CoordinatorService) Message(ctx context.Context, runID, message string) error {
-	run, err := s.loadRun(ctx, runID)
+	run, unlock, err := s.loadLockedRun(ctx, runID)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 	if !(run.Status == domain.RunRunning || run.Status.IsFinal()) {
 		hint := ""
 		if run.Status == domain.RunWaitingForUser {
@@ -917,6 +1116,35 @@ func (s *CoordinatorService) rerunSetup(ctx context.Context, run domain.TaskRun)
 		return fmt.Errorf("re-run setup_script: %w", err)
 	}
 	return nil
+}
+
+// loadLockedRun resolves runID (an ID, slug, or ID prefix), locks the run,
+// and loads it again under the lock, so the caller changes the latest state.
+// The caller must call the returned unlock.
+func (s *CoordinatorService) loadLockedRun(ctx context.Context, runID string) (domain.TaskRun, func(), error) {
+	run, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return domain.TaskRun{}, nil, err
+	}
+	value, _ := s.runLocks.LoadOrStore(run.ID, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	lock.Lock()
+	run, err = s.loadRun(ctx, run.ID)
+	if err != nil {
+		lock.Unlock()
+		return domain.TaskRun{}, nil, err
+	}
+	return run, lock.Unlock, nil
+}
+
+// failRunLocked fails the latest state of a run, under its lock.
+func (s *CoordinatorService) failRunLocked(ctx context.Context, runID string, cause error) error {
+	run, unlock, err := s.loadLockedRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.failRun(ctx, run, cause)
 }
 
 func (s *CoordinatorService) loadRun(ctx context.Context, runID string) (domain.TaskRun, error) {

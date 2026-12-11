@@ -150,8 +150,8 @@ steps:
 | Field | Applies to | Meaning |
 | --- | --- | --- |
 | `id` | all | unique step id, referenced by later prompts |
-| `type` | all | `agent` (worker judgment) or `command` (deterministic shell step) |
-| `max_attempts` | all | optional retry ceiling when rewinding to this step (integer `>= 1`, default `1`); reaching it trips the `max_retries` circuit breaker into `waiting_for_user` |
+| `type` | all | `agent` (worker judgment), `command` (deterministic shell step), or `parallel` (a [parallel group](#parallel-groups)) |
+| `max_attempts` | agent, command | optional retry ceiling when rewinding to this step (integer `>= 1`, default `1`); reaching it trips the `max_retries` circuit breaker into `waiting_for_user` |
 | `prompt` | agent | inline prompt template (exactly one of `prompt` / `prompt_file`) |
 | `prompt_file` | agent | relative path to a template file next to the workflow file |
 | `harness` | agent | optional; only `pi` (or empty) today |
@@ -159,6 +159,7 @@ steps:
 | `thinking` | agent | thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `title` / `message` | approval | reserved (approval not executed yet) |
 | `run` | command | shell command to execute; template variables allowed |
+| `steps` | parallel | the group's children: at least two agent or command steps |
 
 ### Command steps
 
@@ -166,15 +167,46 @@ A `type: command` step runs **no agent**: Lassie opens a fresh shell tab in the 
 
 A step's agent session is launched with its resolved settings (`model` falls back to `defaults.model`, `thinking` falls back to `defaults.thinking`): every step gets its own worker, launched with that step's settings.
 
+### Parallel groups
+
+A `type: parallel` step is a group of steps that run at the same time:
+
+```yaml
+steps:
+  - id: implement
+    type: agent
+    prompt: "Fix: {{ task.input }}"
+  - id: verify
+    type: parallel
+    steps:
+      - id: test
+        type: command
+        run: make test
+      - id: review
+        type: agent
+        max_attempts: 2
+        prompt: "Review the change for: {{ task.input }}"
+  - id: summarize
+    type: agent
+    prompt: "Tests: {{ steps.test.summary }} Review: {{ steps.review.summary }}"
+```
+
+- A group declares only `id`, `type`, and `steps`. It does no work of its own, so it has no prompt, no summary, and no `max_attempts`; each child keeps its own `max_attempts`.
+- Children are `agent` or `command` steps. Groups cannot be nested, and a group needs at least two children.
+- Step ids are unique across the whole workflow, group ids and child ids included.
+- A child's templates may reference the steps before its group, never its siblings. The steps after the group may reference every child.
+- All children work in the same run directory. Parallel children that edit the same files will conflict; keep the edits in one child and let the others read and check.
+- The group succeeds when every child succeeds. A failed child does not stop its siblings: the group fails once all children have settled. To retry, rewind to the group (all its children run again) or to an earlier step; a single child is not a rewind target. See [how it works](how-it-works.md#parallel-groups).
+
 ### Prompt templates
 
 Templates may reference:
 
 - `{{ task.input }}` — the task text from `lassie run`
 - `{{ project.name }}` — the registered project name
-- `{{ steps.<id>.summary }}` — the result summary of an earlier step
+- `{{ steps.<id>.summary }}` — the result summary of an earlier step (for a parallel group, of one of its children)
 
-Braces must be balanced; referencing a step that has not run yet is a load-time error.
+Braces must be balanced; referencing a step that has not run yet (including a sibling in the same parallel group) is a load-time error.
 
 ### Snapshots and immutability
 

@@ -69,6 +69,46 @@ steps:
 	}
 }
 
+func TestLoadParallelGroup(t *testing.T) {
+	path := writeWorkflow(t, `
+version: 1
+name: verify
+description: Implement, then check in parallel.
+steps:
+  - id: implement
+    type: agent
+    prompt: Fix {{ task.input }}
+  - id: verify
+    type: parallel
+    steps:
+      - id: test
+        type: command
+        run: make test
+      - id: review
+        type: agent
+        max_attempts: 2
+        prompt: Review {{ steps.implement.summary }}
+  - id: summarize
+    type: agent
+    prompt: "{{ steps.test.summary }} {{ steps.review.summary }}"
+`)
+
+	workflow, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	group := workflow.Steps[1]
+	if group.Type != domain.StepTypeParallel || len(group.Steps) != 2 {
+		t.Fatalf("group = %+v, want a parallel group with two children", group)
+	}
+	if group.MaxAttempts != 0 {
+		t.Errorf("group MaxAttempts = %d, want 0 (children own the budget)", group.MaxAttempts)
+	}
+	if group.Steps[0].MaxAttempts != 1 || group.Steps[1].MaxAttempts != 2 {
+		t.Errorf("child MaxAttempts = %d, %d, want 1, 2", group.Steps[0].MaxAttempts, group.Steps[1].MaxAttempts)
+	}
+}
+
 func TestLoadRejectsInvalidWorkflow(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -95,6 +135,9 @@ func TestLoadRejectsInvalidWorkflow(t *testing.T) {
 		{name: "self reference", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ steps.build.summary }}\"\n"},
 		{name: "malformed variable", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ task.input\"\n"},
 		{name: "zero max_attempts", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    max_attempts: 0\n    prompt: Build\n"},
+		{name: "group with max_attempts", content: "version: 1\nname: test\nsteps:\n  - id: verify\n    type: parallel\n    max_attempts: 2\n    steps:\n      - id: a\n        type: command\n        run: a\n      - id: b\n        type: command\n        run: b\n"},
+		{name: "group child with zero max_attempts", content: "version: 1\nname: test\nsteps:\n  - id: verify\n    type: parallel\n    steps:\n      - id: a\n        type: command\n        run: a\n        max_attempts: 0\n      - id: b\n        type: command\n        run: b\n"},
+		{name: "group child with unknown field", content: "version: 1\nname: test\nsteps:\n  - id: verify\n    type: parallel\n    steps:\n      - id: a\n        type: command\n        run: a\n        unknown: true\n      - id: b\n        type: command\n        run: b\n"},
 		{name: "negative max_attempts", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    max_attempts: -2\n    prompt: Build\n"},
 	}
 

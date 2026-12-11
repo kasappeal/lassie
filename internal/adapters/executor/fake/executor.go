@@ -90,6 +90,13 @@ func (e Executor) Execute(ctx context.Context, run domain.TaskRun, runDir string
 			return outcome, err
 		}
 		summary := start.Summary
+		if start.Background {
+			// A parallel command child settles on its own; wait so the
+			// run is settled when Execute returns.
+			if _, err := e.Coordinator.WaitStep(ctx, run.ID, step.ID); err != nil {
+				return outcome, err
+			}
+		}
 		if start.Kind != "command" {
 			if _, err := e.Coordinator.WaitStep(ctx, run.ID, step.ID); err != nil {
 				return outcome, err

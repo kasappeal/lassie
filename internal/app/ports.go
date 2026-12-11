@@ -89,6 +89,9 @@ type StepStart struct {
 	Session  *StepSession // agent steps only
 	ExitCode int          // command steps only
 	Summary  string       // command steps only
+	// Background is true for a command step inside a parallel group: the
+	// command runs on after StartStep returns, and Lassie settles it.
+	Background bool
 }
 
 // AgentMessenger submits a message to a named agent session without waiting
