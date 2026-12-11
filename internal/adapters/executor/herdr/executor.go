@@ -690,6 +690,14 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 // replaceCoordinator spawns a fresh coordinator after the previous one died,
 // recording the replacement in the ledger before anything is sent.
 func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, deaths int) (sessionInfo, error) {
+	// The run value dates from execution start; the dead coordinator may have
+	// selected a workflow and settled steps since. Work from the ledger's
+	// current run so the replacement does not roll that progress back.
+	current, err := e.repos.GetTaskRun(ctx, run.ID)
+	if err != nil {
+		return sessionInfo{}, fmt.Errorf("reload run %s: %w", run.ID, err)
+	}
+	run = current
 	runDir := e.stepRunDir(run)
 
 	workspace, paneID, err := e.ensureCoordinatorPane(ctx, run, runDir)

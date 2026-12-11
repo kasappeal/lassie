@@ -385,6 +385,58 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 	})
 
+	t.Run("keeps the selected workflow across a coordinator replacement", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		newCoordinatorRun(t, store)
+
+		runner := &fakeRunner{responses: append(append(append([]response{}, coordinatorSessionCanned...),
+			response{err: errors.New("herdr died")}), replacementCanned...)}
+		runner.responses = append(runner.responses, promptResponse("blocked"))
+		runner.onCall = func(index int, args []string) {
+			// While the first coordinator is briefed, it selects a workflow and
+			// completes the first step through the socket, then dies.
+			if index == 4 && len(args) > 1 && args[1] == "prompt" {
+				current := mustRun(t, store, "run-1")
+				current.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "build", Steps: []domain.WorkflowStep{
+					{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Implement"},
+					{ID: "review", Type: domain.StepTypeAgent, Prompt: "Review"},
+				}}
+				current.Steps = []domain.StepRun{
+					{ID: "step-1", RunID: "run-1", StepID: "implement", Status: domain.StepSucceeded, Attempts: 1, ResultSummary: "implemented"},
+					{ID: "step-2", RunID: "run-1", StepID: "review", Status: domain.StepPending},
+				}
+				current.CurrentStep = 1
+				if err := store.SaveTaskRun(ctx, current, domain.Event{ID: "selected", TaskRunID: "run-1", Type: "workflow_selected"}); err != nil {
+					t.Fatalf("select workflow: %v", err)
+				}
+			}
+		}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+
+		if _, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project"); err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+
+		got := mustRun(t, store, "run-1")
+		if got.Workflow.Name != "build" || len(got.Workflow.Steps) != 2 {
+			t.Errorf("workflow = %+v, want the selected build workflow", got.Workflow)
+		}
+		if got.CurrentStep != 1 {
+			t.Errorf("CurrentStep = %d, want 1", got.CurrentStep)
+		}
+		if len(got.Steps) != 2 || got.Steps[0].Status != domain.StepSucceeded || got.Steps[0].ResultSummary != "implemented" || got.Steps[0].Attempts != 1 {
+			t.Errorf("steps = %+v, want the completed implement step kept", got.Steps)
+		}
+		if got.Metadata["agent_name"] != "lassie-run1-a1" {
+			t.Errorf("agent_name = %q, want the replacement agent", got.Metadata["agent_name"])
+		}
+	})
+
 	t.Run("waits for the user past the replacement budget", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
