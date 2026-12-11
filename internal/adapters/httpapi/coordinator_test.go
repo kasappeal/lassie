@@ -27,6 +27,7 @@ func testProjects() domain.Config {
 }
 
 type fakeCoordinator struct {
+	briefing       app.CoordinatorBriefing
 	selected       []string
 	selectedTitles []string
 	selectErr      error
@@ -87,6 +88,10 @@ func (f *fakeCoordinator) SelectWorkflow(ctx context.Context, runID, workflow, r
 	return f.selectErr
 }
 
+func (f *fakeCoordinator) Briefing(ctx context.Context, runID string) (app.CoordinatorBriefing, error) {
+	return f.briefing, nil
+}
+
 func (f *fakeCoordinator) StartStep(ctx context.Context, runID, stepID, prompt string) (app.StepStart, error) {
 	f.startedSteps = append(f.startedSteps, stepID)
 	f.lastPrompt = prompt
@@ -135,6 +140,32 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		}
 		if len(coordinator.selectedTitles) != 1 || coordinator.selectedTitles[0] != "Fix validation bug" {
 			t.Errorf("selectedTitles = %v, want [Fix validation bug]", coordinator.selectedTitles)
+		}
+	})
+
+	t.Run("workflow selection returns the step intents", func(t *testing.T) {
+		coordinator.briefing = app.CoordinatorBriefing{Steps: []app.CoordinatorStepBriefing{
+			{ID: "plan", Prompt: "Plan it."},
+			{ID: "proof", Prompt: "Prove it."},
+		}}
+		defer func() { coordinator.briefing = app.CoordinatorBriefing{} }()
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/v1/runs/run-1/workflow",
+			bytes.NewReader([]byte(`{"workflow":"quick-fix"}`)))
+		server.Handler().ServeHTTP(recorder, request)
+
+		var got struct {
+			Status, Workflow string
+			Steps            []struct{ ID, Intent string }
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil || recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d body = %s (decode err %v)", recorder.Code, recorder.Body.String(), err)
+		}
+		if got.Status != "selected" || got.Workflow != "quick-fix" || len(got.Steps) != 2 ||
+			got.Steps[0].ID != "plan" || got.Steps[0].Intent != "Plan it." ||
+			got.Steps[1].ID != "proof" || got.Steps[1].Intent != "Prove it." {
+			t.Errorf("response = %+v, want selected quick-fix with the plan and proof intents", got)
 		}
 	})
 

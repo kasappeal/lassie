@@ -72,7 +72,7 @@ Triage — exactly once per run, only while `running`, only within the project a
 {"workflow": "quick-fix", "title": "Fix display bug", "reason": "single-file display bug"}
 ```
 
-Takes the immutable workflow snapshot, creates the step plan, optionally updates `task.title` and re-derives `task.slug` when `title` is non-empty, and records `workflow_selected` with the workflow, reason, title, and slug.
+Takes the immutable workflow snapshot, creates the step plan, optionally updates `task.title` and re-derives `task.slug` when `title` is non-empty, and records `workflow_selected` with the workflow, reason, title, and slug. Returns `{"status": "selected", "workflow": "...", "steps": [{"id": "...", "intent": "..."}]}`: each step's rendered intent, which a triaging coordinator never saw in its first briefing.
 
 ### `POST /v1/runs/{id}/steps/{step}/start`
 
