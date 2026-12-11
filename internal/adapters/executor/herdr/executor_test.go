@@ -248,7 +248,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			t.Errorf("prompt args = %v, want a supervised prompt", promptCall.args)
 		}
 		if !strings.Contains(promptCall.args[3], "## Protocol") ||
-			!strings.Contains(promptCall.args[3], "engineering coordinator") {
+			!strings.Contains(promptCall.args[3], "workflows coordinator") {
 			t.Errorf("briefing = %.120q, want protocol and persona", promptCall.args[3])
 		}
 		if !strings.Contains(promptCall.args[3], "lassie coordinator select-workflow") {

@@ -10,7 +10,7 @@ import (
 // that failure at build time.
 func TestEmbeddedPrompts(t *testing.T) {
 	persona := CoordinatorPersona()
-	if !strings.Contains(persona, "engineering coordinator") {
+	if !strings.Contains(persona, "workflows coordinator") {
 		t.Errorf("persona = %.80q, want the manager persona text", persona)
 	}
 

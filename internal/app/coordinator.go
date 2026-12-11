@@ -1060,13 +1060,13 @@ func NeedsUserOutcome(reason, agentName, door string) ExecutionOutcome {
 // answerMessage frames the user's reply so the coordinator understands what
 // arrived and why: resume is prompt delivery, so context travels with it.
 func answerMessage(answer string) string {
-	return "The user answered your question: " + answer + "\nContinue the run with this answer."
+	return "The user answered your question: " + answer
 }
 
 // userMessagePrompt frames a mid-run user message so the coordinator
 // understands what arrived: prompt delivery with context, no state change.
 func userMessagePrompt(message string) string {
-	return "The user sent you a message: " + message + "\nContinue the run with this in mind."
+	return "The user sent you a message: " + message
 }
 
 // settledMessagePrompt frames a message to a settled run's coordinator: the

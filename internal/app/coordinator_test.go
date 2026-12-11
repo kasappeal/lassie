@@ -1105,7 +1105,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			t.Fatalf("Answer(): %v", err)
 		}
 
-		if len(messenger.delivered) != 1 || messenger.delivered[0] != "lassie-coordinator|The user answered your question: Approach B\nContinue the run with this answer." {
+		if len(messenger.delivered) != 1 || messenger.delivered[0] != "lassie-coordinator|The user answered your question: Approach B" {
 			t.Fatalf("delivered = %+v, want one framed answer", messenger.delivered)
 		}
 		run, err := mustStore(t, dir).GetTaskRun(ctx, "run-1")
@@ -1186,7 +1186,7 @@ func TestCoordinatorUserFlow(t *testing.T) {
 			t.Fatalf("Message(): %v", err)
 		}
 
-		want := "lassie-coordinator|The user sent you a message: Skip the retry, rewind instead\nContinue the run with this in mind."
+		want := "lassie-coordinator|The user sent you a message: Skip the retry, rewind instead"
 		if len(messenger.delivered) != 1 || messenger.delivered[0] != want {
 			t.Fatalf("delivered = %+v, want one framed message", messenger.delivered)
 		}
