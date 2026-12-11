@@ -1,6 +1,13 @@
 {
   "name": "lassie-dev",
   "image": "golang:1.27.4-trixie",
+  "features": {
+    "ghcr.io/devcontainers/features/node:2": {},
+    "ghcr.io/postfinance/devcontainer-features/playwright-deps:2": {
+      "installFirefoxDeps": false,
+      "installWebkitDeps": false
+    }
+  },
   "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
   "workspaceFolder": "${localWorkspaceFolder}",
   "containerEnv": {
