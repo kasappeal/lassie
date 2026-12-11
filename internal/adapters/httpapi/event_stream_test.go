@@ -48,6 +48,27 @@ func TestEventStreamWithoutLastEventIDStartsAtNewestEvent(t *testing.T) {
 	}
 }
 
+func TestEventStreamSendsDataBeforeTheFirstEvent(t *testing.T) {
+	// Firefox opens an EventSource only once body data arrives.
+	server := newStreamServer(t, newFakeEventFeed(streamEvent(1)))
+
+	stream := openStream(t, server.URL, "")
+	line := make(chan string, 1)
+	go func() {
+		if stream.reader.Scan() {
+			line <- stream.reader.Text()
+		}
+	}()
+	select {
+	case got := <-line:
+		if got != ": connected" {
+			t.Fatalf("first line = %q, want the \": connected\" comment", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no body data before the first event")
+	}
+}
+
 func TestEventStreamRejectsInvalidLastEventID(t *testing.T) {
 	server := newStreamServer(t, newFakeEventFeed())
 

@@ -4101,9 +4101,11 @@ main {
     });
   }
 
-  // Connecting to the event stream triggers the initial fetch
+  // Fetch right away instead of waiting for the stream to open; opening it
+  // refreshes again, covering events committed in between.
   applyTheme(state.theme);
   updateDesktopNotifButton();
+  pollAll();
   connectEventStream();
   setInterval(updatePipelineDurations, 1000);
   setInterval(updateRelTimes, 1000);
