@@ -2322,6 +2322,10 @@ const uuidPos = topBadgesSection.indexOf("id=\"drawer-run-id\"");
 const statusPos = topBadgesSection.indexOf("id=\"drawer-status-badge\"");
 assert(projPos < wfPos && wfPos < slugPos && slugPos < uuidPos && uuidPos < statusPos,
   "expected badge order: project, workflow, slug, short UUID, status");
+assert(!topBadgesSection.includes("Source:"), "top badges should not show a source chip for a run without source");
+const sourceBadges = renderDrawerTopBadgesHTML({ ...run, source: "github:kasappeal/lassie#12" });
+assert(sourceBadges.includes("title=\"Source: github:kasappeal/lassie#12\">github:kasappeal/lassie#12</span>"),
+  "top badges should show the run source: " + sourceBadges);
 
 // No 'Task' section title or 'Run details & metadata' section
 assert(!bodyHTML.includes("<span>Task</span>"), "drawer-body must not include Task heading");
