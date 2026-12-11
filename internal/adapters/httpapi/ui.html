@@ -1318,7 +1318,7 @@ main {
   <div class="spacer"></div>
 
   <div class="tools">
-    <span id="sync-indicator" class="sync-status" title="Live polling every 2s">
+    <span id="sync-indicator" class="sync-status" title="Live updates from the event stream">
       <span class="sync-dot"></span>
       <span id="sync-text">Live</span>
     </span>
@@ -3199,8 +3199,13 @@ main {
   }
 
   let pollInFlight = false;
+  let pollQueued = false;
   async function pollAll() {
-    if (pollInFlight) return;
+    // A call during a fetch runs once after it, so no event's update is lost.
+    if (pollInFlight) {
+      pollQueued = true;
+      return;
+    }
     pollInFlight = true;
     const syncInd = document.getElementById("sync-indicator");
     const syncText = document.getElementById("sync-text");
@@ -3254,7 +3259,38 @@ main {
       syncText.textContent = "Offline";
     } finally {
       pollInFlight = false;
+      if (pollQueued) {
+        pollQueued = false;
+        pollAll();
+      }
     }
+  }
+
+  // Live updates: every ledger event refreshes the board, a burst of events
+  // costs one refresh, and each (re)connect refreshes too, so changes made
+  // while offline are picked up.
+  let refreshTimer = null;
+  function scheduleRefresh() {
+    if (refreshTimer) return;
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null;
+      pollAll();
+    }, 100);
+  }
+
+  function connectEventStream() {
+    const source = new EventSource("/v1/events/stream");
+    source.onopen = () => { pollAll(); };
+    source.onmessage = () => { scheduleRefresh(); };
+    source.onerror = () => {
+      document.getElementById("sync-indicator").classList.add("err");
+      document.getElementById("sync-text").textContent = "Offline";
+      // EventSource retries dropped connections itself, but gives up for
+      // good after an HTTP error response.
+      if (source.readyState === EventSource.CLOSED) {
+        setTimeout(connectEventStream, 3000);
+      }
+    };
   }
 
   async function selectRun(runId) {
@@ -3984,11 +4020,10 @@ main {
     });
   }
 
-  // Start initial fetch + 2-second polling loop
+  // Connecting to the event stream triggers the initial fetch
   applyTheme(state.theme);
   updateDesktopNotifButton();
-  pollAll();
-  setInterval(pollAll, 2000);
+  connectEventStream();
   setInterval(updatePipelineDurations, 1000);
 })();
 </script>
