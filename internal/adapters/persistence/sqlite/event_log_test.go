@@ -71,6 +71,59 @@ func TestEventSeqIsNotReusedAfterDeletingNewestRun(t *testing.T) {
 	}
 }
 
+func TestRunSourceIsStoredAndCopiedOntoEvents(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	run := newTestTaskRun("run-1")
+	run.Source = "github-personal:kasappeal/lassie#12"
+	if err := store.CreateTaskRun(ctx, run, newTestEvent("event-1", run.ID, "run_created", run.CreatedAt)); err != nil {
+		t.Fatalf("CreateTaskRun() unexpected error: %v", err)
+	}
+	createTestRun(t, store, "run-2", "event-2")
+	saveTestEvent(t, store, run, "event-3", run.CreatedAt.Add(time.Minute))
+
+	got, err := store.GetTaskRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetTaskRun() unexpected error: %v", err)
+	}
+	if got.Source != run.Source {
+		t.Errorf("run source = %q, want %q", got.Source, run.Source)
+	}
+	runEvents, err := store.TaskRunEvents(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("TaskRunEvents() unexpected error: %v", err)
+	}
+	for _, event := range runEvents {
+		if event.Source != run.Source {
+			t.Errorf("%s source = %q, want %q", event.ID, event.Source, run.Source)
+		}
+	}
+
+	if err := store.DeleteTaskRun(ctx, run.ID, newTestEvent("event-4", run.ID, "run_deleted", time.Now())); err != nil {
+		t.Fatalf("DeleteTaskRun() unexpected error: %v", err)
+	}
+
+	// Replaying from the start still reports the deleted run's source.
+	events, err := store.EventsAfter(ctx, 0, 10)
+	if err != nil {
+		t.Fatalf("EventsAfter() unexpected error: %v", err)
+	}
+	sources := map[string]string{}
+	for _, event := range events {
+		sources[event.ID] = event.Source
+	}
+	want := map[string]string{"event-2": "", "event-4": run.Source}
+	if len(sources) != len(want) {
+		t.Fatalf("events = %s, want event-2,event-4", eventIDs(events))
+	}
+	for id, source := range want {
+		if sources[id] != source {
+			t.Errorf("%s source = %q, want %q", id, sources[id], source)
+		}
+	}
+}
+
 func TestEventsChangedClosesOnCommit(t *testing.T) {
 	store := openTestStore(t)
 

@@ -173,6 +173,10 @@ type TaskRun struct {
 	Task       Task
 	Project    string
 	BaseCommit string
+	// Source is an opaque string the submitter attaches to the run (for
+	// example where the request came from). Lassie stores and returns it but
+	// never interprets it. Empty means no source.
+	Source string
 	// Metadata carries tool-agnostic execution facts the executor writes
 	// while the run is in flight, such as session identifiers. Keys belong to
 	// the executor, never to the schema.

@@ -157,6 +157,65 @@ func TestServerRoutes(t *testing.T) {
 		}
 	})
 
+	t.Run("submit stores the source and returns it on the run", func(t *testing.T) {
+		withSource := submittingRun
+		withSource.Source = "github-personal:kasappeal/lassie#12"
+		submitter := &fakeSubmitter{run: withSource}
+		server := httpapi.New(submitter, &fakeRuns{}, &fakeWorkflows{}, projects, nil, nil)
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/v1/runs",
+			bytes.NewReader([]byte(`{"project":"lassie","input":"x","source":"github-personal:kasappeal/lassie#12"}`)))
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want %d", recorder.Code, http.StatusCreated)
+		}
+		if submitter.lastSource != withSource.Source {
+			t.Errorf("submitted source = %q, want %q", submitter.lastSource, withSource.Source)
+		}
+		if !jsonContains(recorder.Body.String(), `"source":"github-personal:kasappeal/lassie#12"`) {
+			t.Errorf("body = %s, want the source", recorder.Body.String())
+		}
+	})
+
+	t.Run("list runs filters by source", func(t *testing.T) {
+		github := submittingRun
+		github.Source = "github:a#1"
+		slack := submittingRun
+		slack.ID = "run-2"
+		slack.Source = "slack:b"
+		other := submittingRun
+		other.ID = "run-3"
+		other.Project = "other"
+		other.Source = "github:a#1"
+		none := submittingRun
+		none.ID = "run-4"
+
+		server := httpapi.New(&fakeSubmitter{}, &fakeRuns{list: []domain.TaskRun{github, slack, other, none}}, &fakeWorkflows{}, projects, nil, nil)
+		for query, want := range map[string]string{
+			"/v1/runs?source=github:a%231":                "run-1,run-3",
+			"/v1/runs?source=github:a%231&project=lassie": "run-1",
+			"/v1/runs?source=missing":                     "",
+		} {
+			recorder := httptest.NewRecorder()
+			server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, query, nil))
+			var got []struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil {
+				t.Fatalf("%s: decode response: %v", query, err)
+			}
+			ids := make([]string, 0, len(got))
+			for _, run := range got {
+				ids = append(ids, run.ID)
+			}
+			if strings.Join(ids, ",") != want {
+				t.Errorf("%s = %v, want %s", query, ids, want)
+			}
+		}
+	})
+
 	t.Run("list runs returns all runs and filters by project and status", func(t *testing.T) {
 		run1 := submittingRun
 		run2 := submittingRun
@@ -4604,15 +4663,15 @@ func stripWhitespace(text string) string {
 }
 
 type fakeSubmitter struct {
-	run       domain.TaskRun
-	err       error
-	lastTitle string
+	run        domain.TaskRun
+	err        error
+	lastTitle  string
+	lastSource string
 }
 
-func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string, title ...string) (app.Submission, error) {
-	if len(title) > 0 {
-		f.lastTitle = title[0]
-	}
+func (f *fakeSubmitter) SubmitRun(ctx context.Context, req app.SubmitRequest) (app.Submission, error) {
+	f.lastTitle = req.Title
+	f.lastSource = req.Source
 	return app.Submission{Run: f.run}, f.err
 }
 

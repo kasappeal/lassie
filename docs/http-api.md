@@ -25,13 +25,14 @@ Responses are JSON. Errors carry a message; contract violations map to 404 (miss
 Submit a run.
 
 ```json
-{"project": "my-project", "workflow": "", "title": "Fix pagination off-by-one", "input": "Fix the pagination"}
+{"project": "my-project", "workflow": "", "title": "Fix pagination off-by-one", "input": "Fix the pagination", "source": "github-personal:kasappeal/lassie#12"}
 ```
 
 - `workflow` empty (or omitted): a **coordinated** run — no workflow at submission, the coordinator triages.
 - `workflow` set: the workflow is **preselected** — the run is still coordinated; the coordinator skips triage. The workflow must exist; outside the project allowlist this only produces a warning (returned in the response).
 - `input` is required: a missing or empty `input` returns `400`.
 - `title` empty (or omitted): Lassie deterministically derives `task.title` (first clause/line, max 60 characters) and `task.slug` (lowercase kebab-case, max 40 characters) from `input`.
+- `source` optional: an opaque [source](glossary.md) string stored with the run as is and returned on the run object as `source` (omitted when empty). Lassie never interprets it.
 
 `201` with the run (id, state, task with `id`, `title`, `slug`, `input`, steps, warnings) · `404` unknown project or workflow · `409` the project already has an active run (path-running projects allow one run at a time).
 
@@ -43,14 +44,17 @@ Optional query parameters:
 
 - `?project=<name>` — filter runs by project name.
 - `?status=<status>` — filter runs by status.
+- `?source=<source>` — only runs whose `source` equals this value exactly.
+
+Filters combine: a run must match all of them.
 
 ### `GET /v1/runs/{id}`
 
-Run header (id, state, project, base commit, timestamps, task with `id`, `title`, `slug`, `input`), steps with states and summaries, execution metadata (executor, workspace and session identifiers). Each step's `group` is the id of the parallel group the step belongs to, omitted for steps outside a group — the same value the [workflow endpoint](#post-v1runsidworkflow) returns for `steps[].group`. Every `/v1/runs/{id}...` endpoint resolves `{id}` by exact run ID first, then exact task slug (returning the newest run with that slug), or a unique run ID prefix of at least 6 characters.
+Run header (id, state, project, base commit, `source` (omitted when empty), timestamps, task with `id`, `title`, `slug`, `input`), steps with states and summaries, execution metadata (executor, workspace and session identifiers). Each step's `group` is the id of the parallel group the step belongs to, omitted for steps outside a group — the same value the [workflow endpoint](#post-v1runsidworkflow) returns for `steps[].group`. Every `/v1/runs/{id}...` endpoint resolves `{id}` by exact run ID first, then exact task slug (returning the newest run with that slug), or a unique run ID prefix of at least 6 characters.
 
 ### `GET /v1/runs/{id}/events`
 
-The append-only event history, ordered: every transition, spawn, triage decision, report, and human answer, plus the user messages delivered to the coordinator, with JSON payloads.
+The append-only event history, ordered: every transition, spawn, triage decision, report, and human answer, plus the user messages delivered to the coordinator, with JSON payloads. Each event carries its run's `source` (omitted when the run has none).
 
 ### `GET /v1/events/stream`
 
@@ -58,9 +62,10 @@ The [event stream](glossary.md): every run's ledger events as [Server-Sent Event
 
 ```text
 id: 42
-data: {"id":"01a2…","task_run_id":"01a2…","type":"run_succeeded","data":{…},"created_at":"2026-10-30T12:00:00Z"}
+data: {"id":"01a2…","task_run_id":"01a2…","type":"run_succeeded","source":"github-personal:kasappeal/lassie#12","data":{…},"created_at":"2026-10-30T12:00:00Z"}
 ```
 
+- `source` is the run's [source](glossary.md), omitted when the run has none. It is copied onto each event when the event is stored, so replayed events and the `run_deleted` event of a deleted run carry it too.
 - Without a `Last-Event-ID` header the stream starts at the newest event: only events committed after the connection opened are sent.
 - With `Last-Event-ID: <seq>` (sent automatically by a reconnecting browser `EventSource`), every event after that sequence is replayed first, then live events follow. Sequence numbers are never reused, so nothing is skipped. A deleted run's history is gone, but its `run_deleted` event is still replayed.
 - The stream starts with a `: connected` comment, so every browser reports the connection open right away (Firefox otherwise waits for the first event).
