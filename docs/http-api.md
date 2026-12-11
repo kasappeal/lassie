@@ -88,7 +88,7 @@ For a **command step** the same call executes and settles the step itself — no
 
 ### `GET /v1/runs/{id}/steps/{step}/wait`
 
-Long-poll: blocks until the step's agent settles, returns `{"step": "...", "state": "done|idle|blocked|unknown"}`. The coordinator monitors workers through this — never through the environment directly.
+Long-poll: blocks until the step's agent settles, returns `{"step": "...", "state": "done|idle|blocked|unknown", "message": "..."}`. `message` is the worker's final message, read from its harness session; it is omitted when the environment cannot locate or read that session. The coordinator monitors workers through this — never through the environment directly.
 
 ### `POST /v1/runs/{id}/steps/{step}/report`
 

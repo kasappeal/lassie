@@ -61,7 +61,7 @@ For each step, in order, the coordinator runs:
 | Command | What Lassie does |
 | --- | --- |
 | `start-step --prompt "<briefing>"` | Starts a fresh worker in the run's worktree, with that step's model and thinking level, and delivers the coordinator's briefing to it. |
-| `wait-step` | Blocks until the worker finishes its turn, then prints its state. |
+| `wait-step` | Blocks until the worker finishes its turn, then prints its state and the worker's final message, read from its harness session. |
 | *(the coordinator inspects the work: reads the diff, runs the checks)* | Nothing. This is the coordinator's judgment. |
 | `report-step --status succeeded\|failed --summary "..."` | Writes the step's result artifact, then advances the run. |
 
@@ -131,7 +131,7 @@ With a project `step_script` (for example, to run agents in a sandbox), Lassie t
 | --- | --- |
 | Brief the coordinator and supervise it | `herdr agent prompt <coordinator> "<briefing>" --wait` |
 | Deliver a worker's briefing, or your answer to the coordinator | `herdr agent prompt <agent> "<text>"` (no wait) |
-| `wait-step` | `herdr agent wait <worker>` |
+| `wait-step` | `herdr agent wait <worker>`; then `herdr agent get <worker>` locates the harness session, whose transcript yields the worker's final message |
 | Run a command step | `herdr pane run <pane> "<command>; printf 'LASSIE-EXIT:%s' $?"`, then `herdr pane wait-output --regex 'LASSIE-EXIT:(\d+)'` |
 | Close a succeeded step's tab (`close_tabs`) | `herdr pane close` |
 
@@ -141,7 +141,7 @@ The coordinator's briefing call returns only when the coordinator's turn ends. L
 - `waiting_for_user`: the coordinator asked for you,
 - still `running`: the coordinator stopped early, so Lassie replaces it (see [When things go wrong](#when-things-go-wrong)).
 
-The Herdr agent state drives the rest. A worker that is `done` or `idle` has finished its turn, and the coordinator judges it. A `blocked` coordinator moves the run to `waiting_for_user`. A command step that runs longer than 15 minutes fails.
+The Herdr agent state drives the rest. A worker that is `done` or `idle` has finished its turn, and the coordinator judges it from the final message `wait-step` returns plus the work in the worktree. A `blocked` coordinator moves the run to `waiting_for_user`. A command step that runs longer than 15 minutes fails.
 
 #### Stepping in
 

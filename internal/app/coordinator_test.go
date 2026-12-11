@@ -1757,6 +1757,45 @@ func TestCoordinatorTeardownHook(t *testing.T) {
 	})
 }
 
+func TestWaitStepReturnsTheWorkersFinalMessage(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := openTestStore(t, dir)
+	run := storePreselectedRun(t, store, domain.RunRunning, describedWorkflows["quick-fix"])
+	run.Metadata["agent_name.implement"] = "lassie-step"
+	if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "event-agent", TaskRunID: run.ID, Type: "noop"}); err != nil {
+		t.Fatalf("save agent metadata: %v", err)
+	}
+
+	watcher := &fakeWatcher{wait: app.StepWait{State: "done", Message: "The plan: regenerate the six rasters."}}
+	svc := app.NewCoordinatorService(store, describedWorkflows, coordinatorConfig(nil), filepath.Join(dir, "artifacts"), &fakeSpawner{}, &fakeCommander{}, &fakeMessenger{}, watcher)
+
+	outcome, err := svc.WaitStep(ctx, run.ID, "implement")
+	if err != nil {
+		t.Fatalf("WaitStep() unexpected error: %v", err)
+	}
+	if outcome.State != "done" || outcome.Step != "implement" {
+		t.Errorf("outcome = %+v, want the settled implement step", outcome)
+	}
+	if want := "The plan: regenerate the six rasters."; outcome.Message != want {
+		t.Errorf("message = %q, want %q", outcome.Message, want)
+	}
+	if len(watcher.steps) != 1 || watcher.steps[0] != "implement" {
+		t.Errorf("watched steps = %v, want [implement]", watcher.steps)
+	}
+}
+
+type fakeWatcher struct {
+	wait  app.StepWait
+	err   error
+	steps []string
+}
+
+func (f *fakeWatcher) WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (app.StepWait, error) {
+	f.steps = append(f.steps, stepID)
+	return f.wait, f.err
+}
+
 func TestExecLifecycleHookRunner(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

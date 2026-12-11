@@ -107,10 +107,19 @@ type StepCommandRunner interface {
 }
 
 // StepWatcher waits until the agent session of a step settles and reports
-// its state. The coordinator monitors step agents through this port instead
-// of reaching into the execution environment.
+// its state plus the worker's final message. The coordinator monitors step
+// agents through this port instead of reaching into the execution
+// environment.
 type StepWatcher interface {
-	WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (string, error)
+	WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (StepWait, error)
+}
+
+// StepWait is a settled step agent: the state the environment reported and,
+// when the environment can read the harness session, the worker's final
+// message — the evidence a coordinator judges the step by.
+type StepWait struct {
+	State   string
+	Message string
 }
 
 // RunWorkspaceNamer renames a run's execution workspace after triage refines

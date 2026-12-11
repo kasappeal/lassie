@@ -473,6 +473,30 @@ func (c Client) Wait(ctx context.Context, target string, until ...string) (strin
 	return result.state(), nil
 }
 
+// AgentSession is where a harness keeps an agent's transcript. Kind says how
+// to read Value: "path" is a transcript file, anything else is harness
+// internal.
+type AgentSession struct {
+	Agent string
+	Kind  string
+	Value string
+}
+
+// AgentSession reports where an agent's harness keeps its transcript, so
+// callers can read what the agent said without scraping the terminal.
+func (c Client) AgentSession(ctx context.Context, target string) (AgentSession, error) {
+	output, err := c.runnerOrDefault().Output(ctx, "agent", "get", target)
+	if err != nil {
+		return AgentSession{}, fmt.Errorf("get agent %q: %w", target, err)
+	}
+	result, err := decodeJSON[agentStatusResult](output)
+	if err != nil {
+		return AgentSession{}, fmt.Errorf("parse agent info: %w", err)
+	}
+	session := result.Agent.AgentSession
+	return AgentSession{Agent: session.Agent, Kind: session.Kind, Value: session.Value}, nil
+}
+
 // Attach returns the command that connects the user's terminal to the agent.
 func Attach(name string) []string {
 	return []string{"herdr", "agent", "attach", name}
@@ -556,7 +580,12 @@ type tabCreateResult struct {
 // lives under result.agent.agent_status.
 type agentStatusResult struct {
 	Agent struct {
-		AgentStatus string `json:"agent_status"`
+		AgentStatus  string `json:"agent_status"`
+		AgentSession struct {
+			Agent string `json:"agent"`
+			Kind  string `json:"kind"`
+			Value string `json:"value"`
+		} `json:"agent_session"`
 	} `json:"agent"`
 	Status string `json:"status"` // tolerated for forward compatibility
 }

@@ -131,9 +131,9 @@ func (e Executor) Deliver(ctx context.Context, agentName, message string) error 
 	return nil
 }
 
-// WaitStep reports a finished fake worker.
-func (e Executor) WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (string, error) {
-	return "done", nil
+// WaitStep reports a finished fake worker; fake mode has no transcript.
+func (e Executor) WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (app.StepWait, error) {
+	return app.StepWait{State: "done"}, nil
 }
 
 // RunStepCommand reports a canned success: fake mode does not execute

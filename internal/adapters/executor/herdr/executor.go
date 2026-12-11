@@ -813,11 +813,33 @@ func (e Executor) Deliver(ctx context.Context, agentName, message string) error 
 	return e.client.Submit(ctx, agentName, message)
 }
 
-// WaitStep waits until the step's agent settles and reports its state.
-func (e Executor) WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (string, error) {
+// WaitStep waits until the step's agent settles and returns its state plus,
+// best-effort, the worker's final message. A transcript Herdr cannot locate or
+// read must never fail a step that actually finished: the wait's contract is
+// the state.
+func (e Executor) WaitStep(ctx context.Context, run domain.TaskRun, stepID string) (app.StepWait, error) {
 	agentName := run.Metadata["agent_name."+stepID]
 	if agentName == "" {
-		return "", fmt.Errorf("step %q has no agent session", stepID)
+		return app.StepWait{}, fmt.Errorf("step %q has no agent session", stepID)
 	}
-	return e.client.Wait(ctx, agentName, "done", "idle", "blocked", "unknown")
+	state, err := e.client.Wait(ctx, agentName, "done", "idle", "blocked", "unknown")
+	if err != nil {
+		return app.StepWait{}, err
+	}
+	message, err := e.readFinalMessage(ctx, agentName)
+	if err != nil {
+		// The transcript is evidence, not the wait's contract: a worker that
+		// finished still settles when its message cannot be read.
+		return app.StepWait{State: state}, nil
+	}
+	return app.StepWait{State: state, Message: message}, nil
+}
+
+// readFinalMessage reads what a settled worker said last from its harness session.
+func (e Executor) readFinalMessage(ctx context.Context, agentName string) (string, error) {
+	session, err := e.client.AgentSession(ctx, agentName)
+	if err != nil {
+		return "", err
+	}
+	return finalMessage(session)
 }

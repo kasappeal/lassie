@@ -269,6 +269,35 @@ func TestPrompt(t *testing.T) {
 	}
 }
 
+func TestAgentSession(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("returns the harness session Herdr reports", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{
+			output: `{"id":"cli:agent:get","result":{"type":"agent_info","agent":{"agent_status":"done","agent_session":{"agent":"pi","kind":"path","source":"herdr:pi","value":"/home/kas/.pi/agent/sessions/s.jsonl"}}}}`,
+		}}}
+
+		session, err := herdr.NewClient(runner).AgentSession(ctx, "lassie-step")
+		if err != nil {
+			t.Fatalf("AgentSession() unexpected error: %v", err)
+		}
+		want := herdr.AgentSession{Agent: "pi", Kind: "path", Value: "/home/kas/.pi/agent/sessions/s.jsonl"}
+		if session != want {
+			t.Errorf("session = %+v, want %+v", session, want)
+		}
+		if wantArgs := []string{"agent", "get", "lassie-step"}; strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
+			t.Errorf("args = %v, want %v", runner.calls[0].args, wantArgs)
+		}
+	})
+
+	t.Run("surfaces a missing agent", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{err: boomError}}}
+		if _, err := herdr.NewClient(runner).AgentSession(ctx, "gone"); err == nil {
+			t.Fatal("AgentSession() error = nil, want the Herdr error")
+		}
+	})
+}
+
 func TestAttach(t *testing.T) {
 	want := []string{"herdr", "agent", "attach", "lassie-run-1"}
 	if got := herdr.Attach("lassie-run-1"); strings.Join(got, " ") != strings.Join(want, " ") {

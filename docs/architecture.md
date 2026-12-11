@@ -74,7 +74,8 @@ lassie run "task"
                               → start-step  (worker spawned with the step's resolved
                                              model and thinking in a fresh worktree
                                              workspace, `<step>` tab, session persisted, briefing delivered)
-                              → wait-step   (long-poll until the worker settles)
+                              → wait-step   (long-poll until the worker settles; returns
+                                             its state and the worker's final message)
                               → report-step (validated, artifact written, state advances
                                              and the step tab is closed when close_tabs is enabled,
                                              or rewinds to an earlier step up to max_attempts)
@@ -93,7 +94,7 @@ Failure paths: a dead coordinator is replaced (handoff from the event log) up to
 | Initial task title and slug derivation, slug / ID-prefix run resolution | Lassie (deterministic) | immediate human-readable identifiers without waiting on an LLM |
 | Which workflow fits the task (and concise triage title) | coordinator (LLM) | judgment |
 | How a worker is briefed | coordinator (LLM) | briefing quality is most of the work |
-| Whether work is done | coordinator (LLM), verified against the diff | trust is earned by verification |
+| Whether work is done | coordinator (LLM), verified against the worker's final message and the diff | trust is earned by verification |
 | What "done" means | the workflow author (step intents) | intent belongs to the plan |
 | Outcome records | Lassie (server-side artifacts) | agents never need write privileges |
 

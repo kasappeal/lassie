@@ -44,6 +44,8 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Worker / step agent** — a harness instance spawned for one step's work, briefed by the coordinator.
 
+**Worker message** — the last text a worker wrote in its harness session before settling, returned by `wait-step` (`{"step": ..., "state": ..., "message": ...}`). It is the evidence a coordinator judges a step by, so it travels with the step state; it is read from the harness transcript and omitted when the environment cannot locate that transcript.
+
 **Persona** — the coordinator's manager text: Lassie's built-in default (embedded in the binary) or a named entry from the `coordinators:` registry referenced by the project.
 
 **Briefing** — the coordinator's opening prompt: protocol (the CLI contract, with the run id already substituted; the binary is invoked as `lassie` from PATH), run facts (task, catalog, step intents and states, event history — injected directly, nothing fetched), and the persona.
@@ -66,7 +68,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Root pane** — the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator`. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead.
 
-**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable.
+**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level. Worker sessions are read (their final message) but never attached; only the coordinator session is attachable.
 
 **Attach** — connecting your terminal to a session (`lassie attach`), optionally with takeover (moving it out of Herdr's window).
 

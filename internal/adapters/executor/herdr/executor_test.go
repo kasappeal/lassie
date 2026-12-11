@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -818,7 +819,53 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 	})
 
-	t.Run("WaitStep waits on the step's persisted agent", func(t *testing.T) {
+	t.Run("WaitStep waits on the step's persisted agent and returns its final message", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.Metadata["agent_name.implement"] = "lassie-step"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e1", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save metadata: %v", err)
+		}
+
+		transcript := filepath.Join(dir, "session.jsonl")
+		lines := `{"type":"message","message":{"role":"user","content":[{"type":"text","text":"prove it"}]}}
+{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"bash"}]}}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Bundle at /tmp/proof: all six centered."}]}}
+`
+		if err := os.WriteFile(transcript, []byte(lines), 0o600); err != nil {
+			t.Fatalf("write transcript: %v", err)
+		}
+
+		runner := &fakeRunner{responses: []response{
+			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"done"}}}`},
+			{output: fmt.Sprintf(`{"id":"x","result":{"type":"agent_info","agent":{"agent_session":{"agent":"pi","kind":"path","value":%q}}}}`, transcript)},
+		}}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+
+		waited, err := executor.WaitStep(ctx, run, "implement")
+		if err != nil {
+			t.Fatalf("WaitStep() unexpected error: %v", err)
+		}
+		if waited.State != "done" {
+			t.Errorf("state = %q, want done", waited.State)
+		}
+		if wanted := "Bundle at /tmp/proof: all six centered."; waited.Message != wanted {
+			t.Errorf("message = %q, want %q", waited.Message, wanted)
+		}
+		if !containsAll(runner.calls[0].args, []string{"agent", "wait", "lassie-step", "--until", "done"}) {
+			t.Errorf("wait args = %v, want the wait command", runner.calls[0].args)
+		}
+		if !containsAll(runner.calls[1].args, []string{"agent", "get", "lassie-step"}) {
+			t.Errorf("session args = %v, want the agent info command", runner.calls[1].args)
+		}
+	})
+
+	t.Run("WaitStep settles when the transcript cannot be read", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
@@ -833,18 +880,16 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 
 		runner := &fakeRunner{responses: []response{
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"done"}}}`},
+			{err: fmt.Errorf("agent target lassie-step not found")},
 		}}
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
 
-		state, err := executor.WaitStep(ctx, run, "implement")
+		waited, err := executor.WaitStep(ctx, run, "implement")
 		if err != nil {
 			t.Fatalf("WaitStep() unexpected error: %v", err)
 		}
-		if state != "done" {
-			t.Errorf("state = %q, want done", state)
-		}
-		if !containsAll(runner.calls[0].args, []string{"agent", "wait", "lassie-step", "--until", "done"}) {
-			t.Errorf("wait args = %v, want the wait command", runner.calls[0].args)
+		if waited.State != "done" || waited.Message != "" {
+			t.Errorf("wait = %+v, want the state and no message", waited)
 		}
 	})
 }

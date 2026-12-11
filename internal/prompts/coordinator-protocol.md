@@ -14,8 +14,9 @@ lassie coordinator start-step --run {{RUN_ID}} --step <step> --prompt "<your bri
       step — base your briefing on it, adapted with the task's specifics.
 
 lassie coordinator wait-step --run {{RUN_ID}} --step <step>
-      Blocks until the worker settles; prints its state. Use it to monitor
-      before judging the work. Command steps (their intent starts with
+      Blocks until the worker settles; prints its state and the worker's
+      final message. That message is the evidence you judge the step by
+      (the diff and the checks stay yours to inspect). Command steps (their intent starts with
       "shell:") need none of this: start-step executes and settles them
       itself — do not wait for them or report them, just continue.
 

@@ -38,6 +38,7 @@ type fakeCoordinator struct {
 	commandSummary string
 	lastPrompt     string
 	waitState      string
+	waitMessage    string
 	waitErr        error
 	reports        []reportCall
 	reportErr      error
@@ -97,7 +98,7 @@ func (f *fakeCoordinator) StartStep(ctx context.Context, runID, stepID, prompt s
 }
 
 func (f *fakeCoordinator) WaitStep(ctx context.Context, runID, stepID string) (app.WaitOutcome, error) {
-	return app.WaitOutcome{Step: stepID, State: f.waitState}, f.waitErr
+	return app.WaitOutcome{Step: stepID, State: f.waitState, Message: f.waitMessage}, f.waitErr
 }
 
 func (f *fakeCoordinator) ReportStep(ctx context.Context, runID, stepID, status, summary, rewindTo string) error {
@@ -159,6 +160,27 @@ func TestCoordinatorEndpoints(t *testing.T) {
 		}
 		if coordinator.lastPrompt != "Fix the validation error" {
 			t.Errorf("prompt = %q, want the coordinator's briefing", coordinator.lastPrompt)
+		}
+	})
+
+	t.Run("step wait returns the worker's final message", func(t *testing.T) {
+		coordinator.waitState = "done"
+		coordinator.waitMessage = "Plan: regenerate the six rasters."
+		defer func() { coordinator.waitState, coordinator.waitMessage = "", "" }()
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/steps/plan/wait", nil)
+		server.Handler().ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, body %s", recorder.Code, recorder.Body.String())
+		}
+		var outcome app.WaitOutcome
+		if err := json.Unmarshal(recorder.Body.Bytes(), &outcome); err != nil {
+			t.Fatalf("decode wait: %v", err)
+		}
+		if outcome.Step != "plan" || outcome.State != "done" || outcome.Message != coordinator.waitMessage {
+			t.Errorf("outcome = %+v, want the state and the worker message", outcome)
 		}
 	})
 
