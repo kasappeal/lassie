@@ -96,6 +96,8 @@ type SubmitRequest struct {
 	Workflow string
 	Title    string
 	Input    string
+	// Source is stored with the run as is; empty means no source.
+	Source string
 }
 
 // Submit resolves the workflow, prepares the execution environment declared by
@@ -197,6 +199,7 @@ func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submiss
 		},
 		Project:    project,
 		BaseCommit: baseCommit,
+		Source:     req.Source,
 		Workflow:   snapshot,
 		Status:     domain.RunQueued,
 		CreatedAt:  createdAt,

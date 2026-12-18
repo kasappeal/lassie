@@ -151,17 +151,15 @@ type fakeSubmitter struct {
 	lastWorkflow string
 	lastTitle    string
 	lastInput    string
+	lastSource   string
 }
 
-func (f *fakeSubmitter) Submit(ctx context.Context, project, workflowName, taskInput string, title ...string) (app.Submission, error) {
-	f.lastProject = project
-	f.lastWorkflow = workflowName
-	f.lastInput = taskInput
-	if len(title) > 0 {
-		f.lastTitle = title[0]
-	} else {
-		f.lastTitle = ""
-	}
+func (f *fakeSubmitter) SubmitRun(ctx context.Context, req app.SubmitRequest) (app.Submission, error) {
+	f.lastProject = req.Project
+	f.lastWorkflow = req.Workflow
+	f.lastInput = req.Input
+	f.lastTitle = req.Title
+	f.lastSource = req.Source
 	return app.Submission{Run: f.run}, f.err
 }
 
@@ -235,6 +233,9 @@ func TestRunRunCommand(t *testing.T) {
 
 	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
 	paths := runtimePaths{socket: socket}
+	// Tests may run inside a coordinator session; source inheritance must
+	// not reach for that run.
+	t.Setenv("LASSIE_RUN_ID", "")
 
 	t.Run("coordinated run submits and returns immediately without polling or attaching", func(t *testing.T) {
 		runs.getCalls = 0
@@ -309,6 +310,44 @@ func TestRunRunCommand(t *testing.T) {
 		}
 		if submitter.lastTitle != "Fix login bug" || submitter.lastInput != "Detailed multi-line description" {
 			t.Errorf("submitted title=%q input=%q, want title=%q input=%q", submitter.lastTitle, submitter.lastInput, "Fix login bug", "Detailed multi-line description")
+		}
+	})
+
+	parent := domain.TaskRun{ID: "run-parent", Project: "lassie", Status: domain.RunRunning, Source: "github-personal:kasappeal/lassie#12"}
+	runs.runs[parent.ID] = parent
+
+	sourceCases := []struct {
+		name   string
+		envRun string
+		args   []string
+		want   string
+	}{
+		{name: "--source is passed to the submitter", args: []string{"--source", "slack:C1"}, want: "slack:C1"},
+		{name: "no --source and no $LASSIE_RUN_ID means no source", want: ""},
+		{name: "no --source inherits the source of $LASSIE_RUN_ID", envRun: parent.ID, want: parent.Source},
+		{name: "--source wins over $LASSIE_RUN_ID", envRun: parent.ID, args: []string{"--source", "slack:C1"}, want: "slack:C1"},
+		{name: "an explicit empty --source does not inherit", envRun: parent.ID, args: []string{"--source", ""}, want: ""},
+	}
+	for _, test := range sourceCases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("LASSIE_RUN_ID", test.envRun)
+			submitter.lastSource = "unset"
+			args := append([]string{"--project", "lassie"}, test.args...)
+			captureStdout(t, func() {
+				if err := runRunCommand(paths, append(args, "Fix", "it")); err != nil {
+					t.Fatalf("runRunCommand() unexpected error: %v", err)
+				}
+			})
+			if submitter.lastSource != test.want {
+				t.Errorf("submitted source = %q, want %q", submitter.lastSource, test.want)
+			}
+		})
+	}
+
+	t.Run("an unknown $LASSIE_RUN_ID fails instead of dropping the source", func(t *testing.T) {
+		t.Setenv("LASSIE_RUN_ID", "run-missing")
+		if err := runRunCommand(paths, []string{"--project", "lassie", "Fix", "it"}); err == nil {
+			t.Fatal("runRunCommand() error = nil, want an error for the unknown parent run")
 		}
 	})
 

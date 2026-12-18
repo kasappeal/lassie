@@ -49,9 +49,9 @@ func (s *Store) CreateTaskRun(ctx context.Context, run domain.TaskRun, event dom
 		return fmt.Errorf("encode execution metadata: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO task_runs
-		(id, task_id, workflow_snapshot, project, base_commit, execution_metadata, status, current_step, created_at, completed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		run.ID, run.Task.ID, snapshot, run.Project, run.BaseCommit, metadata, run.Status, run.CurrentStep,
+		(id, task_id, workflow_snapshot, project, base_commit, source, execution_metadata, status, current_step, created_at, completed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		run.ID, run.Task.ID, snapshot, run.Project, run.BaseCommit, run.Source, metadata, run.Status, run.CurrentStep,
 		run.CreatedAt.UnixNano(), nullableUnixNano(run.CompletedAt),
 	); err != nil {
 		return fmt.Errorf("insert task run: %w", err)
@@ -180,7 +180,7 @@ func (s *Store) CountActiveTaskRuns(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-const taskRunColumns = `r.id, r.project, r.base_commit, r.execution_metadata, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
+const taskRunColumns = `r.id, r.project, r.base_commit, r.source, r.execution_metadata, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
 	t.id, t.title, t.slug, t.input, t.created_at`
 
 func (s *Store) listTaskRuns(ctx context.Context, condition string, args ...any) ([]domain.TaskRun, error) {
@@ -229,7 +229,7 @@ func scanTaskRunRow(row interface {
 	var completedAt sql.NullInt64
 
 	if err := row.Scan(
-		&run.ID, &run.Project, &run.BaseCommit, &metadata, &snapshot, &run.Status, &run.CurrentStep, &createdAt, &completedAt,
+		&run.ID, &run.Project, &run.BaseCommit, &run.Source, &metadata, &snapshot, &run.Status, &run.CurrentStep, &createdAt, &completedAt,
 		&run.Task.ID, &run.Task.Title, &run.Task.Slug, &run.Task.Input, &taskCreatedAt,
 	); err != nil {
 		return domain.TaskRun{}, fmt.Errorf("scan task run: %w", err)
@@ -373,7 +373,7 @@ func (s *Store) SaveTaskRun(ctx context.Context, run domain.TaskRun, event domai
 }
 
 // DeleteTaskRun removes a run and its dependent events, step runs, and task in
-// child-to-parent order within a single transaction, then stores the deletion
+// child-to-parent order within a single transaction, and stores the deletion
 // event, which outlives the run.
 func (s *Store) DeleteTaskRun(ctx context.Context, id string, event domain.Event) error {
 	if event.TaskRunID != id {
@@ -399,14 +399,16 @@ func (s *Store) DeleteTaskRun(ctx context.Context, id string, event domain.Event
 	if _, err := tx.ExecContext(ctx, "DELETE FROM step_runs WHERE task_run_id = ?", id); err != nil {
 		return fmt.Errorf("delete step runs for run %q: %w", id, err)
 	}
+	// The deletion event is stored while the run row still exists, so it
+	// copies the run's source like every other event.
+	if err := insertEvent(ctx, tx, event); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM task_runs WHERE id = ?", id); err != nil {
 		return fmt.Errorf("delete task run %q: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM tasks WHERE id = ?", taskID); err != nil {
 		return fmt.Errorf("delete task %q for run %q: %w", taskID, id, err)
-	}
-	if err := insertEvent(ctx, tx, event); err != nil {
-		return err
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -417,7 +419,7 @@ func (s *Store) DeleteTaskRun(ctx context.Context, id string, event domain.Event
 }
 
 func (s *Store) TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, id, type, data, created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, id, type, source, data, created_at
 		FROM events WHERE task_run_id = ? ORDER BY created_at, rowid`, taskRunID)
 	if err != nil {
 		return nil, fmt.Errorf("query task run events: %w", err)
@@ -428,7 +430,7 @@ func (s *Store) TaskRunEvents(ctx context.Context, taskRunID string) ([]domain.E
 	for rows.Next() {
 		event := domain.Event{TaskRunID: taskRunID}
 		var createdAt int64
-		if err := rows.Scan(&event.Seq, &event.ID, &event.Type, &event.Data, &createdAt); err != nil {
+		if err := rows.Scan(&event.Seq, &event.ID, &event.Type, &event.Source, &event.Data, &createdAt); err != nil {
 			return nil, fmt.Errorf("scan task run event: %w", err)
 		}
 		event.CreatedAt = time.Unix(0, createdAt).UTC()
@@ -481,14 +483,17 @@ func insertSteps(ctx context.Context, tx *sql.Tx, run domain.TaskRun) error {
 	return nil
 }
 
+// insertEvent stores an event with a copy of its run's source, read from the
+// run row in the same transaction, so callers never pass the source along.
 func insertEvent(ctx context.Context, tx *sql.Tx, event domain.Event) error {
 	data := event.Data
 	if len(data) == 0 {
 		data = []byte("{}")
 	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO events (id, task_run_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)",
-		event.ID, event.TaskRunID, event.Type, data, event.CreatedAt.UnixNano(),
+		`INSERT INTO events (id, task_run_id, type, source, data, created_at)
+		VALUES (?, ?, ?, COALESCE((SELECT source FROM task_runs WHERE id = ?), ''), ?, ?)`,
+		event.ID, event.TaskRunID, event.Type, event.TaskRunID, data, event.CreatedAt.UnixNano(),
 	); err != nil {
 		return fmt.Errorf("insert event %q: %w", event.ID, err)
 	}

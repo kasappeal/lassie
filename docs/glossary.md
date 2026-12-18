@@ -10,7 +10,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Ledger** — the SQLite state plus the append-only event history. Every transition, spawn, report, and human answer is an event; the ledger is the only complete record of what happened and why.
 
-**Event stream** — the live feed of every run's ledger events (`GET /v1/events/stream`, Server-Sent Events), in commit order. Each event carries a **sequence number** assigned when it is stored and never reused, so a client that reconnects with the last sequence it saw gets everything it missed. Deleting a run removes its history but leaves one `run_deleted` event, so deletions reach clients too. It is how external tools react to runs without polling.
+**Event stream** — the live feed of every run's ledger events (`GET /v1/events/stream`, Server-Sent Events), in commit order. Each event carries a **sequence number** assigned when it is stored and never reused, so a client that reconnects with the last sequence it saw gets everything it missed. Deleting a run removes its history but leaves one `run_deleted` event, so deletions reach clients too. Each event also carries its run's **source**, so a client can route it without looking the run up. It is how external tools react to runs without polling.
 
 **Executor port** — the interface between Lassie and the outside world of agent environments. One implementation per environment; today: Herdr. Swapping environments changes this layer and nothing else.
 
@@ -37,6 +37,8 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 **Task** — the text the developer submits with `lassie run` (`task.input`, rendered into step prompts as `{{ task.input }}`), paired with a concise human-readable **title** (`task.title`, up to 60 characters) and a lowercase kebab-case **slug** (`task.slug`, up to 40 characters). Lassie derives the initial title and slug deterministically from the task input (unless `--title` is passed on submission), and the coordinator can refine both during workflow triage.
 
 **Run** — one execution of a task through a workflow: the primary object with an ID (addressable in the CLI and API by exact ID, task slug, or a unique ID prefix of at least 6 characters), states (`queued → running → succeeded | failed | cancelled`, with `waiting_for_user` as a holding state), steps, and an event history. Settled runs (`succeeded`, `failed`, `cancelled`) and their worktrees, artifacts, and workspaces can be removed with `lassie delete`.
+
+**Source** — an optional opaque string attached to a run at submission (`source` in `POST /v1/runs`, `lassie run --source`), such as `github-personal:kasappeal/lassie#12`. Lassie stores it, returns it on the run, filters by it (`GET /v1/runs?source=`), and copies it onto every event of the run, but never interprets it: it tells an outside tool where the run came from so it can send the run's events back there. Empty means no source. A run started with `lassie run` from inside a coordinator session (`$LASSIE_RUN_ID` set) inherits that run's source unless `--source` is passed.
 
 **Snapshot** — the immutable copy of a workflow taken when a run is created (including prompt files, persisted with the run), and the in-memory copy of `config.yaml` pinned for a run when the scheduler claims it until it reaches a terminal state. Later edits and `lassie reload` calls affect only new work.
 

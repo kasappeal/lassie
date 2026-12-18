@@ -37,6 +37,22 @@ func TestEventStreamReplaysAfterLastEventIDThenStreamsLive(t *testing.T) {
 	}
 }
 
+func TestEventStreamCarriesRunSource(t *testing.T) {
+	withSource := streamEvent(1)
+	withSource.Type = "run_deleted"
+	withSource.Source = "github-personal:kasappeal/lassie#12"
+	feed := newFakeEventFeed(withSource, streamEvent(2))
+	server := newStreamServer(t, feed)
+
+	stream := openStream(t, server.URL, "0")
+	if got := stream.next(t); got.event.Source != withSource.Source {
+		t.Errorf("source = %q, want %q", got.event.Source, withSource.Source)
+	}
+	if got := stream.next(t); strings.Contains(got.raw, `"source"`) {
+		t.Errorf("event without source = %s, want no source field", got.raw)
+	}
+}
+
 func TestEventStreamWithoutLastEventIDStartsAtNewestEvent(t *testing.T) {
 	feed := newFakeEventFeed(streamEvent(1), streamEvent(2))
 	server := newStreamServer(t, feed)
@@ -192,10 +208,12 @@ type sseStream struct {
 
 type sseMessage struct {
 	id    string
+	raw   string
 	event struct {
 		ID        string          `json:"id"`
 		TaskRunID string          `json:"task_run_id"`
 		Type      string          `json:"type"`
+		Source    string          `json:"source"`
 		Data      json.RawMessage `json:"data"`
 	}
 }
@@ -237,6 +255,7 @@ func (s *sseStream) next(t *testing.T) sseMessage {
 			case strings.HasPrefix(line, "id: "):
 				message.id = strings.TrimPrefix(line, "id: ")
 			case strings.HasPrefix(line, "data: "):
+				message.raw = strings.TrimPrefix(line, "data: ")
 				_ = json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &message.event)
 			}
 		}

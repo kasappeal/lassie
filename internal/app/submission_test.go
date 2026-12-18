@@ -171,6 +171,27 @@ func TestRunSubmitterSubmit(t *testing.T) {
 		}
 	})
 
+	t.Run("stores the source with the run", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		projects := projectConfig("lassie", domain.WorktreeNever)
+		submitter := app.NewRunSubmitter(store, &fakeGit{}, workflows, projects,
+			filepath.Join(dir, "worktrees"), sequentialIDs("run-1", "task-1", "step-1", "event-1"))
+
+		source := "github-personal:kasappeal/lassie#12"
+		submission, err := submitter.SubmitRun(ctx, app.SubmitRequest{Project: "lassie", Input: input, Source: source})
+		if err != nil {
+			t.Fatalf("SubmitRun() unexpected error: %v", err)
+		}
+		stored, err := store.GetTaskRun(ctx, submission.Run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun() unexpected error: %v", err)
+		}
+		if submission.Run.Source != source || stored.Source != source {
+			t.Errorf("source = %q (stored %q), want %q", submission.Run.Source, stored.Source, source)
+		}
+	})
+
 	t.Run("rejects a second run on a worktree-less project", func(t *testing.T) {
 		dir := t.TempDir()
 		store := openTestStore(t, dir)

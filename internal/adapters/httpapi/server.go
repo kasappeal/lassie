@@ -20,7 +20,7 @@ import (
 
 // RunSubmitter is the slice of run submission the API needs.
 type RunSubmitter interface {
-	Submit(ctx context.Context, project, workflowName, taskInput string, title ...string) (app.Submission, error)
+	SubmitRun(ctx context.Context, req app.SubmitRequest) (app.Submission, error)
 }
 
 // RunReader is the slice of run storage the API needs.
@@ -215,6 +215,7 @@ type submitRunRequest struct {
 	Workflow string `json:"workflow"`
 	Title    string `json:"title"`
 	Input    string `json:"input"`
+	Source   string `json:"source"`
 }
 
 func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +225,13 @@ func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	submission, err := s.submitter.Submit(r.Context(), request.Project, request.Workflow, request.Input, request.Title)
+	submission, err := s.submitter.SubmitRun(r.Context(), app.SubmitRequest{
+		Project:  request.Project,
+		Workflow: request.Workflow,
+		Title:    request.Title,
+		Input:    request.Input,
+		Source:   request.Source,
+	})
 	if err != nil {
 		writeSubmitError(w, err)
 		return
@@ -264,6 +271,7 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 
 	projectFilter := r.URL.Query().Get("project")
 	statusFilter := r.URL.Query().Get("status")
+	sourceFilter := r.URL.Query().Get("source")
 
 	responses := make([]runResponse, 0, len(runs))
 	for _, run := range runs {
@@ -271,6 +279,9 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if statusFilter != "" && string(run.Status) != statusFilter {
+			continue
+		}
+		if sourceFilter != "" && run.Source != sourceFilter {
 			continue
 		}
 		responses = append(responses, runResponseFrom(run))
@@ -314,6 +325,7 @@ func (s *Server) handleGetRunEvents(w http.ResponseWriter, r *http.Request) {
 			ID:        event.ID,
 			TaskRunID: event.TaskRunID,
 			Type:      event.Type,
+			Source:    event.Source,
 			Data:      event.Data,
 			CreatedAt: event.CreatedAt,
 		})
@@ -326,6 +338,7 @@ type runResponse struct {
 	Status      string            `json:"status"`
 	Project     string            `json:"project"`
 	BaseCommit  string            `json:"base_commit,omitempty"`
+	Source      string            `json:"source,omitempty"`
 	Metadata    map[string]string `json:"metadata,omitempty"`
 	Workflow    string            `json:"workflow"`
 	Task        taskResponse      `json:"task"`
@@ -377,6 +390,7 @@ func runResponseFrom(run domain.TaskRun) runResponse {
 		Status:     string(run.Status),
 		Project:    run.Project,
 		BaseCommit: run.BaseCommit,
+		Source:     run.Source,
 		Metadata:   run.Metadata,
 		Workflow:   run.Workflow.Name,
 		Task: taskResponse{
@@ -410,6 +424,7 @@ type eventResponse struct {
 	ID        string          `json:"id"`
 	TaskRunID string          `json:"task_run_id"`
 	Type      string          `json:"type"`
+	Source    string          `json:"source,omitempty"`
 	Data      json.RawMessage `json:"data"`
 	CreatedAt time.Time       `json:"created_at"`
 }

@@ -31,7 +31,7 @@ Reloads `config.yaml`, coordinator `prompt_file` references, and every workflow 
 
 ## Runs
 
-### `lassie run [-w <workflow>] [--project <name>] [--title <title>] [--json] <task input...>`
+### `lassie run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] [--json] <task input...>`
 
 Submits a task and returns immediately once the run is created.
 
@@ -40,6 +40,7 @@ Submits a task and returns immediately once the run is created.
 | `-w`, `--workflow <name>` | preselect this workflow: the run is still coordinated; the coordinator skips triage |
 | `--project <name>` | run against a registered project other than the one containing the working directory (the longest registered path containing the cwd wins by default) |
 | `--title <title>` | override the initial concise task title (when omitted, Lassie derives a title and kebab-case slug deterministically from the task input) |
+| `--source <source>` | attach an opaque [source](glossary.md) to the run (see below) |
 | `--json` | print the raw API response |
 
 The task input is all remaining words, joined with spaces. Submission creates the run `queued` with its worktree pinned to the committed HEAD; the scheduler claims it as capacity allows.
@@ -47,6 +48,7 @@ The task input is all remaining words, joined with spaces. Submission creates th
 Behavior by invocation:
 
 - **Triage** (no `-w`): no workflow at submission; the coordinator spawns in its Herdr tab, is briefed, and triages among the project's allowlist while `lassie run` returns immediately. Step into the session any time with `lassie attach <run-id> [--takeover]`.
+- **Source**: `--source` is stored with the run as is. Without `--source`, when `$LASSIE_RUN_ID` is set (inside a coordinator session), the new run inherits the source of that run, so follow-up work the coordinator starts reports to the same place; if that run cannot be read, `lassie run` fails instead of dropping the source. `--source ""` submits with no source and skips inheritance.
 - **Preselected** (`-w`): the workflow is fixed by the user at submission; the coordinator still spawns and drives every step, but skips triage — `select-workflow` is rejected because a workflow is already selected. A workflow outside the project allowlist may be preselected, with a warning in the submission response.
 
 ### `lassie ps [--project <name>] [--status <status>] [--json]`

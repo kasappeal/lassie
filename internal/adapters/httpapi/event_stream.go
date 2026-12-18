@@ -117,6 +117,7 @@ func writeStreamEvent(w http.ResponseWriter, event domain.Event) error {
 		ID:        event.ID,
 		TaskRunID: event.TaskRunID,
 		Type:      event.Type,
+		Source:    event.Source,
 		Data:      event.Data,
 		CreatedAt: event.CreatedAt,
 	})
