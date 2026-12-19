@@ -319,13 +319,19 @@ projects:
 		t.Fatalf("projects after reload = %+v, want [demo second]", projects)
 	}
 
-	var workflows []string
+	var workflows []struct {
+		Name string `json:"name"`
+	}
 	status, raw, err := client.do(http.MethodGet, "/v1/workflows", nil, &workflows)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("GET /v1/workflows = status %d, raw %s, err %v", status, raw, err)
 	}
-	if fmt.Sprint(workflows) != "[polish quick-fix]" {
-		t.Fatalf("workflows after reload = %v, want [polish quick-fix]", workflows)
+	names := make([]string, 0, len(workflows))
+	for _, workflow := range workflows {
+		names = append(names, workflow.Name)
+	}
+	if fmt.Sprint(names) != "[polish quick-fix]" {
+		t.Fatalf("workflows after reload = %v, want [polish quick-fix]", names)
 	}
 
 	// Submit a run to the newly registered project using the newly added workflow.
@@ -351,11 +357,15 @@ projects:
 		t.Fatal("runReloadCommand() with invalid config succeeded, want error")
 	}
 
-	projectsAfterFailure, err := client.listProjects()
-	if err != nil {
-		t.Fatalf("listProjects() after failed reload: %v", err)
-	}
-	if len(projectsAfterFailure) != 2 || projectsAfterFailure[0].Name != "demo" || projectsAfterFailure[1].Name != "second" {
-		t.Errorf("projects after failed reload = %+v, want [demo second] preserved", projectsAfterFailure)
+	// GET /v1/projects reflects config.yaml when the project editor is wired, so
+	// verify the active configuration directly by submitting to the reloaded project.
+	var runAfterFailure runEntry
+	status, raw, err = client.do(http.MethodPost, "/v1/runs", map[string]string{
+		"project":  "second",
+		"workflow": "polish",
+		"input":    "Verify previous config stays active",
+	}, &runAfterFailure)
+	if err != nil || status != http.StatusCreated {
+		t.Errorf("POST /v1/runs after failed reload = status %d, raw %s, err %v; previous config was not preserved", status, raw, err)
 	}
 }

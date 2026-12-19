@@ -150,3 +150,65 @@ func TestWorkflowValidateRejectsNegativeMaxAttempts(t *testing.T) {
 		t.Fatal("Validate() error = nil, want error for negative max_attempts")
 	}
 }
+
+func TestWorkflowFieldErrorsCollectsAllViolations(t *testing.T) {
+	workflow := Workflow{
+		Version: 1,
+		Name:    "verify",
+		Steps: []WorkflowStep{
+			{ID: "lint", Type: StepTypeAgent},
+			{ID: "lint", Type: StepTypeAgent, Prompt: "{{ steps.missing.summary }}"},
+			{ID: "verify", Type: StepTypeParallel, Prompt: "not allowed", MaxAttempts: 2, Steps: []WorkflowStep{
+				{ID: "test", Type: StepTypeCommand},
+			}},
+		},
+	}
+
+	errs := workflow.FieldErrors()
+	want := []struct{ field, message string }{
+		{"steps[0].prompt", `step "lint": exactly one of prompt or prompt_file is required`},
+		{"steps[1].id", `step "lint": duplicate id`},
+		{"steps[1].prompt", `step "lint": variable "steps.missing.summary" must reference a previous step`},
+		{"steps[2]", `step "verify": a parallel group only declares id, type, and steps`},
+		{"steps[2].max_attempts", `step "verify": max_attempts belongs on the group's children, not on the group`},
+		{"steps[2].steps", `step "verify": a parallel group needs at least two steps`},
+		{"steps[2].steps[0].run", `step "verify": step "test": command run value is required`},
+	}
+	if len(errs) != len(want) {
+		t.Fatalf("FieldErrors() returned %d errors, want %d: %#v", len(errs), len(want), errs)
+	}
+	for i, w := range want {
+		if errs[i].Field != w.field || errs[i].Message != w.message {
+			t.Errorf("FieldErrors()[%d] = %#v, want field %q message %q", i, errs[i], w.field, w.message)
+		}
+	}
+	if err := workflow.Validate(); err == nil || err.Error() != errs[0].Message {
+		t.Errorf("Validate() = %v, want first FieldError message %q", err, errs[0].Message)
+	}
+}
+
+func TestWorkflowFieldErrorsTopLevelPaths(t *testing.T) {
+	workflow := Workflow{
+		Version: 2,
+		Steps: []WorkflowStep{
+			{ID: "review", Type: StepTypeParallel, Steps: []WorkflowStep{
+				{ID: "", Type: StepTypeApproval, Title: "Approve"},
+				{ID: "nested", Type: StepTypeParallel},
+			}},
+		},
+	}
+	errs := workflow.FieldErrors()
+	fields := make(map[string]string, len(errs))
+	for _, err := range errs {
+		fields[err.Field] = err.Message
+	}
+	for _, field := range []string{
+		"version", "name",
+		"steps[0].steps[0].id",
+		"steps[0].steps[1].type",
+	} {
+		if _, ok := fields[field]; !ok {
+			t.Errorf("FieldErrors() missing field %q; got %#v", field, errs)
+		}
+	}
+}

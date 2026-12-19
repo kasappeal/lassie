@@ -185,17 +185,195 @@ Reload `config.yaml`, coordinator `prompt_file` references, and every workflow f
 
 ### `GET /v1/projects`
 
-Registered projects: name, path, resolved worktree mode.
+Registered projects, sorted by name. Without a project editor wired, the response keeps the board's existing shape: `[{"name", "path", "worktree"}]` (resolved mode: `auto`, `always`, or `never`), still `200` — this endpoint never returns `503`.
+
+When the project editor is wired, the same endpoint is extended additively with file-truth fields from `config.yaml`:
+
+```json
+[
+  {
+    "name": "my-project",
+    "path": "/home/me/Projects/my-project",
+    "worktree": "auto",
+    "coordinator": "",
+    "allowlist": ["quick-fix"],
+    "valid": true,
+    "diagnostics": [],
+    "active_runs": 1,
+    "revision": "<64-char lowercase hex sha256 of config.yaml bytes>",
+    "config_path": "/home/me/.config/lassie/config.yaml"
+  }
+]
+```
+
+- `coordinator` is the name as written; empty means the built-in persona.
+- `allowlist` is the list of allowlisted workflow names (may be empty).
+- `valid` reports `config.yaml` validity for this entry; `diagnostics` carries config errors, an inaccessible project path, and allowlist references missing from the workflow catalog or lacking a description.
+- `active_runs` counts runs for the project in `queued`, `running`, or `waiting_for_user`.
+- `revision` is the content hash of `config.yaml` raw bytes (lowercase hex SHA-256); `config_path` is the path of that file.
+
+### `GET /v1/projects/{name}`
+
+Project detail for editing: raw file values plus derived defaults and diagnostics:
+
+```json
+{
+  "name": "my-project",
+  "path": "/home/me/Projects/my-project",
+  "worktree": "auto",
+  "coordinator": "",
+  "allowlist": ["quick-fix"],
+  "setup_script": ".lassie/setup.sh",
+  "step_script": "",
+  "teardown_script": "",
+  "inherited_defaults": {
+    "setup_script": "/abs/default-setup.sh",
+    "step_script": "/abs/default-step.sh",
+    "teardown_script": "/abs/default-teardown.sh",
+    "coordinator": "",
+    "worktree": "auto"
+  },
+  "allowlist_details": [{"name": "quick-fix", "description": "Fix a bug"}],
+  "valid": true,
+  "diagnostics": [],
+  "active_runs": 1,
+  "revision": "<64-char lowercase hex sha256 of config.yaml bytes>",
+  "modified": "2026-10-30T12:00:00Z",
+  "config_path": "/home/me/.config/lassie/config.yaml"
+}
+```
+
+- Script fields are the raw values written in the file (empty means inherit); `inherited_defaults` shows the config defaults the UI uses as placeholders.
+- `allowlist_details` lists each allowlisted workflow with its catalog description (empty when missing/undescribed); `diagnostics` repeats the path and allowlist problems.
+
+`200` · `404` unknown project · `503` when project editing is not wired (`project editing is not enabled`).
+
+### `POST /v1/projects`
+
+Create a project entry in `config.yaml` from `{name, path, worktree, coordinator, allowlist, setup_script, step_script, teardown_script}`. There is no revision on create.
+
+- `name` rules: non-empty, no leading/trailing whitespace, and no `/`.
+- `path` must be absolute.
+- `worktree` is `auto` (omit the key in the file), `always` (`true`), or `never` (`false`); omitted defaults to `auto`.
+- `coordinator` empty selects the built-in persona; otherwise it must exist in `coordinators`.
+- `allowlist` entries must be non-empty, unique, and name existing workflows with a non-empty `description`.
+- Scripts are saved exactly as written (relative paths are allowed; they resolve against the project path at load); empty/omitted inherits the defaults.
+
+Before writing, the candidate is validated with the same rules as [`POST /v1/reload`](#post-v1reload) plus the project field rules; only the `projects.<name>` node is added to `config.yaml`, preserving comments, formatting, and unrelated entries, then the file is written atomically (temp file + rename, mode preserved) and the same reload runs. A new project is appended last under `projects:` (creating the `projects` key when missing).
+
+`201` with the detail shape · `400` validation failure with the field payload below, invalid body, or invalid worktree value · `409` a project with that name already exists · `413` request body exceeds 1 MiB · `503` project editing is not wired (`project editing is not enabled`) or no reloader is wired (`config reload is not enabled`). If the post-write reload rejects the new state, the response is `500` stating that the config entry was written but reload rejected it; the file stays on disk and the previously active configuration remains unchanged until a later successful reload.
+
+### `PUT /v1/projects/{name}`
+
+Update an existing project from the same fields as `POST`, plus a required `revision`. The body must not contain a `name` different from the URL (rename attempts return `400` plain `{"error": "project name cannot be changed on update"}`); a missing `revision` returns `400` plain `{"error": "revision is required"}`.
+
+Validation, node edit (in place, preserving key order, comments, and unrelated entries), atomic write, and reload follow the same pipeline as `POST`.
+
+`200` with the detail shape · `400` malformed JSON, missing revision, changed name, invalid worktree, or validation failure with the field payload · `404` unknown project · `409` stale revision: `{"error": "project "<name>" was modified since it was read"}` with `config.yaml` left byte-identical · `413` request body exceeds 1 MiB · `503` when unwired.
+
+### `DELETE /v1/projects/{name}`
+
+Delete one project entry from `config.yaml`. A `revision` is required, either as `?revision=<sha256>` or in a JSON body `{"revision": "..."}`. The edit removes only the `projects.<name>` mapping; comments, formatting, and every other entry survive. Deleting does not remove the project's runs from the ledger — existing runs stay viewable. Deleting the last remaining project is rejected by config validation because `config.yaml` requires at least one project, and the file stays untouched.
+
+`204` on success · `400` missing revision or validation failure (for example the last project) with the field payload · `404` unknown project · `409` stale revision (`project "<name>" was modified since it was read`) · `413` request body exceeds 1 MiB · `503` when project editing or reload is not wired · `500` when the entry was removed but the reload rejected the new state.
+
+`revision` is an opaque optimistic-concurrency token: the lowercase hex SHA-256 of `config.yaml` raw bytes. `modified` is the file mtime (RFC3339) for display only and is never used for conflict detection; a stale update or delete leaves the file byte-identical.
+
+### Project field validation errors
+
+Project validation failures return `400` with field-level detail whose paths are under `projects.<name>`:
+
+```json
+{
+  "error": "project validation failed",
+  "fields": [
+    {
+      "field": "projects.my-project.path",
+      "message": "project \"my-project\": path must be absolute, got \"relative/path\""
+    }
+  ]
+}
+```
+
+Field paths use `projects.<name>.name`, `.path`, `.worktree`, `.coordinator`, `.workflows[<i>]`, `.setup_script`, `.step_script`, `.teardown_script`; config-level failures such as deleting the last project use the field path `projects` (or `projects.<name>` for a whole-project failure). Non-validation `400`s (malformed JSON, missing revision, renamed project on `PUT`) keep the plain `{"error": "..."}` shape.
 
 ### `GET /v1/workflows`
 
-Registered workflow names.
+Catalog of workflow files on disk (`<configDir>/workflows/<name>.yaml`), sorted by name. **Breaking change:** this endpoint used to return a bare array of workflow names; it now returns catalog objects:
+
+```json
+[
+  {
+    "name": "quick-fix",
+    "description": "Fix a bug",
+    "step_summary": "lint → fix (2 in parallel) → verify",
+    "valid": true,
+    "diagnostics": [],
+    "allowing_projects": ["my-project"],
+    "revision": "<64-char lowercase hex sha256 of file bytes>",
+    "modified": "2026-10-30T12:00:00Z",
+    "path": "/home/me/.config/lassie/workflows/quick-fix.yaml"
+  }
+]
+```
+
+- Files that fail to load are still listed with `valid: false`, `step_summary: ""`, and the load error in `diagnostics`.
+- `diagnostics` also carries config-context problems for allowlisted workflows: a missing `description` or an unreadable step `prompt_file`.
+- `allowing_projects` lists every registered project whose allowlist contains the workflow's name.
+- `revision` is the content hash (lowercase hex SHA-256 of the file's raw bytes), an opaque optimistic-concurrency token that changes whenever the bytes change. `modified` is the file mtime (RFC3339) for display only and is never used for conflict detection.
+- `503` when workflow editing is not wired on the server.
+
+### `GET /v1/workflows/{name}`
+
+Full definition of one workflow: the catalog fields above plus `steps`, an array of schema-shaped step objects (`id`, `type`, `harness`, `model`, `thinking`, `prompt`, `prompt_file`, `title`, `message`, `run`, `max_attempts`, and nested `steps` for parallel group children); `max_attempts` is omitted when it is the default `1`. A file that cannot be loaded returns `200` with `valid: false`, `diagnostics: [<load error>]`, and `steps: []`. Unknown name: `404`. `prompt_file` is path-only everywhere: it is validated as an existing readable file relative to the workflow file's directory and confined to it (absolute paths and `..` escapes are rejected), and its content is never read or edited through the API.
+
+### `POST /v1/workflows`
+
+Create a workflow from `{name, description, steps}` (step objects use the same schema field names as the detail response; there is no `version` field — the server always writes `version: 1`).
+
+The candidate is validated with the same rules as `lassie reload` before anything is written: workflow validation rules, readable `prompt_file` paths confined to the workflow directory, and a non-empty `description` when the workflow name is allowlisted by any project (returned as a field error on `description`). Files are written atomically (temp file + rename), then the same reload as [`POST /v1/reload`](#post-v1reload) runs.
+
+`201` with the detail shape · `400` invalid name, malformed JSON, or validation failure with the field payload below · `409` a workflow with that name already exists · `413` request body exceeds 1 MiB · `503` workflow editing is not wired (`workflow editing is not enabled`) or no reloader is wired (`config reload is not enabled`). If the post-write reload rejects the new state (for example a concurrent disk edit), the response is `500` stating that the file was written but reload rejected it; the file stays on disk and the previously active configuration remains unchanged until a later successful reload.
+
+### `PUT /v1/workflows/{name}`
+
+Update a workflow from `{revision, description, steps}`. The body must not contain `name` (the path is the workflow name; rename attempts return `400` plain `{"error": ...}`), and `revision` is required (`400` if missing). Validation and atomic write/reload follow the same pipeline as `POST`.
+
+`200` with the detail shape · `400` malformed JSON, missing revision, `name` present, or validation failure with the field payload · `404` unknown workflow · `409` stale revision: `{"error": "workflow \"<name>\" was modified since it was read"}` with the file left byte-identical · `413` request body exceeds 1 MiB · `503` when unwired.
+
+### `DELETE /v1/workflows/{name}`
+
+Delete a workflow file. Deletion takes no revision and does not reload. `204` on success · `404` unknown workflow · `409` when any project allowlists it — `{"error": "workflow \"<name>\" is allowlisted by projects: <a, b>"}` with the project names sorted (checked before existence) · `503` when workflow editing is not wired.
+
+### Workflow field validation errors
+
+Validation failures return `400` with field-level detail so clients can point at the offending field or step:
+
+```json
+{
+  "error": "workflow validation failed",
+  "fields": [
+    {
+      "field": "steps[1].prompt",
+      "message": "step \"lint\": exactly one of prompt or prompt_file is required"
+    }
+  ]
+}
+```
+
+`field`/`message` are always present and every violation is returned, in rule-walk order. Field paths are top-level `name`, `description`, `version`, or `steps`; a step field is `steps[<i>].<yaml-field>`; a parallel child field is `steps[<i>].steps[<j>].<yaml-field>`; rules about a step as a whole (for example fields on a parallel group) use the bare step path `steps[<i>]`. Non-validation `400`s (malformed JSON, missing revision, `name` supplied on `PUT`, invalid workflow name) keep the plain `{"error": "..."}` shape.
 
 ### `GET /`
 
 Embedded single-file Web UI (`text/html; charset=utf-8`). Provides a 5-column Kanban board (`Queued`, `Running`, `Waiting for user`, `Succeeded`, and `Failed / Cancelled` grouping both `failed` and `cancelled` runs), a gear settings menu in the header containing the desktop alerts toggle, a dark/light theme switch persisted in `localStorage` (defaulting to dark), a `Swim lanes` toggle in the same menu (persisted in `localStorage` as `lassie.swimLanes`, defaulting to off) that regroups the board into one horizontal lane per project spanning all five columns, ordered alphabetically by project name, each lane headed by the project name — with runs of only one project on the board (e.g. while the project filter is set) the board renders flat as usual, and a `Keybindings` entry opening a keyboard shortcuts modal, new-run submission modal, in-app toast and browser desktop notifications when a run enters `waiting_for_user`, and a run detail modal (its top badges show the run's `source` when it has one) with a step pipeline graph (parallel-group children drawn as stacked parallel branches labelled with the group id, everything else as one linear node chain), inline answering (and quick resume for `run_recovered` runs) based on the latest wait event after any `user_answered` event, an icon-only cancel button (using the `Failed / Cancelled` column header's cross-in-circle icon) for active runs (`queued`, `running`, or `waiting_for_user`) and an icon-only delete button for settled runs, with both cancelling and deleting using an in-app `YES` / `NO` confirmation modal (`y` confirms, `n` or `Escape` cancels), except `c` in the open run-detail modal, which cancels an active run directly without confirmation, plus an events log timeline. Each run card's footer carries a step progress bar whose fill is the percentage of the task done, computed as the share of steps with status `succeeded` out of all steps of the run (`running`, `waiting_for_user`, `pending`, `failed`, and `cancelled` steps count toward the denominator but not the numerator, so a failed or cancelled run shows a partial fill), labelled `N of M steps done (P%)` via its accessible name and tooltip; runs with no steps yet (e.g. queued runs before step creation) show a `no steps yet` label instead of a bar. The inline answer/message composer sits below the step pipeline graph except for `waiting_for_user` runs, where it stays above the graph as the primary action. A `failed` run renders a re-run prompt composer in that position instead of the message composer: it is prefilled with the run's original task input, submits the edited prompt to `POST /v1/runs` as a new run of the same project (with `workflow` only when the failed run has one), keeps the draft when the request fails, and clears the draft, toasts the new run's short ID, refreshes, and opens the new run on success. The run-drawer composers (`#waiting-answer-input`, `#running-message-input`, and `#failed-rerun-input`) start at a compact 2–3 line height and auto-grow with their content up to `40vh` before scrolling, while the new-run composer (`#new-run-input`) keeps a bounded tall height (`max(120px, 40vh)`). All four render live inline Markdown highlighting as the user types (`**bold**`, `*bold*`, `_italic_`, `*italic*`, `` `code` ``, ` ```fenced code blocks``` `, `> blockquote`, `[text](url)`, and plain URLs) while submitting raw Markdown text, use Slack keyboard semantics (`Enter` or `Ctrl+Enter` / `⌘+Enter` submits when not in IME composition, `Shift+Enter` or `Alt+Enter` inserts a newline, and `Enter` is a no-op with `preventDefault()` when the submit/send button is disabled), and disable submit actions when empty/whitespace-only or while a request is in flight. The five Kanban columns share the full board width when the viewport allows and keep a 265px minimum width each, with the board scrolling horizontally when they overflow. The board is live without polling: it subscribes to [`GET /v1/events/stream`](#get-v1eventsstream) and refreshes from the API on page load (without waiting for the stream), on every ledger event (a burst of events costs one refresh), and on every (re)connect, so changes made while it was disconnected are picked up; the header's sync indicator shows `Offline` while the stream is down. Served automatically by the running service on `http://0.0.0.0:8765` when started via `collie up`.
 
-Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/`Meta`/`Alt` are held except for `Escape`, while typing in inputs, or while the settings menu, cancel-run confirmation modal, delete-run confirmation modal, keybindings modal, new-run modal, or run-detail modal is open — except `c`, `d`, and `x`, which also work inside the open run-detail modal as described below):
+Hash routes: `#/` (the board, default), `#/projects` (the project catalog), `#/projects/<name>` (one project's editor), `#/workflows` (the workflow catalog), and `#/workflows/<name>` (one workflow's editor). The UI renders the route on load and on `hashchange`, so deep links, refresh, and Back/Forward work; the brand link goes to `#/`. The gear settings menu has a `Projects` entry (above `Workflows`) linking to `#/projects` and a `Workflows` entry linking to `#/workflows`, each marked active (with its `Open`/`Active` text swapped) while on its pages. On catalog pages the board-only controls (`#project-filter`, board search, `#new-run-btn`) are hidden and a page title row with a page-level search input is shown instead.
+
+The Workflows list page shows each workflow's name, description, step summary, allowing projects, validity/diagnostics, and modified time, with page search and a `New Workflow` action. The detail page edits the description and a vertical step pipeline (parallel groups render as containers with their children) with per-step add, insert, move up/down, duplicate, and delete; a right-side panel edits the selected step: agent steps have id, inline prompt in a live-formatted Markdown composer or a relative `prompt_file`, model, thinking, and max attempts; command steps have id, run, and max attempts; approval steps have id, title, message, and max attempts; parallel groups edit id and children only (no prompt or max attempts). Inline validation mirrors the server rules (duplicate ids, template references, parallel group size/nesting/group-only fields, missing prompt/`prompt_file`, thinking/model constraints) as advisory only; saves still call the API, which re-validates and returns the field payload mapped onto the offending fields/steps. Saves state `Changes apply to new runs only`, and a successful save/delete shows a toast and triggers the server reload on save; a stale `409` on save refetches the workflow detail so the editor picks up the latest revision for the next save. Deletes and discards go through the `YES`/`NO` confirmation modal, `Ctrl+S`/`Cmd+S` saves on workflow pages, and unsaved edits guard both in-app navigation and `beforeunload`. A workflow can be duplicated as a new workflow (`POST /v1/workflows` with a new name). Workflow pages do not live-update from the event stream.
+
+The Projects list page shows each project's name, path, worktree mode (`Auto`/`Always`/`Never`), coordinator (registered name or `Built-in`), allowlist count, active run count, and validity/diagnostics indicator, with page search matching name/path/coordinator and a `New Project` action opening a YES/NO-style name modal (name validation mirrors the server: non-empty, trimmed, no `/`, no duplicate; duplicate checks the loaded list). The detail page edits the project form: name (editable only on create; after `POST` it navigates to `#/projects/<name>`), path, worktree tri-state select, coordinator select (`Built-in` plus registered coordinators from the configured projects), allowlist multi-select listing workflows with descriptions, and setup/step/teardown script inputs whose placeholders show the inherited defaults from the detail payload (empty means inherit); it also shows the `config.yaml` path, the diagnostics panel, and a hidden revision field. Unknown or descriptionless allowlist entries show an advisory warning that the server will reject them; actual save errors from the `400` field payload map onto the fields. Saves state `Changes apply to new submissions only.`, `Ctrl+S`/`Cmd+S` saves, edits set a dirty flag, and unsaved changes guard both in-app navigation and `beforeunload`; a stale `409` on save (or delete) refetches the detail for a fresh revision, and a successful save shows a toast and refreshes the catalog. Deletes go through the `YES`/`NO` confirmation modal with the warning that existing runs remain in the ledger; project pages have no script execution/testing control and do not live-update from the event stream.
+
+Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/`Meta`/`Alt` are held except for `Escape`, while typing in inputs, while on the Projects or Workflows catalog pages, or while the settings menu, cancel-run confirmation modal, delete-run confirmation modal, keybindings modal, new-run modal, run-detail modal, project name modal, project confirmation modal, workflow name modal, or workflow confirmation modal is open — except `c`, `d`, and `x`, which also work inside the open run-detail modal as described below; `Ctrl+S`/`Cmd+S` saves the open workflow or project on those pages):
 
 - `/` — focus the search input.
 - `n` — open the new-run modal (`Ctrl+Enter` / `Cmd+Enter` submits).
@@ -206,7 +384,7 @@ Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/
 - `c` — while the run detail modal is open for an active run (`queued`, `running`, or `waiting_for_user`), cancel it directly without confirmation (`POST /v1/runs/{id}/cancel`, then a toast and refresh); no-op for settled runs and on the board.
 - `x` — confirm cancel-or-delete: for the open run-detail modal or the focused board card, an active run opens the cancel-run confirmation modal (`YES` / `NO`) and a settled run opens the delete-run confirmation modal; a missing run is a no-op. The run's state is read fresh from the current runs list at keypress time. Inside the cancel modal, `y` confirms cancellation and `n` or `Escape` cancels and restores focus to the cancel button.
 - `Space` / `Enter` — open the focused run's detail modal.
-- `Escape` — in order: close the settings menu; close the cancel-run confirmation modal; close the delete-run confirmation modal; close the keybindings modal; close the new-run modal; close the run detail modal and restore focus to the focused card if still visible; blur the active search/form input; blur the focused card and clear card focus.
+- `Escape` — in order: close the settings menu; close the cancel-run confirmation modal; close the delete-run confirmation modal; close the keybindings modal; close the new-run modal; close the workflow confirmation modal; close the workflow name modal; close the project confirmation modal; close the project name modal; close the run detail modal and restore focus to the focused card if still visible; blur the active search/form input; blur the focused card and clear card focus.
 
 ### `GET /favicon.svg`
 

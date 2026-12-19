@@ -125,6 +125,12 @@ When `step_script` is configured on a project (or inherited from `defaults`), La
   - `LASSIE_RUN_DIR` — the directory where the session executes (worktree path or project path)
   - `LASSIE_SOCKET` and `LASSIE_BIN` — the Lassie Unix socket and binary path (set when `LASSIE_ROLE=coordinator`)
 
+### Editing projects from the Web UI and API
+
+Project entries can be edited from the Web UI (`#/projects`) or the HTTP API (`/v1/projects`), described in [http-api.md](http-api.md). Saves edit only the `projects.<name>` mapping in `config.yaml`: comments, formatting, and every unrelated entry (defaults, limits, coordinators, and other projects) are preserved. Scripts are saved exactly as written — relative paths resolve against the project path at load, and an empty/omitted script inherits from `defaults` — and the worktree setting round-trips as `auto` (key omitted), `always` (`true`), or `never` (`false`).
+
+Before writing, the candidate is validated with the same reload rules as below (config validation including coordinator references, plus every allowlist entry naming an existing described workflow), the file is written atomically (temp file + rename, mode preserved), and the service reloads. Changes apply to new submissions only. Deleting a project entry removes only its `config.yaml` mapping; its existing runs stay in the ledger (deleting the last project is rejected because config requires at least one).
+
 ## Workflow files
 
 One file per workflow; the file name is the workflow name used by `lassie run -w <name>` and shown to the coordinator during triage.
@@ -153,7 +159,7 @@ steps:
 | `type` | all | `agent` (worker judgment), `command` (deterministic shell step), or `parallel` (a [parallel group](#parallel-groups)) |
 | `max_attempts` | agent, command | optional retry ceiling when rewinding to this step (integer `>= 1`, default `1`); reaching it trips the `max_retries` circuit breaker into `waiting_for_user` |
 | `prompt` | agent | inline prompt template (exactly one of `prompt` / `prompt_file`) |
-| `prompt_file` | agent | relative path to a template file next to the workflow file |
+| `prompt_file` | agent | relative path to a template file inside the workflow file's directory (absolute paths and paths escaping that directory are rejected) |
 | `harness` | agent | optional; only `pi` (or empty) today |
 | `model` | agent | model pattern for this step's session, e.g. `provider/id` |
 | `thinking` | agent | thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
@@ -220,3 +226,4 @@ When a run is created, Lassie takes an immutable snapshot of the workflow — re
 - **Executor changes require a restart**: `defaults.executor` is bound when the service starts. A reload that changes `defaults.executor` is rejected; run `lassie down && lassie up` to switch executors.
 - **New work and capacity**: updated projects, defaults, coordinators, workflow definitions, and `limits.max_parallel_runs` apply immediately to future submissions and future scheduling claims. Raising `max_parallel_runs` immediately claims queued runs up to the new limit; lowering it does not interrupt runs that are already executing.
 - **Per-run configuration snapshots**: when the scheduler claims a run (`queued → running`), Lassie pins a snapshot of the active `config.yaml` for that run ID until the run settles (`succeeded`, `failed`, or `cancelled`). While running (or `waiting_for_user`), the run continues to use the project path, coordinator settings, default model/thinking, and lifecycle/harness scripts from the snapshot it started with. Because per-run config snapshots live in service memory (unlike workflow snapshots, which are persisted in the database), a run that was left in `waiting_for_user` across a full service restart will fall back to the newly loaded `config.yaml` when resumed or cancelled after the restart.
+- **Saves from the Web UI/API**: project and workflow editor saves run these same reload rules before writing and then reload; if a write succeeds but the reload is rejected, the API returns `500` and the previously active configuration stays unchanged until a later successful reload.
