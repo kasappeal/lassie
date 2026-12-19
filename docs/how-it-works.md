@@ -95,9 +95,8 @@ The coordinator has three options:
 
 The last successful report settles the run as `succeeded`. Then:
 
-- the project's `teardown_script` runs (it also runs on `failed` and `cancelled`),
 - the slot is freed and the next queued run starts,
-- the worktree, its `lassie/<run-id>` branch, and the result artifacts stay until you remove them with `lassie delete`.
+- the worktree, its `lassie/<run-id>` branch, the result artifacts, and what `setup_script` prepared stay until you remove them with `lassie delete`, which runs the project's `teardown_script`. The coordinator stays reachable for messages until then.
 
 `lassie events <run>` shows the full trail: every transition, spawn, triage decision, report, and answer.
 

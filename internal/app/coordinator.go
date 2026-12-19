@@ -144,8 +144,8 @@ type CoordinatorService struct {
 	Git       Git
 	Worktrees string
 
-	// Hooks executes a project's teardown_script when a started run settles to
-	// a terminal state through the coordinator or user cancellation. Optional.
+	// Hooks executes a project's teardown_script when a run is deleted, and
+	// setup_script again before an answer or a settled-run message. Optional.
 	Hooks LifecycleHookRunner
 }
 
@@ -998,7 +998,6 @@ func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
 	if run.Status != domain.RunQueued && run.Status != domain.RunRunning && run.Status != domain.RunWaitingForUser {
 		return fmt.Errorf("run %s is %q and cannot be cancelled", run.ID, run.Status)
 	}
-	wasStarted := run.Status == domain.RunRunning || run.Status == domain.RunWaitingForUser
 	if err := run.TransitionTo(domain.RunCancelled); err != nil {
 		return err
 	}
@@ -1011,9 +1010,6 @@ func (s *CoordinatorService) Cancel(ctx context.Context, runID string) error {
 	}
 	if err := s.saveRun(ctx, run, "run_cancelled", payload); err != nil {
 		return err
-	}
-	if wasStarted {
-		_ = runTeardownHook(ctx, s.Hooks, s.configForRun(run.ID), s.Worktrees, run)
 	}
 	s.releaseRunConfig(run.ID)
 	if s.OnSettled != nil {
@@ -1139,8 +1135,8 @@ func (s *CoordinatorService) Message(ctx context.Context, runID, message string)
 	prompt := userMessagePrompt(message)
 	if run.Status.IsFinal() {
 		prompt = settledMessagePrompt(run.Status, message)
-		// teardown_script undid setup_script at settlement; the coordinator
-		// needs its shell again, e.g. to submit new work.
+		// A restart may have undone what setup_script prepared; the
+		// coordinator needs its shell again, e.g. to submit new work.
 		if err := s.rerunSetup(ctx, run); err != nil {
 			return err
 		}
@@ -1278,7 +1274,6 @@ func loadRunFor(ctx context.Context, repos TaskRunRepository, runID string) (dom
 // failRun settles an infrastructure failure: the step and the run fail
 // together, the cause is recorded on both.
 func (s *CoordinatorService) failRun(ctx context.Context, run domain.TaskRun, cause error) error {
-	runCfg := s.configForRun(run.ID)
 	defer s.releaseRunConfig(run.ID)
 
 	if err := run.TransitionTo(domain.RunFailed); err != nil {
@@ -1300,7 +1295,6 @@ func (s *CoordinatorService) failRun(ctx context.Context, run domain.TaskRun, ca
 	if err := s.saveRun(ctx, run, "run_failed", payload); err != nil {
 		return err
 	}
-	_ = runTeardownHook(ctx, s.Hooks, runCfg, s.Worktrees, run)
 	if s.OnSettled != nil {
 		return s.OnSettled(ctx)
 	}
@@ -1308,7 +1302,6 @@ func (s *CoordinatorService) failRun(ctx context.Context, run domain.TaskRun, ca
 }
 
 func (s *CoordinatorService) settleSucceeded(ctx context.Context, run domain.TaskRun) error {
-	runCfg := s.configForRun(run.ID)
 	defer s.releaseRunConfig(run.ID)
 
 	if err := run.TransitionTo(domain.RunSucceeded); err != nil {
@@ -1319,7 +1312,6 @@ func (s *CoordinatorService) settleSucceeded(ctx context.Context, run domain.Tas
 	if err := s.saveRun(ctx, run, "run_succeeded", nil); err != nil {
 		return err
 	}
-	_ = runTeardownHook(ctx, s.Hooks, runCfg, s.Worktrees, run)
 	if s.OnSettled != nil {
 		return s.OnSettled(ctx)
 	}

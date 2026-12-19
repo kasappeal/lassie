@@ -1806,7 +1806,9 @@ func TestCoordinatorTeardownHook(t *testing.T) {
 		return cfg
 	}
 
-	t.Run("runs teardown when coordinated run settles to succeeded or failed", func(t *testing.T) {
+	// The coordinator keeps its session after settlement and may be messaged
+	// again; teardown_script would pull its sandbox from under it.
+	t.Run("does not run teardown when coordinated run settles to succeeded or failed", func(t *testing.T) {
 		for _, status := range []string{"succeeded", "failed"} {
 			t.Run(status, func(t *testing.T) {
 				dir := t.TempDir()
@@ -1827,22 +1829,21 @@ func TestCoordinatorTeardownHook(t *testing.T) {
 					t.Fatalf("ReportStep(%s): %v", status, err)
 				}
 
-				calls := hooks.recorded()
-				if len(calls) != 1 || calls[0].scriptPath != "/project/.lassie/teardown.sh" {
-					t.Fatalf("teardown calls = %+v, want 1 call to teardown.sh", calls)
+				if calls := hooks.recorded(); len(calls) != 0 {
+					t.Fatalf("teardown calls = %+v, want none", calls)
 				}
 			})
 		}
 	})
 
-	t.Run("runs teardown on cancel only when run had started", func(t *testing.T) {
+	t.Run("does not run teardown on cancel", func(t *testing.T) {
 		for _, tc := range []struct {
 			status       domain.RunStatus
 			wantTeardown int
 		}{
 			{status: domain.RunQueued, wantTeardown: 0},
-			{status: domain.RunRunning, wantTeardown: 1},
-			{status: domain.RunWaitingForUser, wantTeardown: 1},
+			{status: domain.RunRunning, wantTeardown: 0},
+			{status: domain.RunWaitingForUser, wantTeardown: 0},
 		} {
 			t.Run(string(tc.status), func(t *testing.T) {
 				dir := t.TempDir()
@@ -1947,8 +1948,7 @@ func TestWaitStepReturnsWorkerOutput(t *testing.T) {
 	}
 }
 
-// What setup_script prepared is gone after settlement or may be after a
-// restart. Lassie re-runs setup_script before it hands the coordinator new
+// What setup_script prepared may be gone after a restart. Lassie re-runs setup_script before it hands the coordinator new
 // input, and runs teardown_script when the run is deleted.
 func TestCoordinatorRerunsSetupScript(t *testing.T) {
 	ctx := context.Background()
