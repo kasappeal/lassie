@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -5726,11 +5727,22 @@ type fakeSubmitter struct {
 	err        error
 	lastTitle  string
 	lastSource string
+	lastInput  string
+	// lastArtifacts maps each uploaded file name to its content.
+	lastArtifacts     map[string]string
+	lastArtifactsFrom string
 }
 
 func (f *fakeSubmitter) SubmitRun(ctx context.Context, req app.SubmitRequest) (app.Submission, error) {
 	f.lastTitle = req.Title
 	f.lastSource = req.Source
+	f.lastInput = req.Input
+	f.lastArtifactsFrom = req.ArtifactsFrom
+	f.lastArtifacts = map[string]string{}
+	for _, upload := range req.Artifacts {
+		content, _ := io.ReadAll(upload.Content)
+		f.lastArtifacts[upload.Name] = string(content)
+	}
 	return app.Submission{Run: f.run}, f.err
 }
 

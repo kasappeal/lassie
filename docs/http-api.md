@@ -33,8 +33,18 @@ Submit a run.
 - `input` is required: a missing or empty `input` returns `400`.
 - `title` empty (or omitted): Lassie deterministically derives `task.title` (first clause/line, max 60 characters) and `task.slug` (lowercase kebab-case, max 40 characters) from `input`.
 - `source` optional: an opaque [source](glossary.md) string stored with the run as is and returned on the run object as `source` (omitted when empty). Lassie never interprets it.
+- `artifacts_from` optional: the ID of another run whose task [artifacts](glossary.md) are copied to the new run (the Web UI's re-run of a failed run sends it). An unknown run returns `404` before any worktree is created.
 
-`201` with the run (id, state, task with `id`, `title`, `slug`, `input`, steps, warnings) · `404` unknown project or workflow · `409` the project already has an active run (path-running projects allow one run at a time).
+To attach files to the task, send the same fields as a `multipart/form-data` form instead of JSON, with each file as a `file` part:
+
+```bash
+curl --unix-socket "$XDG_RUNTIME_DIR/lassie/lassie.sock" http://localhost/v1/runs \
+  -F project=my-project -F input="Fix the layout bug in this screenshot" -F file=@bug.png
+```
+
+Each file becomes a task artifact (origin `task`), recorded in the `run_created` event; files with the same name in one request get distinct names (`bug.png`, `bug-2.png`). There is no size limit: parts larger than 32 MB are buffered in temporary files on disk, never in memory.
+
+`201` with the run (id, state, task with `id`, `title`, `slug`, `input`, steps, artifacts, warnings) · `404` unknown project, workflow, or `artifacts_from` run · `409` the project already has an active run (path-running projects allow one run at a time).
 
 ### `GET /v1/runs`
 
@@ -50,11 +60,30 @@ Filters combine: a run must match all of them.
 
 ### `GET /v1/runs/{id}`
 
-Run header (id, state, project, base commit, `source` (omitted when empty), timestamps, task with `id`, `title`, `slug`, `input`), steps with states and summaries, execution metadata (executor, workspace and session identifiers). Each step's `group` is the id of the parallel group the step belongs to, omitted for steps outside a group — the same value the [workflow endpoint](#post-v1runsidworkflow) returns for `steps[].group`. Every `/v1/runs/{id}...` endpoint resolves `{id}` by exact run ID first, then exact task slug (returning the newest run with that slug), or a unique run ID prefix of at least 6 characters.
+Run header (id, state, project, base commit, `source` (omitted when empty), timestamps, task with `id`, `title`, `slug`, `input`), steps with states and summaries, the run's visible `artifacts` (same shape as [`GET /v1/runs/{id}/artifacts`](#get-v1runsidartifacts); `[]` when none; also on every run of `GET /v1/runs`), execution metadata (executor, workspace and session identifiers). Each step's `group` is the id of the parallel group the step belongs to, omitted for steps outside a group — the same value the [workflow endpoint](#post-v1runsidworkflow) returns for `steps[].group`. Every `/v1/runs/{id}...` endpoint resolves `{id}` by exact run ID first, then exact task slug (returning the newest run with that slug), or a unique run ID prefix of at least 6 characters.
 
 ### `GET /v1/runs/{id}/events`
 
 The append-only event history, ordered: every transition, spawn, triage decision, report, and human answer, plus the user messages delivered to the coordinator, with JSON payloads. Each event carries its run's `source` (omitted when the run has none).
+
+### `GET /v1/runs/{id}/artifacts`
+
+The run's visible [artifacts](glossary.md), in the order they were first added, as a JSON array:
+
+```json
+[{"id": "01a2…", "origin": "step", "step": "plan", "attempt": 1, "name": "plan.md", "size": 2048, "content_type": "text/markdown; charset=utf-8", "created_at": "2026-10-30T12:00:00Z"}]
+```
+
+- `origin` is `task` (attached at submission), `step` (added by the coordinator for `step`, in its `attempt`, counted from 1), or `run` (added by the coordinator for the whole run).
+- A step lists only the artifacts of its latest attempt; a later artifact with the same origin, step, and name replaces the earlier one in place. Replaced files stay on disk until the run is deleted, but are no longer listed or served.
+
+`200` · `404` unknown run.
+
+### `GET /v1/runs/{id}/artifacts/{artifact}`
+
+The content of one visible artifact, with `Content-Disposition: inline` (or `attachment` with `?download=1`) and the original file name. Range requests are supported, so videos can seek. Every response carries `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`, and any `text/*` file (HTML included) is served as `text/plain; charset=utf-8`, so an uploaded file never runs scripts in the Web UI's origin.
+
+`200` · `404` unknown run, or an artifact that does not exist or was replaced.
 
 ### `GET /v1/events/stream`
 
@@ -131,6 +160,17 @@ Only `succeeded` and `failed` are accepted; `rewind_to` is optional and valid on
 For a child of a parallel group, a report never settles the run by itself: Lassie waits until every child of the group has settled, then a failed child fails the run (or the report rewinds). `rewind_to` is accepted only on the report of the group's last open child, rewinds the whole group, and may name the group or an earlier step, never a single child. For a group target, the circuit breaker checks each child's own `max_attempts`.
 
 `400` for an invalid `rewind_to` target; `409` when the step never started or was already reported.
+
+### `POST /v1/runs/{id}/artifacts`
+
+Add [artifacts](glossary.md) (CLI: `lassie coordinator add-artifact`). A `multipart/form-data` form with one `file` part per file and an optional `step` field:
+
+- with `step`: the files belong to that step's current attempt (origin `step`); the step must exist and must not be `pending` (it has started its current attempt).
+- without `step`: the files belong to the run (origin `run`).
+
+Accepted in any run state, also after the run settled. Lassie stores the files under `artifacts/<run-id>/files/` (a file never overwrites another on disk) and records one `artifact_added` event listing them.
+
+`201` with the added artifacts (same shape as `GET /v1/runs/{id}/artifacts`) · `400` not a multipart form, or no `file` part · `404` unknown run or step · `409` the step is `pending`.
 
 ### `POST /v1/runs/{id}/user-request`
 

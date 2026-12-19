@@ -54,6 +54,9 @@ type Server struct {
 	events      EventFeed
 	http        *http.Server
 
+	// artifactsDir holds each run's artifact files under <run-id>/.
+	artifactsDir string
+
 	// done ends open event streams on shutdown: http.Server.Shutdown waits
 	// for active requests and never cancels them.
 	done    chan struct{}
@@ -88,6 +91,9 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("GET /v1/runs/{id}", server.handleGetRun)
 	mux.HandleFunc("DELETE /v1/runs/{id}", server.handleDeleteRun)
 	mux.HandleFunc("GET /v1/runs/{id}/events", server.handleGetRunEvents)
+	mux.HandleFunc("GET /v1/runs/{id}/artifacts", server.handleListArtifacts)
+	mux.HandleFunc("POST /v1/runs/{id}/artifacts", server.handleAddArtifacts)
+	mux.HandleFunc("GET /v1/runs/{id}/artifacts/{artifact}", server.handleGetArtifact)
 	mux.HandleFunc("POST /v1/runs/{id}/cancel", server.handleCancel)
 	mux.HandleFunc("POST /v1/runs/{id}/workflow", server.handleSelectWorkflow)
 	mux.HandleFunc("POST /v1/runs/{id}/steps/{step}/start", server.handleStartStep)
@@ -216,21 +222,44 @@ type submitRunRequest struct {
 	Title    string `json:"title"`
 	Input    string `json:"input"`
 	Source   string `json:"source"`
+	// ArtifactsFrom names a run whose task artifacts the new run copies.
+	ArtifactsFrom string `json:"artifacts_from"`
 }
 
+// handleSubmitRun accepts a JSON body, or a multipart form with the same
+// fields plus task artifacts as "file" parts.
 func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
 	var request submitRunRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	var uploads []app.ArtifactUpload
+	if isMultipart(r) {
+		parsed, cleanup, err := artifactUploads(r)
+		if err != nil {
+			writeMessage(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		defer cleanup()
+		uploads = parsed
+		request = submitRunRequest{
+			Project:       r.FormValue("project"),
+			Workflow:      r.FormValue("workflow"),
+			Title:         r.FormValue("title"),
+			Input:         r.FormValue("input"),
+			Source:        r.FormValue("source"),
+			ArtifactsFrom: r.FormValue("artifacts_from"),
+		}
+	} else if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		writeMessage(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 
 	submission, err := s.submitter.SubmitRun(r.Context(), app.SubmitRequest{
-		Project:  request.Project,
-		Workflow: request.Workflow,
-		Title:    request.Title,
-		Input:    request.Input,
-		Source:   request.Source,
+		Project:       request.Project,
+		Workflow:      request.Workflow,
+		Title:         request.Title,
+		Input:         request.Input,
+		Source:        request.Source,
+		Artifacts:     uploads,
+		ArtifactsFrom: request.ArtifactsFrom,
 	})
 	if err != nil {
 		writeSubmitError(w, err)
@@ -244,14 +273,18 @@ func (s *Server) handleSubmitRun(w http.ResponseWriter, r *http.Request) {
 			log.Printf("start queued runs after submission: %v", err)
 		}
 	}
-	response := runResponseFrom(submission.Run)
+	response, err := s.runResponse(r.Context(), submission.Run)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	response.Warnings = submission.Warnings
 	writeJSON(w, http.StatusCreated, response)
 }
 
 func writeSubmitError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, app.ErrProjectNotFound), errors.Is(err, app.ErrWorkflowNotFound):
+	case errors.Is(err, app.ErrProjectNotFound), errors.Is(err, app.ErrWorkflowNotFound), errors.Is(err, app.ErrTaskRunNotFound):
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, app.ErrProjectActiveRun):
 		writeError(w, http.StatusConflict, err)
@@ -284,7 +317,12 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 		if sourceFilter != "" && run.Source != sourceFilter {
 			continue
 		}
-		responses = append(responses, runResponseFrom(run))
+		response, err := s.runResponse(r.Context(), run)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		responses = append(responses, response)
 	}
 	writeJSON(w, http.StatusOK, responses)
 }
@@ -295,7 +333,12 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		writeGetRunError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, runResponseFrom(run))
+	response, err := s.runResponse(r.Context(), run)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func writeGetRunError(w http.ResponseWriter, err error) {
@@ -334,17 +377,18 @@ func (s *Server) handleGetRunEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 type runResponse struct {
-	ID          string            `json:"id"`
-	Status      string            `json:"status"`
-	Project     string            `json:"project"`
-	BaseCommit  string            `json:"base_commit,omitempty"`
-	Source      string            `json:"source,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
-	Workflow    string            `json:"workflow"`
-	Task        taskResponse      `json:"task"`
-	Steps       []stepResponse    `json:"steps"`
-	CreatedAt   time.Time         `json:"created_at"`
-	CompletedAt *time.Time        `json:"completed_at,omitempty"`
+	ID          string             `json:"id"`
+	Status      string             `json:"status"`
+	Project     string             `json:"project"`
+	BaseCommit  string             `json:"base_commit,omitempty"`
+	Source      string             `json:"source,omitempty"`
+	Metadata    map[string]string  `json:"metadata,omitempty"`
+	Workflow    string             `json:"workflow"`
+	Task        taskResponse       `json:"task"`
+	Steps       []stepResponse     `json:"steps"`
+	Artifacts   []artifactResponse `json:"artifacts"`
+	CreatedAt   time.Time          `json:"created_at"`
+	CompletedAt *time.Time         `json:"completed_at,omitempty"`
 	// Warnings travel to the developer, never into the ledger: they are
 	// advisory, like the out-of-allowlist note on preselected workflows.
 	Warnings []string `json:"warnings,omitempty"`
@@ -366,6 +410,18 @@ type stepResponse struct {
 	ResultSummary string `json:"result_summary,omitempty"`
 	Error         string `json:"error,omitempty"`
 	Group         string `json:"group,omitempty"`
+}
+
+// runResponse is runResponseFrom plus the run's artifacts, which are read
+// from its ledger events.
+func (s *Server) runResponse(ctx context.Context, run domain.TaskRun) (runResponse, error) {
+	artifacts, err := s.runArtifacts(ctx, run)
+	if err != nil {
+		return runResponse{}, err
+	}
+	response := runResponseFrom(run)
+	response.Artifacts = artifactResponsesFrom(artifacts)
+	return response, nil
 }
 
 func runResponseFrom(run domain.TaskRun) runResponse {

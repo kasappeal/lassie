@@ -68,6 +68,8 @@ type CoordinatorBriefing struct {
 	Steps       []CoordinatorStepBriefing `json:"steps"`
 	Workflows   []WorkflowBriefing        `json:"workflows"`
 	Events      []domain.Event            `json:"events"`
+	// Artifacts are the run's visible artifacts.
+	Artifacts []Artifact `json:"artifacts"`
 }
 
 // CoordinatorStepBriefing is one step as the coordinator sees it, including
@@ -229,6 +231,7 @@ func BuildBriefing(ctx context.Context, repos TaskRunRepository, workflows Workf
 		Steps:       make([]CoordinatorStepBriefing, 0, len(run.Steps)),
 		Workflows:   make([]WorkflowBriefing, 0),
 		Events:      events,
+		Artifacts:   RunArtifacts(run, events),
 	}
 	// Step prompts travel rendered: the coordinator sees exactly the intent
 	// the executor would act on, with the task already filled in.

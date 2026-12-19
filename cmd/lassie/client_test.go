@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -152,9 +153,16 @@ type fakeSubmitter struct {
 	lastTitle    string
 	lastInput    string
 	lastSource   string
+	// lastFiles maps each uploaded file name to its content.
+	lastFiles map[string]string
 }
 
 func (f *fakeSubmitter) SubmitRun(ctx context.Context, req app.SubmitRequest) (app.Submission, error) {
+	f.lastFiles = map[string]string{}
+	for _, upload := range req.Artifacts {
+		content, _ := io.ReadAll(upload.Content)
+		f.lastFiles[upload.Name] = string(content)
+	}
 	f.lastProject = req.Project
 	f.lastWorkflow = req.Workflow
 	f.lastInput = req.Input
@@ -255,6 +263,37 @@ func TestRunRunCommand(t *testing.T) {
 		}
 		if runs.getCalls != 0 {
 			t.Errorf("GetTaskRun calls = %d, want 0 (no polling for coordinator session)", runs.getCalls)
+		}
+	})
+
+	t.Run("--file uploads the files with the task", func(t *testing.T) {
+		dir := t.TempDir()
+		first := filepath.Join(dir, "bug.png")
+		second := filepath.Join(dir, "notes.txt")
+		os.WriteFile(first, []byte("png"), 0o644)
+		os.WriteFile(second, []byte("notes"), 0o644)
+		output := captureStdout(t, func() {
+			err := runRunCommand(paths, []string{"--project", "lassie", "--title", "Bug", "--file", first, "--file", second, "Fix", "the", "bug"})
+			if err != nil {
+				t.Fatalf("runRunCommand() unexpected error: %v", err)
+			}
+		})
+		if output != "submitted run run-coord-1 (status queued, project lassie)\n" {
+			t.Errorf("stdout = %q", output)
+		}
+		if submitter.lastInput != "Fix the bug" || submitter.lastTitle != "Bug" || submitter.lastProject != "lassie" {
+			t.Errorf("submitted (%q, %q, %q)", submitter.lastProject, submitter.lastTitle, submitter.lastInput)
+		}
+		if submitter.lastFiles["bug.png"] != "png" || submitter.lastFiles["notes.txt"] != "notes" {
+			t.Errorf("uploaded files = %v, want both files", submitter.lastFiles)
+		}
+	})
+
+	t.Run("--file with a missing file fails before submitting", func(t *testing.T) {
+		submitter.lastInput = ""
+		err := runRunCommand(paths, []string{"--project", "lassie", "--file", "/does/not/exist", "Fix"})
+		if err == nil || submitter.lastInput != "" {
+			t.Errorf("error = %v, submitted input %q, want an error and no submission", err, submitter.lastInput)
 		}
 	})
 
@@ -552,6 +591,11 @@ type fakeClientCoordinator struct {
 	briefing    app.CoordinatorBriefing
 	wait        app.WaitOutcome
 	waitedSteps []string
+	artifacts   []artifactCall
+}
+
+type artifactCall struct {
+	runID, stepID, name, content string
 }
 
 func (f *fakeClientCoordinator) Cancel(ctx context.Context, runID string) error { return nil }
@@ -587,6 +631,16 @@ func (f *fakeClientCoordinator) Answer(ctx context.Context, runID, answer string
 func (f *fakeClientCoordinator) Message(ctx context.Context, runID, message string) error {
 	f.messages = append(f.messages, message)
 	return f.messageErr
+}
+
+func (f *fakeClientCoordinator) AddArtifacts(ctx context.Context, runID, stepID string, uploads []app.ArtifactUpload) ([]app.Artifact, error) {
+	artifacts := []app.Artifact{}
+	for _, upload := range uploads {
+		content, _ := io.ReadAll(upload.Content)
+		f.artifacts = append(f.artifacts, artifactCall{runID, stepID, upload.Name, string(content)})
+		artifacts = append(artifacts, app.Artifact{ID: "a-" + upload.Name, Origin: app.ArtifactOriginStep, Step: stepID, Name: upload.Name})
+	}
+	return artifacts, nil
 }
 
 func TestRunDeleteCommand(t *testing.T) {
@@ -723,6 +777,43 @@ func TestCoordinatorWaitStepOnSeveralSteps(t *testing.T) {
 	err = runCoordinatorCommand(paths, []string{"report-step", "--run", "run-1", "--step", "a", "--step", "b", "--status", "succeeded"})
 	if err == nil || !strings.Contains(err.Error(), "only wait-step accepts more than one --step") {
 		t.Errorf("report-step with two steps error = %v, want a refusal", err)
+	}
+}
+
+func TestCoordinatorAddArtifact(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+	coordinator := &fakeClientCoordinator{}
+	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{Version: 1}, nil, coordinator)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+	paths := runtimePaths{socket: socket}
+
+	plan := filepath.Join(t.TempDir(), "plan.md")
+	os.WriteFile(plan, []byte("# Plan"), 0o644)
+	output := captureStdout(t, func() {
+		if err := runCoordinatorCommand(paths, []string{"add-artifact", "--run", "run-1", "--step", "plan", "--file", plan}); err != nil {
+			t.Fatalf("add-artifact unexpected error: %v", err)
+		}
+	})
+	if len(coordinator.artifacts) != 1 || coordinator.artifacts[0] != (artifactCall{"run-1", "plan", "plan.md", "# Plan"}) {
+		t.Errorf("artifacts = %+v, want plan.md for step plan", coordinator.artifacts)
+	}
+	if !strings.Contains(output, `"name": "plan.md"`) {
+		t.Errorf("stdout = %q, want the added artifact", output)
+	}
+
+	err = runCoordinatorCommand(paths, []string{"add-artifact", "--run", "run-1"})
+	if err == nil || !strings.Contains(err.Error(), "usage: lassie coordinator add-artifact") {
+		t.Errorf("add-artifact without --file error = %v, want usage", err)
 	}
 }
 

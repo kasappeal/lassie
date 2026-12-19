@@ -16,7 +16,7 @@ import (
 // $LASSIE_RUN_ID, which the coordinator's session carries.
 func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: lassie coordinator <select-workflow|start-step|wait-step|report-step|request-user> [flags]\n" +
+		return fmt.Errorf("usage: lassie coordinator <select-workflow|start-step|wait-step|report-step|request-user|add-artifact> [flags]\n" +
 			"  every subcommand accepts --run <run-id> (defaults to $LASSIE_RUN_ID)")
 	}
 	command, rest := args[0], args[1:]
@@ -33,6 +33,8 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 	summary := flags.String("summary", "", "what happened")
 	rewindTo := flags.String("rewind-to", "", "rewind to this step id on failure")
 	question := flags.String("question", "", "what you need from the user")
+	var files stepList
+	flags.Var(&files, "file", "add-artifact: a file to add (repeatable)")
 	if err := flags.Parse(rest); err != nil {
 		return err
 	}
@@ -44,10 +46,10 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 		step = steps[0]
 	}
 
-	// wait-step blocks until the worker settles; the HTTP client must not
-	// time the poll out.
+	// wait-step blocks until the worker settles, and an upload may be long;
+	// the HTTP client must not time them out.
 	client := newAPIClient(paths.socket)
-	if command == "wait-step" {
+	if command == "wait-step" || command == "add-artifact" {
 		client = newPollClient(paths.socket)
 	}
 
@@ -154,6 +156,22 @@ func runCoordinatorCommand(paths runtimePaths, args []string) error {
 			map[string]string{"question": *question, "step": step}, &map[string]any{})
 		if err != nil {
 			return err
+		}
+		return coordinatorOutput(status, raw)
+	case "add-artifact":
+		if len(files) == 0 {
+			return fmt.Errorf(`usage: lassie coordinator add-artifact --file <path> [--file <path>...] [--step <id>] [--run <id>]`)
+		}
+		fields := map[string]string{}
+		if step != "" {
+			fields["step"] = step
+		}
+		status, raw, err := client.upload("/v1/runs/"+*runID+"/artifacts", fields, files, nil)
+		if err != nil {
+			return err
+		}
+		if status == http.StatusCreated {
+			status = http.StatusOK
 		}
 		return coordinatorOutput(status, raw)
 	default:

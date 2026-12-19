@@ -13,6 +13,7 @@ Everything derives from the XDG directories — redirect them and you get a comp
 | Coordinator prompts | `$XDG_CONFIG_HOME/lassie/` (referenced by relative `prompt_file`) |
 | Database (runs, events) | `$XDG_DATA_HOME/lassie/lassie.db` |
 | Run step results | `$XDG_DATA_HOME/lassie/artifacts/<run-id>/` |
+| Run artifacts | `$XDG_DATA_HOME/lassie/artifacts/<run-id>/files/` |
 | Run worktrees | `$XDG_DATA_HOME/lassie/worktrees/<run-id>/` |
 | Service log | `$XDG_DATA_HOME/lassie/lassie.log` |
 | Socket / pid file | `$XDG_RUNTIME_DIR/lassie/lassie.sock`, `lassie.pid` |
@@ -124,6 +125,7 @@ When `step_script` is configured on a project (or inherited from `defaults`), La
   - `LASSIE_PROJECT_PATH` — the project's absolute checkout path
   - `LASSIE_RUN_DIR` — the directory where the session executes (worktree path or project path)
   - `LASSIE_SOCKET` and `LASSIE_BIN` — the Lassie Unix socket and binary path (set when `LASSIE_ROLE=coordinator`)
+- [Artifacts](glossary.md) live outside the run directory, under `$XDG_DATA_HOME/lassie/artifacts/<run-id>/files/`, and the coordinator's run facts list them by absolute path. A sandbox that should let agents read them (for example the files a user attached to the task) must make that directory readable. Adding artifacts needs no extra access: `lassie coordinator add-artifact` reads the files inside the sandbox and uploads them over the socket.
 
 ## Workflow files
 

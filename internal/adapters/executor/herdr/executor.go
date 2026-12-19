@@ -325,6 +325,20 @@ func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string
 			fmt.Fprintf(&text, "%s  intent: %s\n", indent, step.Prompt)
 		}
 	}
+	if len(briefing.Artifacts) > 0 {
+		text.WriteString("Artifacts (files kept by Lassie; read them at these paths, and pass the paths a worker needs in its briefing):\n")
+		for _, artifact := range briefing.Artifacts {
+			origin := "attached by the user to the task"
+			switch artifact.Origin {
+			case app.ArtifactOriginRun:
+				origin = "added for the run"
+			case app.ArtifactOriginStep:
+				origin = fmt.Sprintf("added for step %s, attempt %d", artifact.Step, artifact.Attempt)
+			}
+			fmt.Fprintf(&text, "- %s (%s, %s, %d bytes): %s\n", artifact.Name, origin, artifact.ContentType, artifact.Size,
+				filepath.Join(e.artifactsDir, run.ID, artifact.Path))
+		}
+	}
 	if len(briefing.Events) > 0 {
 		text.WriteString("Event history (most recent last):\n")
 		for _, event := range briefing.Events {

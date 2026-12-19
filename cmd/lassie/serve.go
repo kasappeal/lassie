@@ -116,7 +116,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	commander, _ := executor.(app.StepCommandRunner)
 	messenger, _ := executor.(app.AgentMessenger)
 	watcher, _ := executor.(app.StepWatcher)
-	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil).WithConfigSource(configSource)
+	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil).WithConfigSource(configSource).WithArtifactsDir(paths.artifacts)
 	scheduler := app.NewRunScheduler(store, executor, loaded, paths.worktrees, nil)
 	scheduler.SetConfigSource(configSource)
 	scheduler.Hooks = app.ExecLifecycleHookRunner{}
@@ -160,6 +160,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	api.SetConfigSource(configSource)
 	api.SetReloader(reloader)
 	api.SetEventFeed(store)
+	api.SetArtifactsDir(paths.artifacts)
 	uiServer := &http.Server{Handler: api.Handler()}
 	serveErr := make(chan error, 2)
 	go func() {

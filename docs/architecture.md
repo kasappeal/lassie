@@ -41,6 +41,7 @@ Use cases and **ports** — the interfaces adapters fulfill and the app consumes
 - `RunExecutor` — runs one run to settlement, returning facts (the scheduler owns transitions).
 - `LifecycleHookRunner` — runs a project's `setup_script` before execution and again before an answer or a settled-run message (restoring what it prepared), and `teardown_script` on delete (and when `setup_script` itself fails). Settling or cancelling a run does not run `teardown_script`: the coordinator session outlives settlement and must keep its shell for later messages.
 - `StepAgentSpawner`, `AgentMessenger`, `StepWatcher`, `StepCommandRunner`, `StepTabCloser` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker, run a deterministic command step, and close a step's execution tab once the step succeeds. A `StepWatcher` that also implements the optional `StepOutputReader` hands the worker's last output to `wait-step`; the port names no tool, so an executor other than Herdr implements it its own way (or not at all).
+- `RunArtifacts` — the run's visible [artifacts](glossary.md), read from its ledger events (`run_created` for task artifacts, `artifact_added` for the coordinator's); a step shows only its latest attempt, and the same origin, step, and name replaces the earlier artifact. Files are stored under `artifacts/<run-id>/files/` and never overwritten on disk.
 - `BuildBriefing` — the single builder of run facts, shared by the socket API (when it existed) and the executors that inject facts into prompts.
 
 The **coordinator service** (`internal/app/coordinator.go`) implements the contract verbs: every call is validated against the state machine and recorded as exactly one event. Settlements (succeeded, failed, cancelled) happen here, and an `OnSettled` hook (wired to the scheduler in `cmd`) offers freed capacity back to the queue — one of the reactive triggers (alongside submission and `lassie reload` raising `max_parallel_runs`); nothing polls.
@@ -97,6 +98,7 @@ Failure paths: a dead coordinator is replaced (handoff from the event log) up to
 | Whether work is done | coordinator (LLM), verified against the diff | trust is earned by verification |
 | What "done" means | the workflow author (step intents) | intent belongs to the plan |
 | Outcome records | Lassie (server-side step results) | agents never need write privileges |
+| Which files are worth keeping (artifacts) | coordinator (LLM); Lassie stores the copies | judgment, without giving agents write access to the artifacts directory |
 
 ## Prompt sources
 

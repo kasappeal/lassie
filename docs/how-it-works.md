@@ -41,7 +41,7 @@ The scheduler does not poll. It reacts to a new submission, to a run that settle
 Lassie starts the coordinator session and saves its identifiers before sending anything, so a crash never loses track of it. Then it sends one opening message, the briefing, in three layers:
 
 1. **Protocol**: the exact `lassie coordinator ...` commands for this run, with the run ID already filled in.
-2. **Run facts**: the task, the workflow catalog (or the preselected workflow), every step with its intent and state (the steps of a parallel group listed together under the group), and the event history. Everything is in the message; the coordinator does not need to look anything up.
+2. **Run facts**: the task, the workflow catalog (or the preselected workflow), every step with its intent and state (the steps of a parallel group listed together under the group), the run's [artifacts](glossary.md) with their absolute paths (including the files you attached to the task), and the event history. Everything is in the message; the coordinator does not need to look anything up.
 3. **Persona**: Lassie's built-in manager text, or the project's own coordinator from `coordinators:`.
 
 ### 4. Triage
@@ -64,6 +64,8 @@ For each step, in order, the coordinator runs:
 | `wait-step` | Blocks until the worker finishes its turn, then prints its state and the end of its screen (its final answer; screen text, so a long answer may be cut). |
 | *(the coordinator inspects the work: reads the diff, runs the checks)* | Nothing. This is the coordinator's judgment. |
 | `report-step --status succeeded\|failed --summary "..."` | Writes the step's result, then advances the run. |
+
+At any point, also after the run settled, the coordinator can keep files a worker produced (a plan to review, screenshots, a proof video) as artifacts with `add-artifact --step <step> --file <path>`, or `add-artifact --file <path>` for the run as a whole. Lassie copies them, and you open them from the run in the Web UI.
 
 **Command steps** (a shell command in the workflow, such as `make test`) skip the worker and the judgment. `start-step` runs the command in a visible terminal and the exit code settles the step: `0` succeeds, anything else fails.
 
@@ -96,7 +98,7 @@ The coordinator has three options:
 The last successful report settles the run as `succeeded`. Then:
 
 - the slot is freed and the next queued run starts,
-- the worktree, its `lassie/<run-id>` branch, the step results, and what `setup_script` prepared stay until you remove them with `lassie delete`, which runs the project's `teardown_script`. The coordinator stays reachable for messages until then.
+- the worktree, its `lassie/<run-id>` branch, the step results, the artifacts, and what `setup_script` prepared stay until you remove them with `lassie delete`, which runs the project's `teardown_script`. The coordinator stays reachable for messages until then.
 
 `lassie events <run>` shows the full trail: every transition, spawn, triage decision, report, and answer.
 
