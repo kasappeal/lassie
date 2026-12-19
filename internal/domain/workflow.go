@@ -55,14 +55,6 @@ func (s WorkflowStep) EffectiveMaxAttempts() int {
 	return s.MaxAttempts
 }
 
-// piThinkingLevels are the thinking levels pi accepts on its CLI. They live
-// here because pi is the only harness the schema admits today; the harness
-// launch adapters translate them per kind.
-var piThinkingLevels = map[string]bool{
-	"off": true, "minimal": true, "low": true, "medium": true,
-	"high": true, "xhigh": true, "max": true,
-}
-
 type WorkflowSnapshot struct {
 	Version     int
 	Name        string
@@ -265,11 +257,14 @@ func validateStep(step WorkflowStep, base, prefix string, seenIDs, previousSteps
 				emit(base+".prompt_file", "step %q: %v", step.ID, err)
 			}
 		}
-		if step.Harness != "" && step.Harness != DefaultHarness {
-			emit(base+".harness", "step %q: unsupported harness %q", step.ID, step.Harness)
-		}
-		if step.Thinking != "" && !piThinkingLevels[step.Thinking] {
-			emit(base+".thinking", "step %q: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", step.ID, step.Thinking, DefaultHarness)
+		if step.Harness != "" {
+			if err := ValidateHarness(step.Harness, ""); err != nil {
+				emit(base+".harness", "step %q: %v", step.ID, err)
+			} else if err := ValidateHarness(step.Harness, step.Thinking); err != nil {
+				emit(base+".thinking", "step %q: %v", step.ID, err)
+			}
+		} else if step.Thinking != "" && !knownThinkingLevel(step.Thinking) {
+			emit(base+".thinking", "step %q: unsupported thinking level %q", step.ID, step.Thinking)
 		}
 		templateText = step.Prompt
 		templateField = base + ".prompt"

@@ -53,7 +53,7 @@ flowchart TB
 - A thin **CLI** over a Unix socket is the only interface you touch: `lassie run`, `ps`, `status`, `events`, `attach`, `answer`, `cancel`, `delete` — plus the embedded web UI served on `http://0.0.0.0:8765` while the service is up.
 - **Per-step model and thinking level** are part of the workflow schema; every step gets its own worker session, launched with that step's model and thinking level.
 
-The full walkthrough, from submission to settlement and including executors (Herdr) and harnesses (pi), is in [How it works](docs/how-it-works.md).
+The full walkthrough, from submission to settlement and including executors (Herdr) and harnesses (pi, Claude), is in [How it works](docs/how-it-works.md).
 
 ## Quick start
 

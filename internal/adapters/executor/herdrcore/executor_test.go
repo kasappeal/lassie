@@ -592,6 +592,22 @@ func TestStartStepAgent(t *testing.T) {
 		}
 	})
 
+	t.Run("a harness other than pi is refused, not replaced by pi", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Harness: "claude"},
+		}}
+		runner := &fakeRunner{}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err == nil || !strings.Contains(err.Error(), `harness "claude"`) {
+			t.Fatalf("StartStepAgent() error = %v, want the claude harness refused", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("calls = %v, want nothing launched", runner.calls)
+		}
+	})
+
 	t.Run("harness params follow the launch flags", func(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)

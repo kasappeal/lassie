@@ -9,7 +9,7 @@ What happens, in order, from the moment you submit a task until the run is settl
 - **The coordinator** is a coding agent that acts as the run's manager. Lassie starts one per run. It picks the workflow, briefs the workers, checks their work, and reports each step.
 - **Workers** are coding agents that do the work of one step each. They do not report to Lassie; the coordinator does.
 - **The executor** is how Lassie starts and watches agents. Today it drives agents inside [Herdr](https://herdr.dev); see [Executors](#executors).
-- **The harness** is the coding agent that runs as coordinator and workers. Today it is [pi](https://github.com/badlogic/pi-mono); see [Harnesses](#harnesses).
+- **The harness** is the coding agent that runs as coordinator and workers. It is [pi](https://github.com/badlogic/pi-mono) by default, or [Claude Code](https://docs.claude.com/en/docs/claude-code); see [Harnesses](#harnesses).
 
 Lassie does the deterministic part: states, limits, retries, records. The coordinator does the judgment part: which plan fits, how to brief, whether the work is really done.
 
@@ -175,7 +175,11 @@ Where the settings come from:
 - **Workers**: the step's `model` and `thinking`, falling back to `defaults.model` and `defaults.thinking`.
 - **Coordinator**: the project's entry in `coordinators:`, falling back to `defaults.coordinator`, then `defaults.model` and `defaults.thinking`.
 
-The harness is set with `defaults.harness`, `defaults.coordinator.harness`, and a step's `harness` field. See [configuration](configuration.md).
+The harness is set with `defaults.harness` (workers), `defaults.coordinator.harness` and `coordinators.<id>.harness` (coordinators), and a step's `harness` field. A step without `harness` runs on `defaults.harness`. See [configuration](configuration.md).
+
+`model` and `thinking` fall back to the defaults whatever the harness is. A step that switches to another harness should set its own `model` (and `thinking`, if the default level is one its harness does not accept), or it gets the default ones, which may not make sense to that harness.
+
+Lassie checks the thinking level twice: when the configuration loads, and again in the adapter when the session starts, so a level a harness does not accept never reaches it. A step without `harness` is only checked against the harness it runs on when its session starts, because its harness comes from `config.yaml`.
 
 `harness_params` adds extra arguments to the harness's launch command, after Lassie's own flags, for anything Lassie does not manage itself (for example a permission mode). Lassie does not check them. Params belong to the harness declared next to them:
 
@@ -184,14 +188,12 @@ The harness is set with `defaults.harness`, `defaults.coordinator.harness`, and 
 
 ### pi
 
-[pi](https://github.com/badlogic/pi-mono) is a terminal coding agent, and the only harness today (`harness: pi`, also the default when empty).
+[pi](https://github.com/badlogic/pi-mono) is a terminal coding agent, and the default harness (`harness: pi`, also used when empty).
 
 | Setting | pi flag | Values |
 | --- | --- | --- |
 | `model` | `--model` | a pi model pattern, such as `provider/id`; omitted when empty, so pi uses its own default |
 | `thinking` | `--thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; omitted when empty |
-
-Lassie checks the thinking level twice: when the configuration loads, and again in the adapter when the session starts. A level pi does not accept never reaches pi.
 
 So a step with `model: opencode-go/kimi-k3.1-pro` and `thinking: high` starts, under Herdr, as:
 
@@ -201,3 +203,39 @@ herdr agent start <name> --kind pi --pane <pane> -- \
 ```
 
 With `harness_params: ["--foo"]` on that step, the launch ends with `--thinking high --foo`.
+
+### Claude
+
+[Claude Code](https://docs.claude.com/en/docs/claude-code) is Anthropic's terminal coding agent (`harness: claude`). It runs under the `herdr` executor only; `herdr-core` and `herdr-app` run pi alone.
+
+| Setting | claude flag | Values |
+| --- | --- | --- |
+| `model` | `--model` | a Claude model alias, such as `sonnet` or `opus`, or a full model name; omitted when empty, so Claude uses its own default |
+| `thinking` | `--effort` | `low`, `medium`, `high`, `xhigh`, `max`; omitted when empty. Claude has no `off` or `minimal` |
+
+So a step with `harness: claude`, `model: opus` and `thinking: high` starts, under Herdr, as:
+
+```text
+herdr agent start <name> --kind claude --pane <pane> -- \
+  --model opus --effort high
+```
+
+**Trust the project once.** Claude asks "do you trust this folder?" the first time it starts in a repository, and waits there. Lassie cannot answer that prompt, so the session never becomes ready and the run fails at start with an `agent_not_ready` error from Herdr. Run `claude` once in the project's main checkout and accept. Claude Code 2.1.63 and later remember the answer for every worktree of that repository, so runs in Lassie's worktrees do not ask again. `--dangerously-skip-permissions` does not skip this prompt.
+
+Unlike pi, Claude asks for permission before it runs commands or edits files, unless its own settings or flags say otherwise. Lassie passes no permission flag, so Claude follows its own settings (`~/.claude/settings.json` and the project's `.claude/settings.json`). When Claude waits for a permission answer, Herdr reports the agent as blocked:
+
+- A blocked coordinator moves the run to `waiting_for_user`. Answer the prompt in its tab, then continue the run with `lassie answer <run-id> <reply>`.
+- A blocked worker is reported to the coordinator, which cannot answer it and asks you.
+
+To let Claude work unattended like pi, pass a permission flag through `harness_params`, for example:
+
+```yaml
+defaults:
+  harness: claude
+  harness_params: ["--dangerously-skip-permissions"]
+  coordinator:
+    harness: claude
+    harness_params: ["--dangerously-skip-permissions"]
+```
+
+A narrower choice is `["--permission-mode", "auto"]`, or an allowlist such as `["--allowedTools", "Bash(lassie coordinator:*)"]` so the coordinator can at least run its own `lassie coordinator ...` commands without asking. Skipping permissions is safest inside a sandbox, through [`step_script`](configuration.md#step-script-step_script).

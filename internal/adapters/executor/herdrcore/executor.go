@@ -722,10 +722,12 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, at
 // settings; the built-in persona runs on the configured defaults.
 func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
 	cfg := e.configForRun(run.ID)
+	harness := cfg.Defaults.Coordinator.Harness
 	model, thinking := cfg.Defaults.Coordinator.Model, cfg.Defaults.Coordinator.Thinking
 	harnessParams := cfg.Defaults.Coordinator.HarnessParams
 	if project, ok := cfg.Projects[run.Project]; ok && project.Coordinator != "" {
 		if coordinator, ok := cfg.Coordinators[project.Coordinator]; ok {
+			harness = coordinator.Harness
 			model = coordinator.Model
 			harnessParams = coordinator.HarnessParams
 			if coordinator.Thinking != "" {
@@ -736,7 +738,9 @@ func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
 	if thinking == "" {
 		thinking = cfg.Defaults.Thinking
 	}
-	args, err := HarnessLaunchArgs("pi", model, thinking)
+	// The harness goes to the adapter so that one this executor cannot run
+	// fails here instead of silently starting pi.
+	args, err := HarnessLaunchArgs(harness, model, thinking)
 	if err != nil {
 		return nil, err
 	}
@@ -775,7 +779,11 @@ func outcomeFromRun(run domain.TaskRun) app.ExecutionOutcome {
 func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (app.StepSession, error) {
 	definition := e.stepDefinition(run, stepID)
 	model, thinking, harnessParams := e.stepSettings(run, definition)
-	launchArgs, err := HarnessLaunchArgs("pi", model, thinking)
+	harness := definition.Harness
+	if harness == "" {
+		harness = e.configForRun(run.ID).Defaults.Harness
+	}
+	launchArgs, err := HarnessLaunchArgs(harness, model, thinking)
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("resolve launch settings for step %q: %w", stepID, err)
 	}

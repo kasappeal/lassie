@@ -125,6 +125,28 @@ func (c Config) CloseTabsFor(project string) bool {
 	return c.Defaults.Coordinator.CloseTabs
 }
 
+// coordinatorThinking resolves a coordinator's thinking level the way the
+// executor does: its own level, or defaults.thinking.
+func (c Config) coordinatorThinking(thinking string) string {
+	if thinking != "" {
+		return thinking
+	}
+	return c.Defaults.Thinking
+}
+
+// checkExecutorHarness rejects harnesses the configured executor cannot
+// run. herdr-core and herdr-app launch pi only: they read agent status from
+// pi's own terminal reports.
+func (c Config) checkExecutorHarness(where, harness string) error {
+	switch c.Defaults.Executor {
+	case ExecutorHerdrcore, ExecutorHerdrapp:
+		if harness != DefaultHarness {
+			return fmt.Errorf("%s: executor %s only runs the pi harness, got %q", where, c.Defaults.Executor, harness)
+		}
+	}
+	return nil
+}
+
 func (c Config) Validate() error {
 	if c.Version != 1 {
 		return fmt.Errorf("config version must be 1, got %d", c.Version)
@@ -143,8 +165,11 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("default executor must be %q, %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, c.Defaults.Executor)
 	}
-	if c.Defaults.Thinking != "" && !piThinkingLevels[c.Defaults.Thinking] {
-		return fmt.Errorf("default thinking: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", c.Defaults.Thinking, DefaultHarness)
+	if err := ValidateHarness(c.Defaults.Harness, c.Defaults.Thinking); err != nil {
+		return fmt.Errorf("defaults: %w", err)
+	}
+	if err := c.checkExecutorHarness("defaults", c.Defaults.Harness); err != nil {
+		return err
 	}
 	if len(c.Projects) == 0 {
 		return fmt.Errorf("at least one project is required")
@@ -152,8 +177,13 @@ func (c Config) Validate() error {
 	if c.Defaults.Coordinator.Harness == "" {
 		return fmt.Errorf("default coordinator harness is required")
 	}
-	if c.Defaults.Coordinator.Thinking != "" && !piThinkingLevels[c.Defaults.Coordinator.Thinking] {
-		return fmt.Errorf("default coordinator thinking: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", c.Defaults.Coordinator.Thinking, DefaultHarness)
+	// A coordinator's thinking level falls back to defaults.thinking, so the
+	// level its harness receives is checked, not only the declared one.
+	if err := ValidateHarness(c.Defaults.Coordinator.Harness, c.coordinatorThinking(c.Defaults.Coordinator.Thinking)); err != nil {
+		return fmt.Errorf("default coordinator: %w", err)
+	}
+	if err := c.checkExecutorHarness("default coordinator", c.Defaults.Coordinator.Harness); err != nil {
+		return err
 	}
 	if c.Defaults.Coordinator.MaxDeaths < 1 {
 		return fmt.Errorf("default coordinator max_deaths must be at least 1, got %d", c.Defaults.Coordinator.MaxDeaths)
@@ -171,8 +201,11 @@ func (c Config) Validate() error {
 		if coordinator.Harness == "" {
 			return fmt.Errorf("coordinator %q: harness is required", id)
 		}
-		if coordinator.Thinking != "" && !piThinkingLevels[coordinator.Thinking] {
-			return fmt.Errorf("coordinator %q: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", id, coordinator.Thinking, DefaultHarness)
+		if err := ValidateHarness(coordinator.Harness, c.coordinatorThinking(coordinator.Thinking)); err != nil {
+			return fmt.Errorf("coordinator %q: %w", id, err)
+		}
+		if err := c.checkExecutorHarness(fmt.Sprintf("coordinator %q", id), coordinator.Harness); err != nil {
+			return err
 		}
 		if coordinator.MaxDeaths < 1 {
 			return fmt.Errorf("coordinator %q: max_deaths must be at least 1, got %d", id, coordinator.MaxDeaths)

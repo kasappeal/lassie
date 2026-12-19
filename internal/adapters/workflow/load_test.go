@@ -114,6 +114,31 @@ steps:
 	}
 }
 
+func TestLoadClaudeStep(t *testing.T) {
+	path := writeWorkflow(t, `
+version: 1
+name: claude-step
+steps:
+  - id: review
+    type: agent
+    harness: claude
+    model: opus
+    thinking: max
+    prompt: Review {{ task.input }}
+  - id: fix
+    type: agent
+    thinking: minimal
+    prompt: Fix it
+`)
+	workflow, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	if got := workflow.Steps[0]; got.Harness != "claude" || got.Thinking != "max" {
+		t.Errorf("review step = %+v, want a claude step with thinking max", got)
+	}
+}
+
 func TestLoadRejectsInvalidWorkflow(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -127,6 +152,8 @@ func TestLoadRejectsInvalidWorkflow(t *testing.T) {
 		{name: "missing step id", content: "version: 1\nname: test\nsteps:\n  - type: agent\n    prompt: Build\n"},
 		{name: "duplicate step id", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: Build\n  - id: build\n    type: agent\n    prompt: Again\n"},
 		{name: "unsupported type", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: unknown\n"},
+		{name: "claude step with a pi-only thinking level", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    harness: claude\n    thinking: off\n    prompt: Build\n"},
+		{name: "step without harness with an unknown thinking level", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    thinking: aggressive\n    prompt: Build\n"},
 		{name: "unsupported harness", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    harness: other\n    prompt: Build\n"},
 		{name: "missing agent prompt", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n"},
 		{name: "both prompt fields", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: Build\n    prompt_file: build.md\n"},
