@@ -27,6 +27,12 @@ var ErrStepNotRunning = errors.New("step is not running")
 var ErrInvalidRewindTarget = errors.New("invalid rewind target")
 var ErrRunNotSettled = errors.New("run is not in a settled state")
 
+// ErrAgentSessionGone reports that a named agent session no longer exists in
+// the executor: the agent exited, was closed, or the executor lost it. A
+// session whose name is gone can never be prompted again; callers deliver
+// the fact to the user instead of offering a retry into the void.
+var ErrAgentSessionGone = errors.New("agent session no longer exists")
+
 type TaskRunRepository interface {
 	CreateTaskRun(context.Context, domain.TaskRun, domain.Event) error
 	// StartTaskRun atomically claims a queued run: it transitions the run to

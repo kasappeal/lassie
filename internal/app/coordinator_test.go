@@ -1193,6 +1193,35 @@ func TestCoordinatorUserFlow(t *testing.T) {
 		}
 	})
 
+	t.Run("a gone coordinator session fails the answer with an actionable error", func(t *testing.T) {
+		dir := t.TempDir()
+		messenger := &fakeMessenger{err: fmt.Errorf("submit message to agent %q: %w", "lassie-01a265dd", app.ErrAgentSessionGone)}
+		svc, _, store := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), nil, messenger)
+		run := storeRunningRun(t, store, domain.RunRunning)
+		run.Metadata["agent_name"] = "lassie-01a265dd"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "e-meta", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save metadata: %v", err)
+		}
+		if err := svc.RequestUser(ctx, "run-1", "Which approach?", ""); err != nil {
+			t.Fatalf("RequestUser(): %v", err)
+		}
+
+		err := svc.Answer(ctx, "run-1", "Approach B")
+		if !errors.Is(err, app.ErrAgentSessionGone) {
+			t.Fatalf("Answer() error = %v, want app.ErrAgentSessionGone", err)
+		}
+		if !strings.Contains(err.Error(), "cancel the run and submit a new one") {
+			t.Errorf("Answer() error = %v, want the actionable advice", err)
+		}
+		run, err = mustStore(t, dir).GetTaskRun(ctx, "run-1")
+		if err != nil {
+			t.Fatalf("GetTaskRun(): %v", err)
+		}
+		if run.Status != domain.RunWaitingForUser {
+			t.Errorf("run status = %q, want still waiting", run.Status)
+		}
+	})
+
 	t.Run("a failed delivery leaves the run waiting for a retry", func(t *testing.T) {
 		dir := t.TempDir()
 		messenger := &fakeMessenger{err: errors.New("session gone")}

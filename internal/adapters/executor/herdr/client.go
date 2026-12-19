@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kasappeal/lassie/internal/app"
 )
 
 // CommandRunner runs one Herdr CLI command and returns its standard output.
@@ -24,20 +26,60 @@ type CommandRunner interface {
 
 type execRunner struct{}
 
-// Output runs Herdr through exec.CommandContext. Exiting commands include
-// Herdr's standard error in the returned message because it describes the
-// problem better than exit codes.
+// Output runs Herdr through exec.CommandContext. Exiting commands carry
+// Herdr's standard error in a CLIError, because it describes the problem
+// better than exit codes and carries a machine-readable error code.
 func (execRunner) Output(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "herdr", args...)
 	output, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return "", fmt.Errorf("herdr %s: %s", strings.Join(args, " "), bytes.TrimSpace(exitErr.Stderr))
+			return "", &CLIError{
+				CommandLine: strings.Join(args, " "),
+				Stderr:      string(bytes.TrimSpace(exitErr.Stderr)),
+			}
 		}
 		return "", fmt.Errorf("herdr %s: %w", strings.Join(args, " "), err)
 	}
 	return string(bytes.TrimSpace(output)), nil
+}
+
+// CLIError is one failed Herdr CLI command: the command line and the standard
+// error Herdr printed. Herdr reports server errors as a JSON envelope there,
+// so failures can be classified without string matching on the message.
+type CLIError struct {
+	CommandLine string
+	Stderr      string
+}
+
+func (e *CLIError) Error() string {
+	return fmt.Sprintf("herdr %s: %s", e.CommandLine, e.Stderr)
+}
+
+// Code returns Herdr's machine-readable error code, e.g. "agent_not_found"
+// when the target of an agent command no longer exists.
+func (e *CLIError) Code() string {
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(e.Stderr), &parsed); err != nil {
+		return ""
+	}
+	return parsed.Error.Code
+}
+
+// agentGone reports whether a failed CLI command failed because its agent
+// target no longer exists: Herdr clears an agent's name when the agent
+// exits, is released, or is replaced.
+func agentGone(err error) bool {
+	var cliErr *CLIError
+	if !errors.As(err, &cliErr) {
+		return false
+	}
+	return cliErr.Code() == "agent_not_found"
 }
 
 type Client struct {
@@ -407,6 +449,9 @@ func (c Client) Submit(ctx context.Context, target, text string) error {
 
 	output, err := runner.Output(ctx, "agent", "prompt", target, text)
 	if err != nil {
+		if agentGone(err) {
+			return fmt.Errorf("submit message to agent %q: %w", target, app.ErrAgentSessionGone)
+		}
 		return fmt.Errorf("submit message to agent %q: %w", target, err)
 	}
 	if _, err := decodeJSON[agentStatusResult](output); err != nil {

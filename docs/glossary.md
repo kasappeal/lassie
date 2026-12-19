@@ -72,7 +72,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Root pane** — the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator`. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead.
 
-**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable.
+**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable. The executor clears a session's name when the agent exits, is released, or is replaced; a *gone session* can never be prompted again, so answers and messages to it fail with a named `agent session no longer exists` error instead of raw executor output, and the run must be cancelled and resubmitted rather than retried.
 
 **Attach** — connecting your terminal to a session (`lassie attach`), optionally with takeover (moving it out of Herdr's window).
 
