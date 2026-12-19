@@ -14,10 +14,12 @@ const (
 )
 
 // Supported executors. "fake" runs the deterministic fake executor; "herdr"
-// drives real pi sessions through the Herdr CLI.
+// drives real pi sessions through the Herdr CLI; "herdrcore" drives real pi
+// sessions through the herdr-core `hc` CLI.
 const (
-	ExecutorFake  = "fake"
-	ExecutorHerdr = "herdr"
+	ExecutorFake      = "fake"
+	ExecutorHerdr     = "herdr"
+	ExecutorHerdrcore = "herdrcore"
 )
 
 type Config struct {
@@ -128,9 +130,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("default executor is required")
 	}
 	switch c.Defaults.Executor {
-	case ExecutorFake, ExecutorHerdr:
+	case ExecutorFake, ExecutorHerdr, ExecutorHerdrcore:
 	default:
-		return fmt.Errorf("default executor must be %q or %q, got %q", ExecutorFake, ExecutorHerdr, c.Defaults.Executor)
+		return fmt.Errorf("default executor must be %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, c.Defaults.Executor)
 	}
 	if c.Defaults.Thinking != "" && !piThinkingLevels[c.Defaults.Thinking] {
 		return fmt.Errorf("default thinking: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", c.Defaults.Thinking, DefaultHarness)

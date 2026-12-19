@@ -12,9 +12,9 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Event stream** — the live feed of every run's ledger events (`GET /v1/events/stream`, Server-Sent Events), in commit order. Each event carries a **sequence number** assigned when it is stored and never reused, so a client that reconnects with the last sequence it saw gets everything it missed. Deleting a run removes its history but leaves one `run_deleted` event, so deletions reach clients too. Each event also carries its run's **source**, so a client can route it without looking the run up. It is how external tools react to runs without polling.
 
-**Executor port** — the interface between Lassie and the outside world of agent environments. One implementation per environment; today: Herdr. Swapping environments changes this layer and nothing else.
+**Executor port** — the interface between Lassie and the outside world of agent environments. One implementation per environment; today: Herdr and herdr-core. Swapping environments changes this layer and nothing else.
 
-**Environment** — the tool Lassie drives agents through (Herdr today). Selected once at service start via `defaults.executor`.
+**Environment** — the tool Lassie drives agents through (Herdr or herdr-core today). Selected once at service start via `defaults.executor`.
 
 **Harness** — the agent itself: `pi` today, `claude`/`codex`/… tomorrow. The workflow schema records which harness a step wants; a **launch adapter** per harness translates settings like model and thinking level into that harness's own launch flags.
 
@@ -68,13 +68,13 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 ## Where agents live
 
-**Workspace** — a Herdr workspace. Each project has one at its checkout, labelled with the project key (`lassie`); Lassie finds it through Herdr's worktree source (Herdr resolves the repository, so a renamed workspace is still found) and creates it when it is not open. Each run has its own workspace, labelled `🐶 <title>` (the human-readable task title, falling back to a title derived from the task input, then the run ID): a worktree workspace nested under the project's workspace when the run has a worktree, otherwise a plain workspace at the project path. Triage may refine the title, and the coordinator service renames the workspace to match. Tabs are short: `coordinator` for the coordinator, `<step>` for step workers and command steps.
+**Workspace** — under the `herdr` executor, a Herdr workspace. Each project has one at its checkout, labelled with the project key (`lassie`); Lassie finds it through Herdr's worktree source (Herdr resolves the repository, so a renamed workspace is still found) and creates it when it is not open. Each run has its own workspace, labelled `🐶 <title>` (the human-readable task title, falling back to a title derived from the task input, then the run ID): a worktree workspace nested under the project's workspace when the run has a worktree, otherwise a plain workspace at the project path. Triage may refine the title, and the coordinator service renames the workspace to match. Tabs are short: `coordinator` for the coordinator, `<step>` for step workers and command steps. Under `herdrcore`, terminals are a flat named namespace: there are no workspaces or tabs, and the workspace identifier is empty.
 
-**Root pane** — the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator`. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead.
+**Root pane** — under the `herdr` executor, the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator`. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead. `herdrcore` has no root pane: every session is its own named terminal.
 
-**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable. The executor clears a session's name when the agent exits, is released, or is replaced; a *gone session* can never be prompted again, so answers and messages to it fail with a named `agent session no longer exists` error instead of raw executor output, and the run must be cancelled and resubmitted rather than retried.
+**Session** — one agent instance (a pi process in a Herdr pane under `herdr`; a pi program in a named terminal under `herdrcore`), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable. The executor clears a session's name when the agent exits, is released, or is replaced; a *gone session* can never be prompted again, so answers and messages to it fail with a named `agent session no longer exists` error instead of raw executor output, and the run must be cancelled and resubmitted rather than retried.
 
-**Attach** — connecting your terminal to a session (`lassie attach`), optionally with takeover (moving it out of Herdr's window).
+**Attach** — connecting your terminal to a session (`lassie attach`). Under the `herdr` executor, optionally with takeover (moving it out of Herdr's window); under `herdrcore`, attach the named terminal directly with `hc attach`.
 
 ## Rules and artifacts
 
@@ -88,6 +88,6 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **`max_deaths`** — how many consecutively dead coordinators a run tolerates before waiting for the user. Coordinator-level setting, inheriting from the defaults.
 
-**`close_tabs`** — whether a step's execution tab is closed automatically once the step succeeds (defaults to `true`). Coordinator-level setting, inheriting from `defaults.coordinator`. Cleanup is best-effort: the coordinator's own tab and any failed or waiting step tabs stay open for inspection.
+**`close_tabs`** — under the `herdr` executor, whether a step's execution tab is closed automatically once the step succeeds (defaults to `true`). Coordinator-level setting, inheriting from `defaults.coordinator`. Cleanup is best-effort: the coordinator's own tab and any failed or waiting step tabs stay open for inspection. Under `herdrcore` it has no effect: finished terminals stay open for inspection.
 
 **Allowlist** — the workflows a project's coordinator may triage among (`projects.<name>.workflows`). Preselected `-w` runs may use any registered workflow, with a warning when outside the list.
