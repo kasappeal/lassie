@@ -561,6 +561,53 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 	})
 
+	t.Run("launches with the default harness params after the launch flags", func(t *testing.T) {
+		store, dir := openStore(t)
+		run := newCoordinatorRun(t, store)
+		run.Workflow = domain.WorkflowSnapshot{
+			Version: 1,
+			Name:    "quick-fix",
+			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Thinking: "high"}},
+		}
+		runner := &fakeRunner{responses: []response{
+			workspaceHit("repo-1::/project", "repo-1"),
+			terminalCreate("term_w1"),
+			okResponse(),
+			waitSatisfied(),
+			okResponse(),
+		}}
+		projects := coordinatorProjects()
+		projects.Defaults.HarnessParams = []string{"--allowedTools", "Bash(go test:*)"}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
+
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
+			t.Fatalf("StartStepAgent() unexpected error: %v", err)
+		}
+		launch := flagValue(runner.calls[2].args, "--text")
+		if want := `'--thinking' 'high' '--allowedTools' 'Bash(go test:*)'`; !strings.HasSuffix(launch, want) {
+			t.Errorf("launch = %q, want it to end with %q", launch, want)
+		}
+	})
+
+	t.Run("StartStepAgent refuses a harness other than pi without calling Orca", func(t *testing.T) {
+		store, dir := openStore(t)
+		run := newCoordinatorRun(t, store)
+		run.Workflow = domain.WorkflowSnapshot{
+			Version: 1,
+			Name:    "quick-fix",
+			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Harness: "claude"}},
+		}
+		runner := &fakeRunner{}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err == nil || !strings.Contains(err.Error(), `harness "claude"`) {
+			t.Fatalf("StartStepAgent() error = %v, want the claude harness refused", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("calls = %+v, want nothing launched", runner.calls)
+		}
+	})
+
 	t.Run("StartStepAgent reports an unusable thinking level without calling Orca", func(t *testing.T) {
 		store, dir := openStore(t)
 		run := newCoordinatorRun(t, store)

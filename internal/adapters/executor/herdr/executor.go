@@ -89,10 +89,16 @@ func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.Workf
 	return domain.WorkflowStep{ID: stepID}
 }
 
-// stepSettings resolves a step's harness settings: the step's own values,
-// with the configured default model and thinking level as fallbacks.
-func (e Executor) stepSettings(run domain.TaskRun, definition domain.WorkflowStep) (string, string) {
+// stepLaunch resolves a step's harness and launch arguments: the step's own
+// values, with the configured default harness, model, and thinking level as
+// fallbacks. The default harness params apply only to a step that names no
+// harness and declares no params of its own.
+func (e Executor) stepLaunch(run domain.TaskRun, definition domain.WorkflowStep) (string, []string, error) {
 	cfg := e.configForRun(run.ID)
+	harness := definition.Harness
+	if harness == "" {
+		harness = cfg.Defaults.Harness
+	}
 	model := definition.Model
 	if model == "" {
 		model = cfg.Defaults.Model
@@ -101,7 +107,15 @@ func (e Executor) stepSettings(run domain.TaskRun, definition domain.WorkflowSte
 	if thinking == "" {
 		thinking = cfg.Defaults.Thinking
 	}
-	return model, thinking
+	harnessParams := definition.HarnessParams
+	if definition.Harness == "" && harnessParams == nil {
+		harnessParams = cfg.Defaults.HarnessParams
+	}
+	args, err := HarnessLaunchArgs(harness, model, thinking)
+	if err != nil {
+		return "", nil, err
+	}
+	return harness, append(args, harnessParams...), nil
 }
 
 func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
@@ -688,16 +702,17 @@ func (e Executor) withStepScriptEnv(run domain.TaskRun, runDir, role, stepID str
 	return env, nil
 }
 
-// startAgent installs pi in the pane. With a step script, pi is launched
-// through the script; otherwise Herdr starts it directly.
-func (e Executor) startAgent(ctx context.Context, run domain.TaskRun, name, paneID string, launchArgs []string) error {
+// startAgent installs the harness in the pane. With a step script, the
+// harness is launched through the script; otherwise Herdr starts it directly.
+func (e Executor) startAgent(ctx context.Context, run domain.TaskRun, name, paneID, harness string, launchArgs []string) error {
 	if project, ok := e.configForRun(run.ID).Projects[run.Project]; ok && project.StepScript != "" {
-		return e.client.StartAgentThrough(ctx, name, paneID, project.StepScript, launchArgs, agentStartTimeout)
+		return e.client.StartAgentThrough(ctx, name, paneID, project.StepScript, harness, launchArgs, agentStartTimeout)
 	}
-	return e.client.StartAgent(ctx, name, paneID, launchArgs)
+	return e.client.StartAgent(ctx, name, paneID, harness, launchArgs)
 }
 
-// agentStartTimeout bounds how long a step script may take to bring pi up.
+// agentStartTimeout bounds how long a step script may take to bring the
+// harness up.
 const agentStartTimeout = 60 * time.Second
 
 // coordinatorSession reuses the persisted coordinator session after a
@@ -713,11 +728,11 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 		return sessionInfo{}, err
 	}
 	agentName := coordinatorAgentName(run.ID, 0)
-	launchArgs, err := e.coordinatorLaunchArgs(run)
+	harness, launchArgs, err := e.coordinatorLaunch(run)
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	if err := e.startAgent(ctx, run, agentName, paneID, launchArgs); err != nil {
+	if err := e.startAgent(ctx, run, agentName, paneID, harness, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
@@ -755,11 +770,11 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, at
 		return sessionInfo{}, err
 	}
 	agentName := coordinatorAgentName(run.ID, attempt)
-	launchArgs, err := e.coordinatorLaunchArgs(run)
+	harness, launchArgs, err := e.coordinatorLaunch(run)
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	if err := e.startAgent(ctx, run, agentName, paneID, launchArgs); err != nil {
+	if err := e.startAgent(ctx, run, agentName, paneID, harness, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
@@ -781,14 +796,18 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, at
 	return sessionInfo{agentName: agentName}, nil
 }
 
-// coordinatorLaunchArgs resolves the referenced coordinator's harness
-// settings; the built-in persona runs on the configured defaults.
-func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
+// coordinatorLaunch resolves the referenced coordinator's harness and launch
+// arguments; the built-in persona runs on the configured defaults.
+func (e Executor) coordinatorLaunch(run domain.TaskRun) (string, []string, error) {
 	cfg := e.configForRun(run.ID)
+	harness := cfg.Defaults.Coordinator.Harness
 	model, thinking := cfg.Defaults.Coordinator.Model, cfg.Defaults.Coordinator.Thinking
+	harnessParams := cfg.Defaults.Coordinator.HarnessParams
 	if project, ok := cfg.Projects[run.Project]; ok && project.Coordinator != "" {
 		if coordinator, ok := cfg.Coordinators[project.Coordinator]; ok {
+			harness = coordinator.Harness
 			model = coordinator.Model
+			harnessParams = coordinator.HarnessParams
 			if coordinator.Thinking != "" {
 				thinking = coordinator.Thinking
 			}
@@ -797,7 +816,11 @@ func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
 	if thinking == "" {
 		thinking = cfg.Defaults.Thinking
 	}
-	return HarnessLaunchArgs("pi", model, thinking)
+	args, err := HarnessLaunchArgs(harness, model, thinking)
+	if err != nil {
+		return "", nil, err
+	}
+	return harness, append(args, harnessParams...), nil
 }
 
 // CoordinatorReplacedEvent records a coordinator death in the ledger.
@@ -831,8 +854,7 @@ func outcomeFromRun(run domain.TaskRun) app.ExecutionOutcome {
 // coordinator service, which persists them before the briefing is sent.
 func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (app.StepSession, error) {
 	definition := e.stepDefinition(run, stepID)
-	model, thinking := e.stepSettings(run, definition)
-	launchArgs, err := HarnessLaunchArgs("pi", model, thinking)
+	harness, launchArgs, err := e.stepLaunch(run, definition)
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("resolve launch settings for step %q: %w", stepID, err)
 	}
@@ -847,7 +869,7 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 		return app.StepSession{}, err
 	}
 	agentName := stepAgentName(run.ID, stepID, stepAttemptsFor(run, stepID))
-	if err := e.startAgent(ctx, run, agentName, paneID, launchArgs); err != nil {
+	if err := e.startAgent(ctx, run, agentName, paneID, harness, launchArgs); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
 	return app.StepSession{AgentName: agentName, WorkspaceID: workspace.ID, PaneID: paneID}, nil

@@ -17,15 +17,17 @@ type fileLimits struct {
 }
 
 type fileCoordinatorDefaults struct {
-	Harness   string `yaml:"harness"`
-	Model     string `yaml:"model"`
-	Thinking  string `yaml:"thinking"`
-	MaxDeaths *int   `yaml:"max_deaths"`
-	CloseTabs *bool  `yaml:"close_tabs"`
+	Harness       string   `yaml:"harness"`
+	HarnessParams []string `yaml:"harness_params"`
+	Model         string   `yaml:"model"`
+	Thinking      string   `yaml:"thinking"`
+	MaxDeaths     *int     `yaml:"max_deaths"`
+	CloseTabs     *bool    `yaml:"close_tabs"`
 }
 
 type fileDefaults struct {
 	Harness        string                   `yaml:"harness"`
+	HarnessParams  []string                 `yaml:"harness_params"`
 	Executor       string                   `yaml:"executor"`
 	Model          string                   `yaml:"model"`
 	Thinking       string                   `yaml:"thinking"`
@@ -37,13 +39,14 @@ type fileDefaults struct {
 
 // fileCoordinator is one entry of the coordinators registry.
 type fileCoordinator struct {
-	Prompt     string `yaml:"prompt"`
-	PromptFile string `yaml:"prompt_file"`
-	Harness    string `yaml:"harness"`
-	Model      string `yaml:"model"`
-	Thinking   string `yaml:"thinking"`
-	MaxDeaths  *int   `yaml:"max_deaths"`
-	CloseTabs  *bool  `yaml:"close_tabs"`
+	Prompt        string   `yaml:"prompt"`
+	PromptFile    string   `yaml:"prompt_file"`
+	Harness       string   `yaml:"harness"`
+	HarnessParams []string `yaml:"harness_params"`
+	Model         string   `yaml:"model"`
+	Thinking      string   `yaml:"thinking"`
+	MaxDeaths     *int     `yaml:"max_deaths"`
+	CloseTabs     *bool    `yaml:"close_tabs"`
 }
 
 type fileProject struct {
@@ -90,6 +93,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		if raw.Defaults.Coordinator.Harness != "" {
 			coordinatorDefaults.Harness = raw.Defaults.Coordinator.Harness
 		}
+		coordinatorDefaults.HarnessParams = raw.Defaults.Coordinator.HarnessParams
 		if raw.Defaults.Coordinator.Model != "" {
 			coordinatorDefaults.Model = raw.Defaults.Coordinator.Model
 		}
@@ -110,6 +114,12 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		if harness == "" {
 			harness = coordinatorDefaults.Harness
 		}
+		// Params belong to the harness declared beside them: naming a
+		// harness drops the inherited params.
+		harnessParams := coordinator.HarnessParams
+		if coordinator.Harness == "" && harnessParams == nil {
+			harnessParams = coordinatorDefaults.HarnessParams
+		}
 		maxDeaths := coordinatorDefaults.MaxDeaths
 		if coordinator.MaxDeaths != nil {
 			maxDeaths = *coordinator.MaxDeaths
@@ -127,14 +137,15 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 			thinking = coordinatorDefaults.Thinking
 		}
 		coordinators[id] = domain.Coordinator{
-			ID:         id,
-			Prompt:     coordinator.Prompt,
-			PromptFile: coordinator.PromptFile,
-			Harness:    harness,
-			Model:      model,
-			Thinking:   thinking,
-			MaxDeaths:  maxDeaths,
-			CloseTabs:  closeTabs,
+			ID:            id,
+			Prompt:        coordinator.Prompt,
+			PromptFile:    coordinator.PromptFile,
+			Harness:       harness,
+			HarnessParams: harnessParams,
+			Model:         model,
+			Thinking:      thinking,
+			MaxDeaths:     maxDeaths,
+			CloseTabs:     closeTabs,
 		}
 	}
 
@@ -176,6 +187,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		},
 		Defaults: domain.Defaults{
 			Harness:        harness,
+			HarnessParams:  raw.Defaults.HarnessParams,
 			Executor:       executor,
 			Model:          raw.Defaults.Model,
 			Thinking:       raw.Defaults.Thinking,

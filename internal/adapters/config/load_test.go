@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -258,6 +259,52 @@ projects:
 	})
 }
 
+func TestLoadHarnessParams(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+defaults:
+  harness_params: ["--worker-flag"]
+  coordinator:
+    harness_params: ["--allowedTools", "Bash(lassie coordinator:*)"]
+coordinators:
+  inherited:
+    prompt: Inherits the defaults.coordinator params.
+  replaced:
+    prompt: Replaces them.
+    harness_params: ["--own"]
+  named-harness:
+    prompt: Names its harness, so it drops the inherited params.
+    harness: pi
+projects:
+  lassie:
+    path: /home/kas/Projects/Lassie
+`)
+
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		got  []string
+		want []string
+	}{
+		{"defaults", config.Defaults.HarnessParams, []string{"--worker-flag"}},
+		{"defaults.coordinator does not inherit defaults", config.Defaults.Coordinator.HarnessParams, []string{"--allowedTools", "Bash(lassie coordinator:*)"}},
+		{"coordinator inherits defaults.coordinator", config.Coordinators["inherited"].HarnessParams, []string{"--allowedTools", "Bash(lassie coordinator:*)"}},
+		{"coordinator replaces defaults.coordinator", config.Coordinators["replaced"].HarnessParams, []string{"--own"}},
+		{"coordinator with its own harness drops inherited params", config.Coordinators["named-harness"].HarnessParams, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !slices.Equal(tt.got, tt.want) {
+				t.Errorf("HarnessParams = %q, want %q", tt.got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadWorktreeModes(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
@@ -460,6 +507,13 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{name: "relative project path", content: "version: 1\nprojects:\n  lassie:\n    path: Projects/Lassie\n"},
 		{name: "zero parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: 0\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "negative parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: -1\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown defaults.harness", content: "version: 1\ndefaults:\n  harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown coordinator harness", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "claude defaults with a pi-only thinking level", content: "version: 1\ndefaults:\n  harness: claude\n  thinking: minimal\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "claude coordinator inherits a pi-only defaults.thinking", content: "version: 1\ndefaults:\n  thinking: off\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "claude workers under herdr-core", content: "version: 1\ndefaults:\n  executor: herdr-core\n  harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "claude workers under orca", content: "version: 1\ndefaults:\n  executor: orca\n  harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "claude coordinator under herdr-app", content: "version: 1\ndefaults:\n  executor: herdr-app\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "unknown executor", content: "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  lassie:\n    path: /lassie\n"},
 	}
 
@@ -470,6 +524,27 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 				t.Fatal("Load() error = nil, want validation or decoding error")
 			}
 		})
+	}
+}
+
+func TestLoadClaudeHarness(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+defaults:
+  harness: claude
+  thinking: high
+  coordinator:
+    harness: claude
+projects:
+  lassie:
+    path: /lassie
+`)
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	if config.Defaults.Harness != "claude" || config.Defaults.Coordinator.Harness != "claude" {
+		t.Errorf("harnesses = %q / %q, want claude for workers and coordinator", config.Defaults.Harness, config.Defaults.Coordinator.Harness)
 	}
 }
 

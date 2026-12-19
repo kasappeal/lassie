@@ -337,3 +337,34 @@ func TestDirectoryWriteDoesNotFollowTemporarySymlink(t *testing.T) {
 		t.Errorf("workflow file was written despite temp symlink: %v", err)
 	}
 }
+
+func TestDirectorySaveKeepsHarnessParams(t *testing.T) {
+	dir := t.TempDir()
+	directory := workflow.NewDirectory(dir)
+	withParams := agentStep("review", "Review")
+	withParams.HarnessParams = []string{"--allowedTools", "Bash(go test:*)"}
+	cleared := agentStep("fix", "Fix")
+	cleared.HarnessParams = []string{}
+	inherited := agentStep("check", "Check")
+	if _, err := directory.Create(app.WorkflowCandidate{
+		Name:        "params",
+		Description: "Keeps harness params",
+		Steps:       []domain.WorkflowStep{withParams, cleared, inherited},
+	}); err != nil {
+		t.Fatalf("Create() error: %v", err)
+	}
+
+	loaded, err := workflow.Load(filepath.Join(dir, "params.yaml"))
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if got := loaded.Steps[0].HarnessParams; strings.Join(got, " ") != "--allowedTools Bash(go test:*)" {
+		t.Errorf("review HarnessParams = %q, want the saved list", got)
+	}
+	if got := loaded.Steps[1].HarnessParams; got == nil || len(got) != 0 {
+		t.Errorf("fix HarnessParams = %#v, want an explicit empty list", got)
+	}
+	if got := loaded.Steps[2].HarnessParams; got != nil {
+		t.Errorf("check HarnessParams = %#v, want nil (inherit)", got)
+	}
+}

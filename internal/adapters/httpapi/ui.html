@@ -4070,6 +4070,8 @@ main {
       id: src.id || "",
       type,
       harness: src.harness || "",
+      // Not editable here; kept as loaded so a save does not drop it.
+      harness_params: Array.isArray(src.harness_params) ? src.harness_params.slice() : null,
       model: src.model || "",
       thinking: src.thinking || "",
       prompt: src.prompt || "",
@@ -4145,6 +4147,7 @@ main {
       id,
       type: stepType,
       harness: "",
+      harness_params: null,
       model: "",
       thinking: "",
       prompt: "",
@@ -4183,6 +4186,7 @@ main {
         step.title = "";
         step.message = "";
         step.harness = "";
+        step.harness_params = null;
         step.model = "";
         step.thinking = "";
         step.max_attempts = 0;
@@ -4200,6 +4204,7 @@ main {
       step.prompt = "";
       step.prompt_file = "";
       step.harness = "";
+      step.harness_params = null;
       step.model = "";
       step.thinking = "";
       step.title = "";
@@ -4208,6 +4213,7 @@ main {
       step.prompt = "";
       step.prompt_file = "";
       step.harness = "";
+      step.harness_params = null;
       step.model = "";
       step.thinking = "";
       step.run = "";
@@ -4908,6 +4914,7 @@ main {
     const payload = { id: step.id || "", type };
     if (type === "agent") {
       payload.harness = step.harness || "";
+      if (Array.isArray(step.harness_params)) payload.harness_params = step.harness_params;
       payload.model = step.model || "";
       payload.thinking = step.thinking || "";
       payload.prompt = step.prompt || "";

@@ -11,18 +11,19 @@ import (
 )
 
 type fileStep struct {
-	ID          string     `yaml:"id"`
-	Type        string     `yaml:"type"`
-	Harness     string     `yaml:"harness"`
-	Model       string     `yaml:"model"`
-	Thinking    string     `yaml:"thinking"`
-	Prompt      string     `yaml:"prompt"`
-	PromptFile  string     `yaml:"prompt_file"`
-	Title       string     `yaml:"title"`
-	Message     string     `yaml:"message"`
-	Run         string     `yaml:"run"`
-	MaxAttempts *int       `yaml:"max_attempts"`
-	Steps       []fileStep `yaml:"steps"`
+	ID            string     `yaml:"id"`
+	Type          string     `yaml:"type"`
+	Harness       string     `yaml:"harness"`
+	HarnessParams []string   `yaml:"harness_params"`
+	Model         string     `yaml:"model"`
+	Thinking      string     `yaml:"thinking"`
+	Prompt        string     `yaml:"prompt"`
+	PromptFile    string     `yaml:"prompt_file"`
+	Title         string     `yaml:"title"`
+	Message       string     `yaml:"message"`
+	Run           string     `yaml:"run"`
+	MaxAttempts   *int       `yaml:"max_attempts"`
+	Steps         []fileStep `yaml:"steps"`
 }
 
 type fileWorkflow struct {
@@ -70,18 +71,19 @@ func domainSteps(raw []fileStep) ([]domain.WorkflowStep, error) {
 			}
 		}
 		steps = append(steps, domain.WorkflowStep{
-			ID:          step.ID,
-			Type:        domain.StepType(step.Type),
-			Harness:     step.Harness,
-			Model:       step.Model,
-			Thinking:    step.Thinking,
-			Prompt:      step.Prompt,
-			PromptFile:  step.PromptFile,
-			Title:       step.Title,
-			Message:     step.Message,
-			Run:         step.Run,
-			MaxAttempts: maxAttempts,
-			Steps:       children,
+			ID:            step.ID,
+			Type:          domain.StepType(step.Type),
+			Harness:       step.Harness,
+			HarnessParams: step.HarnessParams,
+			Model:         step.Model,
+			Thinking:      step.Thinking,
+			Prompt:        step.Prompt,
+			PromptFile:    step.PromptFile,
+			Title:         step.Title,
+			Message:       step.Message,
+			Run:           step.Run,
+			MaxAttempts:   maxAttempts,
+			Steps:         children,
 		})
 	}
 	return steps, nil

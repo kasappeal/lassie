@@ -353,14 +353,14 @@ func (c Client) CreateTab(ctx context.Context, workspaceID, cwd, label string, e
 	return result.RootPane.PaneID, nil
 }
 
-// StartAgent installs the pi agent in a pane that sits at its shell prompt.
-// StartAgent installs a pi agent into a pane. launchArgs, when present, are
-// passed through `--` unchanged to the agent executable — the harness
-// adapter owns their translation.
-func (c Client) StartAgent(ctx context.Context, name, paneID string, launchArgs []string) error {
+// StartAgent installs an agent of the given harness kind into a pane that
+// sits at its shell prompt. launchArgs, when present, are passed through
+// `--` unchanged to the agent executable — the harness adapter owns their
+// translation.
+func (c Client) StartAgent(ctx context.Context, name, paneID, harness string, launchArgs []string) error {
 	runner := c.runnerOrDefault()
 
-	args := []string{"agent", "start", name, "--kind", "pi", "--pane", paneID}
+	args := []string{"agent", "start", name, "--kind", harness, "--pane", paneID}
 	if len(launchArgs) > 0 {
 		args = append(args, "--")
 		args = append(args, launchArgs...)
@@ -371,19 +371,20 @@ func (c Client) StartAgent(ctx context.Context, name, paneID string, launchArgs 
 	return nil
 }
 
-// StartAgentThrough launches pi in a pane through a step script instead of
-// `herdr agent start`, which can only type the bare `pi` name (the pane's
-// shell resolves it through its own PATH and would skip the script). The
-// wrapped command is typed into the pane, Herdr detects pi on its own, and
-// the agent gets its name once it is ready for input.
-func (c Client) StartAgentThrough(ctx context.Context, name, paneID, script string, launchArgs []string, timeout time.Duration) error {
+// StartAgentThrough launches the harness in a pane through a step script
+// instead of `herdr agent start`, which can only type the bare harness name
+// (the pane's shell resolves it through its own PATH and would skip the
+// script). The harness kind is also its executable name. The wrapped command
+// is typed into the pane, Herdr detects the agent on its own, and the agent
+// gets its name once it is ready for input.
+func (c Client) StartAgentThrough(ctx context.Context, name, paneID, script, harness string, launchArgs []string, timeout time.Duration) error {
 	runner := c.runnerOrDefault()
 
-	harness := "pi"
-	if path, err := exec.LookPath("pi"); err == nil {
-		harness = path
+	executable := harness
+	if path, err := exec.LookPath(harness); err == nil {
+		executable = path
 	}
-	words := append([]string{script, harness}, launchArgs...)
+	words := append([]string{script, executable}, launchArgs...)
 	quoted := make([]string, len(words))
 	for i, word := range words {
 		quoted[i] = shellQuote(word)

@@ -257,18 +257,21 @@ type saveWorkflow struct {
 }
 
 type saveStep struct {
-	ID          string     `yaml:"id"`
-	Type        string     `yaml:"type"`
-	Harness     string     `yaml:"harness,omitempty"`
-	Model       string     `yaml:"model,omitempty"`
-	Thinking    string     `yaml:"thinking,omitempty"`
-	Prompt      string     `yaml:"prompt,omitempty"`
-	PromptFile  string     `yaml:"prompt_file,omitempty"`
-	Title       string     `yaml:"title,omitempty"`
-	Message     string     `yaml:"message,omitempty"`
-	Run         string     `yaml:"run,omitempty"`
-	MaxAttempts *int       `yaml:"max_attempts,omitempty"`
-	Steps       []saveStep `yaml:"steps,omitempty"`
+	ID      string `yaml:"id"`
+	Type    string `yaml:"type"`
+	Harness string `yaml:"harness,omitempty"`
+	// HarnessParams is a pointer so an explicit empty list, which clears
+	// the inherited params, survives a save.
+	HarnessParams *[]string  `yaml:"harness_params,omitempty"`
+	Model         string     `yaml:"model,omitempty"`
+	Thinking      string     `yaml:"thinking,omitempty"`
+	Prompt        string     `yaml:"prompt,omitempty"`
+	PromptFile    string     `yaml:"prompt_file,omitempty"`
+	Title         string     `yaml:"title,omitempty"`
+	Message       string     `yaml:"message,omitempty"`
+	Run           string     `yaml:"run,omitempty"`
+	MaxAttempts   *int       `yaml:"max_attempts,omitempty"`
+	Steps         []saveStep `yaml:"steps,omitempty"`
 }
 
 func saveSteps(steps []domain.WorkflowStep) []saveStep {
@@ -285,6 +288,10 @@ func saveSteps(steps []domain.WorkflowStep) []saveStep {
 			Title:      step.Title,
 			Message:    step.Message,
 			Run:        step.Run,
+		}
+		if step.HarnessParams != nil {
+			params := step.HarnessParams
+			item.HarnessParams = &params
 		}
 		if step.Type != domain.StepTypeParallel && step.MaxAttempts > domain.DefaultMaxStepAttempts {
 			attempts := step.MaxAttempts

@@ -235,3 +235,38 @@ assert(state.workflowEditor.serverErrors.length === 0, "duplication must clear s
 		t.Fatalf("workflow step duplicate routing JS check failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestUIWorkflowEditorKeepsHarnessParams(t *testing.T) {
+	body := uiBody(t)
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH; skipping JS execution check")
+	}
+	var fnSources []string
+	for _, fnName := range []string{"cloneWorkflowStep", "normalizeWorkflowStepForType", "buildWorkflowStepPayload"} {
+		src, err := extractJSFunction(body, fnName)
+		if err != nil {
+			t.Fatalf("extract %s: %v", fnName, err)
+		}
+		fnSources = append(fnSources, src)
+	}
+	script := strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+const loaded = cloneWorkflowStep({ id: "review", type: "agent", prompt: "Review", harness_params: ["--x", "y"] });
+const payload = buildWorkflowStepPayload(loaded);
+assert(JSON.stringify(payload.harness_params) === '["--x","y"]', "an agent step must send back its harness_params: " + JSON.stringify(payload));
+const cleared = buildWorkflowStepPayload(cloneWorkflowStep({ id: "fix", type: "agent", prompt: "Fix", harness_params: [] }));
+assert(Array.isArray(cleared.harness_params) && cleared.harness_params.length === 0, "an explicit empty list must survive");
+const inherited = buildWorkflowStepPayload(cloneWorkflowStep({ id: "check", type: "agent", prompt: "Check", harness_params: null }));
+assert(!("harness_params" in inherited), "a step without params must not send any");
+const switched = cloneWorkflowStep({ id: "test", type: "agent", prompt: "Test", harness_params: ["--x"] });
+switched.type = "command";
+normalizeWorkflowStepForType(switched, false);
+assert(switched.harness_params === null, "switching to a command step must clear harness_params");
+`
+	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("workflow harness_params JS check failed: %v\n%s", err, string(out))
+	}
+}
