@@ -60,6 +60,11 @@ type RunRecoveredEvent struct {
 	Reason string `json:"reason"`
 }
 
+// RunReconnectedEvent explains why a running run was reattached on restart.
+type RunReconnectedEvent struct {
+	Reason string `json:"reason"`
+}
+
 type RunScheduler struct {
 	repos        TaskRunRepository
 	executor     RunExecutor
@@ -178,16 +183,30 @@ func (s *RunScheduler) ProcessQueued(ctx context.Context) error {
 	}
 }
 
-// Reconcile drafts runs that were executing when the service stopped into
-// waiting_for_user. Their state is ambiguous: no executor result was recorded,
-// so finishing them automatically is never safe. Prompt replay is out of
-// scope; nothing is resubmitted here.
+// Reconcile reattaches runs that were executing when the service stopped when
+// their coordinator session was persisted, and otherwise drafts them into
+// waiting_for_user. Reattached runs are observed from the ledger, never
+// re-briefed: the executor resumes supervision of the existing session. A run
+// interrupted before any coordinator session existed is ambiguous, so it waits
+// for the user.
 func (s *RunScheduler) Reconcile(ctx context.Context) error {
 	interrupted, err := s.repos.ListTaskRunsByStatus(ctx, domain.RunRunning)
 	if err != nil {
 		return err
 	}
 	for _, run := range interrupted {
+		if run.Metadata["agent_name"] != "" {
+			reason, err := json.Marshal(RunReconnectedEvent{Reason: "restart_reattached"})
+			if err != nil {
+				return fmt.Errorf("encode run reconnected event: %w", err)
+			}
+			if err := s.saveRun(ctx, run, "run_reconnected", reason); err != nil {
+				return err
+			}
+			s.wg.Add(1)
+			go s.resumeRun(context.WithoutCancel(ctx), run)
+			continue
+		}
 		if err := run.TransitionTo(domain.RunWaitingForUser); err != nil {
 			return err
 		}
@@ -234,6 +253,27 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 		return
 	}
 
+	s.superviseRun(ctx, run, runDir)
+}
+
+// resumeRun reattaches the executor to a run that was already running when
+// the service stopped. It pins the restart's configuration snapshot and skips
+// run_started and setup_script: the run already crossed those steps.
+func (s *RunScheduler) resumeRun(ctx context.Context, run domain.TaskRun) {
+	defer s.wg.Done()
+
+	runCfg := s.configForRun(run.ID)
+	runDir, err := s.runDir(run, runCfg)
+	if err != nil {
+		s.settleRunAsFailed(ctx, run, fmt.Errorf("resolve run directory: %w", err))
+		return
+	}
+	s.superviseRun(ctx, run, runDir)
+}
+
+// superviseRun runs the executor for one active run and settles the outcome
+// the ledger does not already hold.
+func (s *RunScheduler) superviseRun(ctx context.Context, run domain.TaskRun, runDir string) {
 	outcome, execErr := s.executor.Execute(ctx, run, runDir)
 
 	// Coordinated runs settle through the socket handlers; when the executor
@@ -277,20 +317,28 @@ func (s *RunScheduler) runDir(run domain.TaskRun, projects domain.Config) (strin
 func (s *RunScheduler) settleRunAsSucceeded(ctx context.Context, run domain.TaskRun, outcome ExecutionOutcome) {
 	for position := range run.Steps {
 		step := &run.Steps[position]
-		if err := step.TransitionTo(domain.StepRunning); err != nil {
-			s.settleRunAsFailed(ctx, run, fmt.Errorf("settle step %q: %w", step.StepID, err))
-			return
-		}
-		if err := step.TransitionTo(domain.StepSucceeded); err != nil {
-			s.settleRunAsFailed(ctx, run, fmt.Errorf("settle step %q: %w", step.StepID, err))
-			return
+		// A resumed run may already have completed steps or a step in
+		// flight; settle only the steps not yet succeeded.
+		if step.Status != domain.StepSucceeded {
+			if step.Status != domain.StepRunning {
+				if err := step.TransitionTo(domain.StepRunning); err != nil {
+					s.settleRunAsFailed(ctx, run, fmt.Errorf("settle step %q: %w", step.StepID, err))
+					return
+				}
+			}
+			if err := step.TransitionTo(domain.StepSucceeded); err != nil {
+				s.settleRunAsFailed(ctx, run, fmt.Errorf("settle step %q: %w", step.StepID, err))
+				return
+			}
 		}
 
 		summary := outcomeSummary(outcome, step.StepID)
-		if summary == "" {
+		if summary == "" && step.ResultSummary == "" {
 			summary = fmt.Sprintf("finished step %s", step.StepID)
 		}
-		step.ResultSummary = summary
+		if summary != "" {
+			step.ResultSummary = summary
+		}
 		run.CurrentStep = position + 1
 	}
 

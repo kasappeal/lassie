@@ -15,7 +15,7 @@ Starts the service and the embedded web UI HTTP server on `http://0.0.0.0:8765`.
 - without `-d`: runs in the foreground of this terminal, prints `lassie ui listening on http://0.0.0.0:8765`; Ctrl+C stops it.
 - `-d`: spawns the service detached and returns once the socket and web UI listener answer, printing `lassie is up (pid <pid>, socket <socket>)` followed by `lassie ui listening on http://0.0.0.0:8765`.
 
-Refuses to start a second instance. On start, interrupted runs are reconciled (see `run_recovered` in the event history).
+Refuses to start a second instance. On start, interrupted runs are reconciled: a `running` run with a persisted coordinator session is reattached automatically (`run_reconnected`), and one interrupted before its coordinator session was persisted moves to `waiting_for_user` (`run_recovered`).
 
 ### `lassie down`
 

@@ -106,7 +106,7 @@ The last successful report settles the run as `succeeded`. Then:
 
 - **The coordinator crashes or stops early** without settling the run: Lassie starts a new one and briefs it from the event history, so it continues where the last one stopped. After `max_deaths` failures in a row, the run waits for you.
 - **The coordinator is blocked** (it asks a question in its terminal): the run moves to `waiting_for_user`. A blocked worker is reported to the coordinator by `wait-step`, and the coordinator decides what to do.
-- **The service restarts**: runs that were `running` move to `waiting_for_user` with a `run_recovered` event. Answer them (`lassie answer` or the Web UI) and the saved coordinator session continues the run.
+- **The service restarts**: runs that were `running` and have a persisted coordinator session reconnect automatically with a `run_reconnected` event. Lassie observes the live coordinator session (never resending its briefing), keeps supervising it, and the worker sessions it spawned remain reachable by their saved names. A coordinator that died or stopped early is replaced from the event history as usual. Runs interrupted before any coordinator session was persisted move to `waiting_for_user` with a `run_recovered` event; answer them (`lassie answer` or the Web UI) to continue.
 - **A request breaks the rules** (a second triage, a report for a step that never started): Lassie rejects it, and nothing changes.
 
 Anything ambiguous ends in `waiting_for_user`. Lassie never guesses.

@@ -12,6 +12,8 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Event stream** — the live feed of every run's ledger events (`GET /v1/events/stream`, Server-Sent Events), in commit order. Each event carries a **sequence number** assigned when it is stored and never reused, so a client that reconnects with the last sequence it saw gets everything it missed. Deleting a run removes its history but leaves one `run_deleted` event, so deletions reach clients too. Each event also carries its run's **source**, so a client can route it without looking the run up. It is how external tools react to runs without polling.
 
+**Reconnect** — on service start, reattaching to a `running` run's persisted coordinator session by observing it (never re-prompting it), recorded as a `run_reconnected` event. The coordinator's live worker sessions stay addressable through their persisted names. A run interrupted before a coordinator session was persisted moves to `waiting_for_user` and records `run_recovered` instead.
+
 **Executor port** — the interface between Lassie and the outside world of agent environments. One implementation per environment; today: Herdr, herdr-core, and herdr-app. Swapping environments changes this layer and nothing else.
 
 **Environment** — the tool Lassie drives agents through (Herdr, herdr-core, or herdr-app today). Selected once at service start via `defaults.executor`.

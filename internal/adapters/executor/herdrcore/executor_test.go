@@ -472,7 +472,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 	})
 
-	t.Run("reuses the persisted coordinator without a second spawn or double prompt", func(t *testing.T) {
+	t.Run("observes the persisted coordinator without prompting it again", func(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Metadata["agent_name"] = "lassie-existing"
@@ -480,7 +480,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			t.Fatalf("save run: %v", err)
 		}
 		runner := &fakeRunner{responses: []response{
-			sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
+			waitStatus("done"),
 		}}
 		runner.onCall = func(index int, args []string) {
 			if index == 0 {
@@ -492,13 +492,47 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			t.Fatalf("Execute() unexpected error: %v", err)
 		}
 		if len(runner.calls) != 1 {
-			t.Fatalf("calls = %v, want exactly one briefing send and no spawn", runner.calls)
+			t.Fatalf("calls = %v, want only one wait on the persisted coordinator", runner.calls)
 		}
-		if runner.calls[0].args[0] != "send" || runner.calls[0].args[1] != "lassie-existing" {
-			t.Errorf("call = %v, want send to persisted coordinator", runner.calls[0].args)
+		if runner.calls[0].args[0] != "wait" || runner.calls[0].args[1] != "lassie-existing" {
+			t.Errorf("call = %v, want wait on the persisted coordinator", runner.calls[0].args)
 		}
-		if !strings.Contains(runner.calls[0].args[2], "## Handoff") {
-			t.Errorf("briefing = %.300q, want handoff note on reuse", runner.calls[0].args[2])
+	})
+
+	t.Run("continues the replacement attempt sequence after a restart", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		run.Metadata["agent_name"] = "lassie-run1-a1"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "save", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save run: %v", err)
+		}
+		runner := &fakeRunner{responses: []response{
+			waitStatus("done"),
+			runResponse("lassie-run1-a2"),
+			terminalResponse("lassie-run1-a2", true),
+			sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
+		}}
+		runner.onCall = func(index int, args []string) {
+			if index == 3 {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "replacement finished")
+			}
+		}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
+		if err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		if len(outcome.Steps) != 1 || outcome.Steps[0].Summary != "replacement finished" {
+			t.Errorf("outcome = %+v, want the replacement's settled step", outcome)
+		}
+		if !containsAll(runner.calls[1].args, []string{"run", "--bg", "--name", "lassie-run1-a2"}) {
+			t.Errorf("replacement spawn = %v, want the next attempt name", runner.calls[1].args)
+		}
+		if !strings.Contains(runner.calls[3].args[2], "## Handoff") {
+			t.Errorf("replacement briefing = %.300q, want handoff note", runner.calls[3].args[2])
+		}
+		if got := mustRun(t, store, "run-1"); got.Metadata["agent_name"] != "lassie-run1-a2" {
+			t.Errorf("agent_name = %q, want lassie-run1-a2", got.Metadata["agent_name"])
 		}
 	})
 }

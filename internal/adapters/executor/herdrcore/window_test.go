@@ -290,7 +290,7 @@ func TestWindowReusedAndReplacementSessions(t *testing.T) {
 		}
 		wc := &fakeWindowClient{createSpaceID: "space-new", resolveTabID: "tab-new"}
 		runner := &fakeRunner{responses: []response{
-			sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
+			waitStatus("done"),
 		}}
 		runner.onCall = func(index int, _ []string) {
 			if index == 0 {
