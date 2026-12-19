@@ -2503,6 +2503,7 @@ assert(recoveredBodyHTML.includes("id=\"waiting-send-btn\""),
 				"loadDesktopNotifPref",
 				"saveDesktopNotifPref",
 				"updateDesktopNotifButton",
+				"updateSwimLanesButton",
 				"getEnabledSettingsItems",
 				"isSettingsMenuOpen",
 				"openSettingsMenu",
@@ -2711,6 +2712,147 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("theme toggle JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("swim lanes preference persists in localStorage and defaults to off", func(t *testing.T) {
+			const swimKeyDecl = `const SWIM_LANES_STORAGE_KEY = "lassie.swimLanes";`
+			if !strings.Contains(body, swimKeyDecl) {
+				t.Fatalf("expected %q in ui.html", swimKeyDecl)
+			}
+
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			var fnSources []string
+			for _, fnName := range []string{
+				"loadStoredSwimLanesPref",
+				"saveStoredSwimLanesPref",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := swimKeyDecl + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const storage = new Map();
+const localStorage = {
+  getItem(k) { return storage.has(k) ? storage.get(k) : null; },
+  setItem(k, v) { storage.set(k, String(v)); }
+};
+
+assert(loadStoredSwimLanesPref() === false, "unset swim lanes preference should default to off");
+assert(!storage.has("lassie.swimLanes"), "loading an unset preference should not write localStorage");
+
+saveStoredSwimLanesPref(true);
+assert(storage.get("lassie.swimLanes") === "on", "saving enabled should write 'on', got " + storage.get("lassie.swimLanes"));
+assert(loadStoredSwimLanesPref() === true, "persisted 'on' should load as true");
+
+saveStoredSwimLanesPref(false);
+assert(storage.get("lassie.swimLanes") === "off", "saving disabled should write 'off', got " + storage.get("lassie.swimLanes"));
+assert(loadStoredSwimLanesPref() === false, "persisted 'off' should load as false");
+
+storage.set("lassie.swimLanes", "on");
+assert(loadStoredSwimLanesPref() === true, "stored 'on' should load as true");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("swim lanes persistence JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("settings menu includes the swim lanes toggle, its state wiring, and click persistence", func(t *testing.T) {
+			for _, want := range []string{
+				`id="swim-lanes-btn" class="settings-item" role="menuitem" aria-pressed="false"`,
+				`title="Group board cards into per-project lanes"`,
+				`<span>Swim lanes</span>`,
+				`id="swim-lanes-text" class="settings-item-value">Off</span>`,
+				`document.getElementById("swim-lanes-btn").addEventListener("click"`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("expected %q in ui.html", want)
+				}
+			}
+
+			notifIdx := strings.Index(body, `id="desktop-notif-btn"`)
+			swimIdx := strings.Index(body, `id="swim-lanes-btn"`)
+			themeIdx := strings.Index(body, `id="theme-toggle-btn"`)
+			if notifIdx < 0 || swimIdx < 0 || themeIdx < 0 || !(notifIdx < swimIdx && swimIdx < themeIdx) {
+				t.Errorf("expected #swim-lanes-btn in #settings-dropdown after #desktop-notif-btn and before #theme-toggle-btn")
+			}
+
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+
+			var fnSources []string
+			for _, fnName := range []string{
+				"getEnabledSettingsItems",
+				"updateSwimLanesButton",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+
+			script := strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+function makeEl(id, hidden = false) {
+  const attrs = new Map();
+  return {
+    id,
+    hidden,
+    disabled: false,
+    textContent: "",
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; }
+  };
+}
+const notifBtn = makeEl("desktop-notif-btn");
+const swimBtn = makeEl("swim-lanes-btn");
+const themeBtn = makeEl("theme-toggle-btn");
+const keybindingsBtn = makeEl("keybindings-btn");
+const swimText = makeEl("swim-lanes-text");
+const elements = {
+  "desktop-notif-btn": notifBtn,
+  "swim-lanes-btn": swimBtn,
+  "theme-toggle-btn": themeBtn,
+  "keybindings-btn": keybindingsBtn,
+  "swim-lanes-text": swimText
+};
+const document = {
+  getElementById(id) { return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null; }
+};
+const state = { swimLanes: false };
+
+const ids = getEnabledSettingsItems().map(el => el.id);
+assert(JSON.stringify(ids) === JSON.stringify(["desktop-notif-btn", "swim-lanes-btn", "theme-toggle-btn", "keybindings-btn"]),
+  "expected getEnabledSettingsItems to include swim-lanes-btn after desktop-notif-btn, got " + JSON.stringify(ids));
+
+updateSwimLanesButton();
+assert(swimBtn.getAttribute("aria-pressed") === "false", "off swim lanes should set aria-pressed=false");
+assert(swimText.textContent === "Off", "off swim lanes should show Off, got " + swimText.textContent);
+
+state.swimLanes = true;
+updateSwimLanesButton();
+assert(swimBtn.getAttribute("aria-pressed") === "true", "on swim lanes should set aria-pressed=true");
+assert(swimText.textContent === "On", "on swim lanes should show On, got " + swimText.textContent);
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("swim lanes settings JS check failed: %v\n%s", err, string(out))
 			}
 		})
 
@@ -4504,6 +4646,7 @@ state.deleteTargetRunId = null;
 			var fnSources []string
 			for _, fnName := range []string{
 				"updateDesktopNotifButton",
+				"updateSwimLanesButton",
 				"getEnabledSettingsItems",
 				"isSettingsMenuOpen",
 				"openSettingsMenu",

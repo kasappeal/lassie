@@ -1384,6 +1384,16 @@ main {
           </span>
           <span id="desktop-notif-text" class="settings-item-value">Enable Alerts</span>
         </button>
+        <button type="button" id="swim-lanes-btn" class="settings-item" role="menuitem" aria-pressed="false" title="Group board cards into per-project lanes">
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="6" rx="1"/>
+              <rect x="3" y="14" width="18" height="6" rx="1"/>
+            </svg>
+            <span>Swim lanes</span>
+          </span>
+          <span id="swim-lanes-text" class="settings-item-value">Off</span>
+        </button>
         <button type="button" id="theme-toggle-btn" class="settings-item" role="menuitem" aria-label="Switch to light theme" title="Switch to light theme">
           <span class="settings-item-label">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1593,6 +1603,7 @@ main {
   ];
 
   const PROJECT_FILTER_STORAGE_KEY = "lassie.projectFilter";
+  const SWIM_LANES_STORAGE_KEY = "lassie.swimLanes";
   const THEME_STORAGE_KEY = "lassie.theme";
 
   function loadStoredTheme() {
@@ -1641,7 +1652,7 @@ main {
 
   function getEnabledSettingsItems() {
     const items = [];
-    for (const id of ["desktop-notif-btn", "theme-toggle-btn", "keybindings-btn"]) {
+    for (const id of ["desktop-notif-btn", "swim-lanes-btn", "theme-toggle-btn", "keybindings-btn"]) {
       const el = document.getElementById(id);
       if (el && !el.hidden && !el.disabled) {
         items.push(el);
@@ -1660,6 +1671,7 @@ main {
     const dropdown = document.getElementById("settings-dropdown");
     if (!btn || !dropdown) return;
     updateDesktopNotifButton();
+    updateSwimLanesButton();
     dropdown.hidden = false;
     btn.setAttribute("aria-expanded", "true");
     const items = getEnabledSettingsItems();
@@ -1746,6 +1758,20 @@ main {
     } catch (_) {}
   }
 
+  function loadStoredSwimLanesPref() {
+    try {
+      return localStorage.getItem(SWIM_LANES_STORAGE_KEY) === "on";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function saveStoredSwimLanesPref(enabled) {
+    try {
+      localStorage.setItem(SWIM_LANES_STORAGE_KEY, enabled ? "on" : "off");
+    } catch (_) {}
+  }
+
   const state = {
     runs: [],
     projects: [],
@@ -1756,6 +1782,7 @@ main {
     hasLoadedRuns: false,
     theme: loadStoredTheme(),
     desktopNotifEnabled: loadDesktopNotifPref(),
+    swimLanes: loadStoredSwimLanesPref(),
     selectedRunId: null,
     focusedRunId: null,
     cancelTargetRunId: null,
@@ -2334,6 +2361,17 @@ main {
         btn.classList.remove("active");
         btn.title = "Desktop notifications muted (click to enable)";
       }
+    }
+  }
+
+  function updateSwimLanesButton() {
+    const btn = document.getElementById("swim-lanes-btn");
+    const textEl = document.getElementById("swim-lanes-text");
+    if (btn) {
+      btn.setAttribute("aria-pressed", state.swimLanes ? "true" : "false");
+    }
+    if (textEl) {
+      textEl.textContent = state.swimLanes ? "On" : "Off";
     }
   }
 
@@ -3481,6 +3519,13 @@ main {
 
   document.getElementById("theme-toggle-btn").addEventListener("click", () => {
     toggleTheme();
+  });
+
+  document.getElementById("swim-lanes-btn").addEventListener("click", () => {
+    state.swimLanes = !state.swimLanes;
+    saveStoredSwimLanesPref(state.swimLanes);
+    state.lastBoardSig = "";
+    renderAll();
   });
 
   const drawerEl = document.getElementById("drawer");
