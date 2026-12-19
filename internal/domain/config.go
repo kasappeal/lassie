@@ -18,12 +18,14 @@ const (
 // Supported executors. "fake" runs the deterministic fake executor; "herdr"
 // drives real pi sessions through the Herdr CLI; "herdr-core" drives real pi
 // sessions through the herdr-core `hc` CLI; "herdr-app" adds Herdr Desktop
-// spaces and tabs on top of herdr-core.
+// spaces and tabs on top of herdr-core; "orca" drives terminal sessions through
+// the Orca CLI.
 const (
 	ExecutorFake      = "fake"
 	ExecutorHerdr     = "herdr"
 	ExecutorHerdrcore = "herdr-core"
 	ExecutorHerdrapp  = "herdr-app"
+	ExecutorOrca      = "orca"
 )
 
 type Config struct {
@@ -136,10 +138,11 @@ func (c Config) coordinatorThinking(thinking string) string {
 
 // checkExecutorHarness rejects harnesses the configured executor cannot
 // run. herdr-core and herdr-app launch pi only: they read agent status from
-// pi's own terminal reports.
+// pi's own terminal reports. orca launches pi only: no other harness has
+// been checked against it.
 func (c Config) checkExecutorHarness(where, harness string) error {
 	switch c.Defaults.Executor {
-	case ExecutorHerdrcore, ExecutorHerdrapp:
+	case ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca:
 		if harness != DefaultHarness {
 			return fmt.Errorf("%s: executor %s only runs the pi harness, got %q", where, c.Defaults.Executor, harness)
 		}
@@ -161,9 +164,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("default executor is required")
 	}
 	switch c.Defaults.Executor {
-	case ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp:
+	case ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca:
 	default:
-		return fmt.Errorf("default executor must be %q, %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, c.Defaults.Executor)
+		return fmt.Errorf("default executor must be %q, %q, %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca, c.Defaults.Executor)
 	}
 	if err := ValidateHarness(c.Defaults.Harness, c.Defaults.Thinking); err != nil {
 		return fmt.Errorf("defaults: %w", err)

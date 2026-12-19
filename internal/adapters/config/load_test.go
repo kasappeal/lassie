@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kasappeal/lassie/internal/domain"
@@ -511,6 +512,7 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{name: "claude defaults with a pi-only thinking level", content: "version: 1\ndefaults:\n  harness: claude\n  thinking: minimal\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "claude coordinator inherits a pi-only defaults.thinking", content: "version: 1\ndefaults:\n  thinking: off\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "claude workers under herdr-core", content: "version: 1\ndefaults:\n  executor: herdr-core\n  harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "claude workers under orca", content: "version: 1\ndefaults:\n  executor: orca\n  harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "claude coordinator under herdr-app", content: "version: 1\ndefaults:\n  executor: herdr-app\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "unknown executor", content: "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  lassie:\n    path: /lassie\n"},
 	}
@@ -547,7 +549,7 @@ projects:
 }
 
 func TestLoadAcceptsConfiguredExecutors(t *testing.T) {
-	for _, executor := range []string{domain.ExecutorFake, domain.ExecutorHerdr, domain.ExecutorHerdrcore} {
+	for _, executor := range []string{domain.ExecutorFake, domain.ExecutorHerdr, domain.ExecutorHerdrcore, domain.ExecutorOrca} {
 		path := writeConfig(t, fmt.Sprintf("version: 1\ndefaults:\n  executor: %s\nprojects:\n  lassie:\n    path: /lassie\n", executor))
 
 		config, err := Load(path)
@@ -556,6 +558,19 @@ func TestLoadAcceptsConfiguredExecutors(t *testing.T) {
 		}
 		if config.Defaults.Executor != executor {
 			t.Errorf("executor = %q, want %q", config.Defaults.Executor, executor)
+		}
+	}
+}
+
+func TestLoadRejectsUnknownExecutorNamingAllExecutors(t *testing.T) {
+	path := writeConfig(t, "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  lassie:\n    path: /lassie\n")
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("Load() error = nil, want the unknown-executor rejection")
+	}
+	for _, name := range []string{"fake", "herdr", "orca"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error = %q, want it to name %q", err, name)
 		}
 	}
 }

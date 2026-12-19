@@ -206,7 +206,7 @@ With `harness_params: ["--foo"]` on that step, the launch ends with `--thinking 
 
 ### Claude
 
-[Claude Code](https://docs.claude.com/en/docs/claude-code) is Anthropic's terminal coding agent (`harness: claude`). It runs under the `herdr` executor only; `herdr-core` and `herdr-app` run pi alone.
+[Claude Code](https://docs.claude.com/en/docs/claude-code) is Anthropic's terminal coding agent (`harness: claude`). It runs under the `herdr` executor only; `herdr-core`, `herdr-app`, and `orca` run pi alone.
 
 | Setting | claude flag | Values |
 | --- | --- | --- |

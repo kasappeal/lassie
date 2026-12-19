@@ -14,9 +14,9 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Reconnect** — on service start, reattaching to a `running` run's persisted coordinator session by observing it (never re-prompting it), recorded as a `run_reconnected` event. The coordinator's live worker sessions stay addressable through their persisted names. A run interrupted before a coordinator session was persisted moves to `waiting_for_user` and records `run_recovered` instead.
 
-**Executor port** — the interface between Lassie and the outside world of agent environments. One implementation per environment; today: Herdr, herdr-core, and herdr-app. Swapping environments changes this layer and nothing else.
+**Executor port** — the interface between Lassie and the outside world of agent environments. One implementation per environment; today: Herdr, herdr-core, herdr-app, and Orca. Swapping environments changes this layer and nothing else.
 
-**Environment** — the tool Lassie drives agents through (Herdr, herdr-core, or herdr-app today). Selected once at service start via `defaults.executor`.
+**Environment** — the tool Lassie drives agents through (Herdr, herdr-core, herdr-app, or Orca today). Selected once at service start via `defaults.executor`.
 
 **Harness** — the agent itself: `pi` (the default) or `claude`. The workflow schema records which harness a step wants; a **launch adapter** per harness translates settings like model and thinking level into that harness's own launch flags.
 
@@ -70,7 +70,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Handoff** — what happens when a coordinator dies or stops early: a fresh coordinator is spawned and briefed from the event history ("your predecessor ended; continue where it says"). After `max_deaths` consecutive failures the run waits for the user.
 
-**Takeover** — `lassie attach --takeover` moving a run's session out of Herdr's window into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running.
+**Takeover** — `lassie attach --takeover` moving a Herdr-run session out of Herdr's window into the calling terminal. Herdr keeps tracking the session, so supervision and replacement are unaffected; detaching leaves the run running. Herdr-only: Orca runs have no attachable session.
 
 **User message** — a message the user sends to a run's persisted coordinator session (`lassie message`, `POST /v1/runs/{id}/message`), for a `running` run and for a settled one (`succeeded`, `failed`, `cancelled`). Prompt delivery only: the run state does not change and a `user_messaged` event is recorded. The settled framing tells the coordinator to answer questions about the finished run from what it already knows, without editing the settled worktree — a request for new work is handled by the coordinator itself, which submits a new run (`lassie run`) and tells the user it is queued. Distinct from an *answer*, which resumes a `waiting_for_user` run.
 
@@ -84,9 +84,11 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Root pane** — under the `herdr` executor, the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator`. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead. `herdr-core` and `herdr-app` have no root pane: every session is its own named `hc` terminal, and `herdr-app` gives each one its own named tab in the run's space.
 
-**Session** — one agent instance (a harness process, pi or claude, in a Herdr pane under `herdr`; a pi program in a named terminal under `herdr-core` and `herdr-app`, shown in a named tab under `herdr-app`), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable. The executor clears a session's name when the agent exits, is released, or is replaced; a *gone session* can never be prompted again, so answers and messages to it fail with a named `agent session no longer exists` error instead of raw executor output, and the run must be cancelled and resubmitted rather than retried.
+**Orca workspace** — under the `orca` executor, each run directory is registered as an Orca folder workspace (`orca repo add --kind folder`) and addressed by `path:` — for worktree runs through a symlink `<data dir>/orca/🐶-<slug>` to the run directory, so Orca's project name is readable (the link is removed when the run is deleted). Its display name is `🐶 <title>`, set at creation and refined on rename (`orca worktree set --display-name`); deleting the run closes its terminals and hides the workspace while the directory stays with Lassie. Terminals are short: `coordinator` for the coordinator, `<step>` for step workers and command steps. Orca terminal handles are the session identity, and Orca sessions are not attachable (open the workspace in Orca instead).
 
-**Attach** — connecting your terminal to a session (`lassie attach`). Under the `herdr` executor, optionally with takeover (moving it out of Herdr's window); under `herdr-core` and `herdr-app`, attach the named terminal directly with `hc attach`.
+**Session** — one agent instance (a harness process, pi or claude, in a Herdr pane under `herdr`; a pi program in a named terminal under `herdr-core` and `herdr-app`, shown in a named tab under `herdr-app`), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable (and only under `herdr`; under `orca` the terminal handle is the session identity and sessions are not attachable). The executor clears a session's name when the agent exits, is released, or is replaced; a *gone session* can never be prompted again, so answers and messages to it fail with a named `agent session no longer exists` error instead of raw executor output, and the run must be cancelled and resubmitted rather than retried.
+
+**Attach** — connecting your terminal to a session (`lassie attach`). Under the `herdr` executor, optionally with takeover (moving it out of Herdr's window); under `herdr-core` and `herdr-app`, attach the named terminal directly with `hc attach`; rejected with a clear error under `orca`.
 
 ## Rules and records
 
@@ -98,10 +100,10 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **`waiting_for_user`** — the designed holding state for anything ambiguous: a blocked agent, a dead coordinator past its budget. Never a guess.
 
-**Door** — where a wait came from, tagged in the `run_needs_user` event: `manager` (the coordinator asked), `agent` (the environment reported blocked), or `max_retries` (a step rewind reached the target step's `max_attempts` circuit breaker).
+**Door** — where a wait came from, tagged in the `run_needs_user` event: `manager` (the coordinator asked), `agent` (the environment reported blocked; Herdr only, since Orca never reports blocked), or `max_retries` (a step rewind reached the target step's `max_attempts` circuit breaker).
 
 **`max_deaths`** — how many consecutively dead coordinators a run tolerates before waiting for the user. Coordinator-level setting, inheriting from the defaults.
 
-**`close_tabs`** — under the `herdr` and `herdr-app` executors, whether a step's execution tab is closed automatically once the step succeeds (defaults to `true`). Coordinator-level setting, inheriting from `defaults.coordinator`. Cleanup is best-effort: the coordinator's own tab and any failed or waiting step tabs stay open for inspection. Under `herdr-app`, a step tab is closed only when its id was resolved and persisted as `pane_id.<step>`, and a command step's tab closes on exit code `0`. Under `herdr-core` it has no effect: finished terminals stay open for inspection.
+**`close_tabs`** — under the `herdr`, `herdr-app`, and `orca` executors, whether a step's execution tab is closed automatically once the step succeeds (defaults to `true`). Coordinator-level setting, inheriting from `defaults.coordinator`. Cleanup is best-effort: the coordinator's own tab and any failed or waiting step tabs stay open for inspection. Under `herdr-app`, a step tab is closed only when its id was resolved and persisted as `pane_id.<step>`, and a command step's tab closes on exit code `0`. Under `orca` it closes the step's terminal. Under `herdr-core` it has no effect: finished terminals stay open for inspection.
 
 **Allowlist** — the workflows a project's coordinator may triage among (`projects.<name>.workflows`). Preselected `-w` runs may use any registered workflow, with a warning when outside the list. Projects whose allowlist contains a workflow are its **allowing projects**.
