@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kasappeal/lassie/internal/domain"
@@ -482,6 +483,19 @@ func TestLoadAcceptsConfiguredExecutors(t *testing.T) {
 		}
 		if config.Defaults.Executor != executor {
 			t.Errorf("executor = %q, want %q", config.Defaults.Executor, executor)
+		}
+	}
+}
+
+func TestLoadRejectsUnknownExecutorNamingAllExecutors(t *testing.T) {
+	path := writeConfig(t, "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  lassie:\n    path: /lassie\n")
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("Load() error = nil, want the unknown-executor rejection")
+	}
+	for _, name := range []string{"fake", "herdr", "orca"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error = %q, want it to name %q", err, name)
 		}
 	}
 }
