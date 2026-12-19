@@ -93,7 +93,7 @@ Stops a `queued`, `running`, or `waiting_for_user` run. The state change and a `
 
 ### `lassie delete <run-id>`
 
-Removes a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and execution container — its Herdr workspace under `herdr`, its Herdr Desktop space under `herdr-app`, or under `orca` its terminals are closed and the workspace is hidden while the directory stays with Lassie (`herdr-core` has none) — after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so event stream clients learn about the deletion. Active runs (`queued`, `running`, `waiting_for_user`) are rejected with a conflict — cancel or settle them first.
+Removes a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and execution container — its Herdr workspace under `herdr`, its Herdr Desktop space under `herdr-app`, or under `orca` its worktree's terminals are closed (`herdr-core` has none) — after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so event stream clients learn about the deletion. Active runs (`queued`, `running`, `waiting_for_user`) are rejected with a conflict — cancel or settle them first.
 
 ## Catalog
 

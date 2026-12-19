@@ -1,5 +1,5 @@
 // Package orca drives coding agents through the Orca CLI. It owns only the
-// Orca conversation: folder workspaces, terminals, typed launch commands,
+// Orca conversation: project repos, run worktrees, terminals, typed launch commands,
 // messages, and terminal output. Orchestration of runs stays in the
 // application layer.
 package orca
@@ -68,31 +68,34 @@ func (r *execRunner) Output(ctx context.Context, args ...string) (string, error)
 	return string(bytes.TrimSpace(output)), nil
 }
 
-// resolveBinary finds Orca's CLI on PATH: on Linux orca-ide is preferred
-// because GNOME's screen reader already owns /usr/bin/orca there; elsewhere
-// orca comes first and orca-ide is the fallback.
+// resolveBinary finds Orca's CLI on PATH: on Linux only orca-ide, because
+// "orca" there is GNOME's screen reader; elsewhere orca comes first and
+// orca-ide is the fallback.
 func resolveBinary(lookPath func(name string) (string, error)) (string, error) {
 	names := []string{"orca", "orca-ide"}
 	if runtime.GOOS == "linux" {
-		names = []string{"orca-ide", "orca"}
+		names = []string{"orca-ide"}
 	}
 	for _, name := range names {
 		if path, err := lookPath(name); err == nil && path != "" {
 			return path, nil
 		}
 	}
-	return "", fmt.Errorf("orca CLI not found: neither \"orca\" nor \"orca-ide\" is on PATH")
+	return "", fmt.Errorf("orca CLI not found: %s not on PATH", strings.Join(names, ", "))
 }
 
 type Client struct {
 	runner CommandRunner
 }
 
-// Workspace is an Orca folder workspace and its repo id. Terminals address it
-// through the path: selector, so no pane or tab ids are needed.
+// Workspace is an Orca worktree or folder workspace and its repo id.
+// Terminals address it through the path: selector, so no pane or tab ids are
+// needed. AutoNamed reports that Orca still names it automatically (after its
+// branch), so no display name was ever set.
 type Workspace struct {
-	ID     string
-	RepoID string
+	ID        string
+	RepoID    string
+	AutoNamed bool
 }
 
 // NewClient returns a Client backed by the Orca binary. Tests pass a custom
@@ -111,43 +114,11 @@ func (c Client) runnerOrDefault() CommandRunner {
 	return c.runner
 }
 
-// FindOrCreateWorkspace returns the folder workspace registered for path and
-// whether it had to be created. A missing workspace is registered with
-// repo add --kind folder; an add error re-shows, which covers a path that was
-// registered concurrently.
-func (c Client) FindOrCreateWorkspace(ctx context.Context, path string) (Workspace, bool, error) {
-	runner := c.runnerOrDefault()
-
-	workspace, err := c.showWorkspace(ctx, runner, path)
-	if err == nil {
-		return workspace, false, nil
-	}
-
-	output, addErr := runner.Output(ctx, "repo", "add", "--path", path, "--kind", "folder", "--json")
-	if addErr == nil {
-		data, decodeErr := decodeResult[workspaceData](output)
-		if decodeErr != nil {
-			return Workspace{}, false, fmt.Errorf("parse repo add response: %w", decodeErr)
-		}
-		workspace := data.workspace()
-		if workspace.ID == "" && workspace.RepoID != "" {
-			workspace.ID = workspace.RepoID + "::" + path
-		}
-		if workspace.ID == "" {
-			return Workspace{}, false, fmt.Errorf("repo add response has no workspace id")
-		}
-		return workspace, true, nil
-	}
-
-	workspace, showErr := c.showWorkspace(ctx, runner, path)
-	if showErr == nil {
-		return workspace, false, nil
-	}
-	return Workspace{}, false, fmt.Errorf("register workspace %q: %w", path, addErr)
-}
-
-func (c Client) showWorkspace(ctx context.Context, runner CommandRunner, path string) (Workspace, error) {
-	output, err := runner.Output(ctx, "worktree", "show", "--worktree", "path:"+path, "--json")
+// ShowWorkspace returns the Orca workspace at path: a worktree of a
+// registered repo (an external one included) or a folder workspace. It fails
+// when no registered repo knows the path.
+func (c Client) ShowWorkspace(ctx context.Context, path string) (Workspace, error) {
+	output, err := c.runnerOrDefault().Output(ctx, "worktree", "show", "--worktree", "path:"+path, "--json")
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -162,7 +133,41 @@ func (c Client) showWorkspace(ctx context.Context, runner CommandRunner, path st
 	return workspace, nil
 }
 
-// SetWorkspaceName sets the display name of the folder workspace at path.
+// AddRepo registers the project at path as an Orca repo and returns its id.
+// Orca answers with the existing repo when the path is already registered. A
+// path that is not a Git repository is registered as a folder instead.
+func (c Client) AddRepo(ctx context.Context, path string) (string, error) {
+	runner := c.runnerOrDefault()
+	output, err := runner.Output(ctx, "repo", "add", "--path", path, "--json")
+	if err != nil {
+		var folderErr error
+		output, folderErr = runner.Output(ctx, "repo", "add", "--path", path, "--kind", "folder", "--json")
+		if folderErr != nil {
+			return "", fmt.Errorf("register repo %q: %w", path, err)
+		}
+	}
+	data, err := decodeResult[workspaceData](output)
+	if err != nil {
+		return "", fmt.Errorf("parse repo add response: %w", err)
+	}
+	repoID := data.workspace().RepoID
+	if repoID == "" {
+		return "", fmt.Errorf("repo add response has no repo id")
+	}
+	return repoID, nil
+}
+
+// ShowExternalWorktrees makes Orca list the repo's worktrees that Orca did
+// not create, so Lassie's run worktrees appear under their project.
+func (c Client) ShowExternalWorktrees(ctx context.Context, repoID string) error {
+	if _, err := c.runnerOrDefault().Output(ctx, "repo", "set", "--repo", "id:"+repoID,
+		"--external-worktree-visibility", "show", "--json"); err != nil {
+		return fmt.Errorf("show external worktrees of repo %q: %w", repoID, err)
+	}
+	return nil
+}
+
+// SetWorkspaceName sets the display name of the Orca workspace at path.
 func (c Client) SetWorkspaceName(ctx context.Context, path, name string) error {
 	if _, err := c.runnerOrDefault().Output(ctx, "worktree", "set",
 		"--worktree", "path:"+path, "--display-name", name, "--json"); err != nil {
@@ -171,7 +176,7 @@ func (c Client) SetWorkspaceName(ctx context.Context, path, name string) error {
 	return nil
 }
 
-// CreateTerminal opens a terminal in the folder workspace at worktreePath
+// CreateTerminal opens a terminal in the Orca workspace at worktreePath
 // and returns its handle.
 func (c Client) CreateTerminal(ctx context.Context, worktreePath, title string) (string, error) {
 	output, err := c.runnerOrDefault().Output(ctx, "terminal", "create",
@@ -324,18 +329,6 @@ func (c Client) SetPaneTitle(ctx context.Context, handle, title string) error {
 	return nil
 }
 
-// HideRepo hides a repo/workspace from Orca's sidebar; the repo keeps working.
-func (c Client) HideRepo(ctx context.Context, repoID string) error {
-	if repoID == "" {
-		return nil
-	}
-	if _, err := c.runnerOrDefault().Output(ctx, "repo", "hide",
-		"--repo", "id:"+repoID, "--json"); err != nil {
-		return fmt.Errorf("hide repo %q: %w", repoID, err)
-	}
-	return nil
-}
-
 type envelope struct {
 	OK     *bool           `json:"ok"`
 	Result json.RawMessage `json:"result"`
@@ -364,12 +357,13 @@ type idNode struct {
 }
 
 type workspaceNode struct {
-	ID          string  `json:"id"`
-	WorktreeID  string  `json:"worktreeId"`
-	WorkspaceID string  `json:"workspaceId"`
-	RepoID      string  `json:"repoId"`
-	Repo        *idNode `json:"repo"`
-	Path        string  `json:"path"`
+	ID              string  `json:"id"`
+	WorktreeID      string  `json:"worktreeId"`
+	WorkspaceID     string  `json:"workspaceId"`
+	RepoID          string  `json:"repoId"`
+	Repo            *idNode `json:"repo"`
+	Path            string  `json:"path"`
+	DisplayNameMode string  `json:"displayNameMode"`
 }
 
 func firstNonEmpty(values ...string) string {
@@ -389,11 +383,12 @@ type workspaceData struct {
 }
 
 func (d workspaceData) workspace() Workspace {
-	var id, repoID string
+	var id, repoID, nameMode string
 	for _, node := range []*workspaceNode{d.Worktree, d.Workspace} {
 		if node == nil {
 			continue
 		}
+		nameMode = firstNonEmpty(nameMode, node.DisplayNameMode)
 		id = firstNonEmpty(id, node.ID, node.WorktreeID, node.WorkspaceID)
 		repoID = firstNonEmpty(repoID, node.RepoID)
 		if node.Repo != nil {
@@ -411,7 +406,7 @@ func (d workspaceData) workspace() Workspace {
 	if repoID == "" && strings.Contains(id, "::") {
 		repoID = strings.SplitN(id, "::", 2)[0]
 	}
-	return Workspace{ID: id, RepoID: repoID}
+	return Workspace{ID: id, RepoID: repoID, AutoNamed: nameMode == "automatic"}
 }
 
 type terminalPayload struct {

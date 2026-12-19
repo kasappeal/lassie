@@ -142,8 +142,8 @@ const waitChunk = 60 * time.Second
 
 var exitSentinel = regexp.MustCompile(`LASSIE-EXIT:(\d+)`)
 
-// RunStepCommand runs one command step in a fresh terminal: the folder
-// workspace and terminal are created, the (templated) command is typed with
+// RunStepCommand runs one command step in a fresh terminal: the Orca
+// workspace is resolved and a terminal created, the (templated) command is typed with
 // the exit sentinel, and the chunked wait reads the stream until the sentinel
 // appears.
 func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, definition domain.WorkflowStep) (int, string, error) {
@@ -157,10 +157,10 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	if err != nil {
 		return 0, "", err
 	}
-	if _, _, err := e.runWorkspace(ctx, run, runDir); err != nil {
+	if _, err := e.runWorkspace(ctx, run, runDir); err != nil {
 		return 0, "", err
 	}
-	handle, err := e.client.CreateTerminal(ctx, e.orcaDir(run, runDir, true), definition.ID)
+	handle, err := e.client.CreateTerminal(ctx, runDir, definition.ID)
 	if err != nil {
 		return 0, "", fmt.Errorf("create command terminal for step %q: %w", definition.ID, err)
 	}
@@ -610,35 +610,49 @@ func (e Executor) waitForSettle(ctx context.Context, handle string) (string, err
 }
 
 // ensureCoordinatorTerminal creates the coordinator terminal in the run's
-// Orca folder workspace.
+// Orca workspace.
 func (e Executor) ensureCoordinatorTerminal(ctx context.Context, run domain.TaskRun, runDir string) (Workspace, string, error) {
-	workspace, _, err := e.runWorkspace(ctx, run, runDir)
+	workspace, err := e.runWorkspace(ctx, run, runDir)
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
 	}
-	handle, err := e.client.CreateTerminal(ctx, e.orcaDir(run, runDir, true), "coordinator")
+	handle, err := e.client.CreateTerminal(ctx, runDir, "coordinator")
 	if err != nil {
 		return Workspace{}, "", fmt.Errorf("create coordinator terminal for run %q: %w", run.ID, err)
 	}
 	return workspace, handle, nil
 }
 
-// runWorkspace resolves the run's Orca folder workspace at the run directory.
-func (e Executor) runWorkspace(ctx context.Context, run domain.TaskRun, runDir string) (Workspace, bool, error) {
+// runWorkspace resolves the run's Orca workspace. The project is one Orca
+// repo, registered on first use; a run's worktree is an external worktree of
+// that repo, and a run without a worktree uses the project checkout itself.
+// A run worktree Orca still names automatically is fresh: the repo is made
+// to list external worktrees and the worktree gets the run's display name.
+func (e Executor) runWorkspace(ctx context.Context, run domain.TaskRun, runDir string) (Workspace, error) {
 	if runDir == "" {
 		runDir = e.stepRunDir(run)
 	}
-	workspaceDir := e.orcaDir(run, runDir, true)
-	workspace, created, err := e.client.FindOrCreateWorkspace(ctx, workspaceDir)
+	workspace, err := e.client.ShowWorkspace(ctx, runDir)
 	if err != nil {
-		return Workspace{}, false, fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
+		project, ok := e.configForRun(run.ID).Projects[run.Project]
+		if !ok {
+			return Workspace{}, fmt.Errorf("%w: %q", app.ErrProjectNotFound, run.Project)
+		}
+		if _, err := e.client.AddRepo(ctx, project.Path); err != nil {
+			return Workspace{}, fmt.Errorf("register project %q in Orca: %w", run.Project, err)
+		}
+		workspace, err = e.client.ShowWorkspace(ctx, runDir)
+		if err != nil {
+			return Workspace{}, fmt.Errorf("show the Orca workspace at %q: %w", runDir, err)
+		}
 	}
-	if created {
-		// Best-effort: an unnamed workspace still works, it just shows the
-		// run directory name.
-		_ = e.client.SetWorkspaceName(ctx, workspaceDir, runWorkspaceLabel(run))
+	if run.BaseCommit != "" && workspace.AutoNamed {
+		// Best-effort: a hidden or unnamed worktree still works, it is just
+		// harder to find in Orca.
+		_ = e.client.ShowExternalWorktrees(ctx, workspace.RepoID)
+		_ = e.client.SetWorkspaceName(ctx, runDir, runWorkspaceLabel(run))
 	}
-	return workspace, created, nil
+	return workspace, nil
 }
 
 // runTitle resolves the human-readable title of a run: the explicit or
@@ -660,34 +674,28 @@ func runWorkspaceLabel(run domain.TaskRun) string {
 	return "🐶 " + runTitle(run)
 }
 
-// RenameRunWorkspace sets the Orca display name of the run's workspace to the
-// refined title. Orca's project name in the sidebar is the directory name and
-// cannot be changed; only the workspace display name is.
+// RenameRunWorkspace sets the Orca display name of the run's worktree to the
+// refined title. A run without a worktree has no workspace of its own: the
+// project checkout keeps its name.
 func (e Executor) RenameRunWorkspace(ctx context.Context, run domain.TaskRun) error {
-	return e.client.SetWorkspaceName(ctx, e.orcaDir(run, e.stepRunDir(run), false), runWorkspaceLabel(run))
-}
-
-// CloseRunWorkspace closes the run's terminals and hides its Orca folder
-// workspace when a settled run is deleted. The folder and its record stay,
-// because worktree rm on a Lassie-owned directory would fight the git
-// adapter; best-effort because runs may lack metadata or already be hidden.
-func (e Executor) CloseRunWorkspace(ctx context.Context, run domain.TaskRun) error {
-	workspaceID := run.Metadata["workspace_id"]
-	if workspaceID == "" {
+	if run.BaseCommit == "" {
 		return nil
 	}
-	runDir := e.stepRunDir(run)
-	var closeErr error
-	if runDir != "" {
-		if err := e.client.CloseWorktreeTerminals(ctx, e.orcaDir(run, runDir, false)); err != nil && !isTerminalGone(err) {
-			closeErr = err
-		}
+	return e.client.SetWorkspaceName(ctx, e.stepRunDir(run), runWorkspaceLabel(run))
+}
+
+// CloseRunWorkspace closes the terminals of a deleted run's worktree. The
+// worktree itself is removed by Lassie's git adapter, and Orca drops it from
+// the project when it is gone. A run without a worktree shares the project
+// checkout, whose terminals are not the run's to close.
+func (e Executor) CloseRunWorkspace(ctx context.Context, run domain.TaskRun) error {
+	if run.Metadata["workspace_id"] == "" || run.BaseCommit == "" {
+		return nil
 	}
-	if repoID := run.Metadata["orca_repo_id"]; repoID != "" {
-		_ = e.client.HideRepo(ctx, repoID)
+	if err := e.client.CloseWorktreeTerminals(ctx, e.stepRunDir(run)); err != nil && !isTerminalGone(err) {
+		return err
 	}
-	e.removeOrcaLink(run, runDir)
-	return closeErr
+	return nil
 }
 
 // coordinatorEnv is the environment every coordinator session needs.
@@ -916,7 +924,7 @@ func outcomeFromRun(run domain.TaskRun) app.ExecutionOutcome {
 	return outcome
 }
 
-// StartStepAgent spawns the worker terminal for one step: folder workspace,
+// StartStepAgent spawns the worker terminal for one step: Orca workspace,
 // terminal, typed pi launch command, readiness wait, pane title. The terminal
 // handle is the session identity for every port.
 func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (app.StepSession, error) {
@@ -937,11 +945,11 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 	if err != nil {
 		return app.StepSession{}, err
 	}
-	workspace, _, err := e.runWorkspace(ctx, run, runDir)
+	workspace, err := e.runWorkspace(ctx, run, runDir)
 	if err != nil {
 		return app.StepSession{}, err
 	}
-	handle, err := e.client.CreateTerminal(ctx, e.orcaDir(run, runDir, true), stepID)
+	handle, err := e.client.CreateTerminal(ctx, runDir, stepID)
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("create terminal of step %q: %w", stepID, err)
 	}
