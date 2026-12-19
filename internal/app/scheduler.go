@@ -283,6 +283,12 @@ func (s *RunScheduler) superviseRun(ctx context.Context, run domain.TaskRun, run
 	if err == nil && current.Status != domain.RunRunning {
 		return
 	}
+	// The coordinator may have selected a workflow, started steps, or replaced
+	// its session during execution; settle the ledger's run so that progress
+	// is kept instead of the copy taken before execution.
+	if err == nil {
+		run = current
+	}
 	if execErr != nil {
 		s.settleRunAsFailed(ctx, run, execErr)
 		return
