@@ -12,7 +12,7 @@ Everything derives from the XDG directories — redirect them and you get a comp
 | Workflow definitions | `$XDG_CONFIG_HOME/lassie/workflows/<name>.yaml` |
 | Coordinator prompts | `$XDG_CONFIG_HOME/lassie/` (referenced by relative `prompt_file`) |
 | Database (runs, events) | `$XDG_DATA_HOME/lassie/lassie.db` |
-| Run artifacts (results) | `$XDG_DATA_HOME/lassie/artifacts/<run-id>/` |
+| Run step results | `$XDG_DATA_HOME/lassie/artifacts/<run-id>/` |
 | Run worktrees | `$XDG_DATA_HOME/lassie/worktrees/<run-id>/` |
 | Service log | `$XDG_DATA_HOME/lassie/lassie.log` |
 | Socket / pid file | `$XDG_RUNTIME_DIR/lassie/lassie.sock`, `lassie.pid` |

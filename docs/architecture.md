@@ -75,7 +75,7 @@ lassie run "task"
                                              model and thinking in a fresh worktree
                                              workspace, `<step>` tab, session persisted, briefing delivered)
                               → wait-step   (long-poll until the worker settles)
-                              → report-step (validated, artifact written, state advances
+                              → report-step (validated, step result written, state advances
                                              and the step tab is closed when close_tabs is enabled,
                                              or rewinds to an earlier step up to max_attempts)
        supervisor             → reloads the run after each coordinator turn; the
@@ -96,7 +96,7 @@ Failure paths: a dead coordinator is replaced (handoff from the event log) up to
 | How a worker is briefed | coordinator (LLM) | briefing quality is most of the work |
 | Whether work is done | coordinator (LLM), verified against the diff | trust is earned by verification |
 | What "done" means | the workflow author (step intents) | intent belongs to the plan |
-| Outcome records | Lassie (server-side artifacts) | agents never need write privileges |
+| Outcome records | Lassie (server-side step results) | agents never need write privileges |
 
 ## Prompt sources
 

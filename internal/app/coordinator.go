@@ -513,7 +513,7 @@ func (s *CoordinatorService) commandDefinition(run domain.TaskRun, stepID string
 	return nil
 }
 
-// settleCommand lands a finished command step in the ledger: artifact first,
+// settleCommand lands a finished command step in the ledger: step result first,
 // then the step transition and the event. It works on a fresh copy of the
 // run, since siblings may have settled while the command ran; a run or step
 // that moved on meanwhile (for example a cancelled run) keeps its state.
@@ -549,7 +549,7 @@ func (s *CoordinatorService) settleCommand(ctx context.Context, runID, stepID st
 		status = "failed"
 		next = domain.StepFailed
 	}
-	if err := WriteResultArtifact(s.artifacts, run.ID, stepID, status, summary); err != nil {
+	if err := WriteStepResult(s.artifacts, run.ID, stepID, status, summary); err != nil {
 		return StepStart{}, err
 	}
 	if err := step.TransitionTo(next); err != nil {
@@ -682,7 +682,7 @@ func (s *CoordinatorService) waitCommand(ctx context.Context, runID, stepID stri
 }
 
 // ReportStep records the coordinator's judgment of a finished step. The
-// result artifact is written before any state change: the durable outcome
+// step result is written before any state change: the durable outcome
 // must exist even if the transaction fails. The last report settles the run.
 // A child of a parallel group only moves the run once all its siblings have
 // settled, so a rewind is accepted only on the report of the group's last
@@ -730,7 +730,7 @@ func (s *CoordinatorService) ReportStep(ctx context.Context, runID, stepID, stat
 		}
 	}
 
-	if err := WriteResultArtifact(s.artifacts, run.ID, stepID, status, summary); err != nil {
+	if err := WriteStepResult(s.artifacts, run.ID, stepID, status, summary); err != nil {
 		return err
 	}
 
@@ -1376,10 +1376,10 @@ func metadataPaneKey(stepID string) string {
 	return "pane_id." + stepID
 }
 
-// WriteResultArtifact persists the structured outcome of a step. The file
+// WriteStepResult persists the structured outcome of a step. The file
 // contract stays the control plane's durable record of what concluded; the
 // executors write it server-side, so agents never need filesystem access.
-func WriteResultArtifact(artifactsDir, runID, stepID, status, summary string) error {
+func WriteStepResult(artifactsDir, runID, stepID, status, summary string) error {
 	dir := filepath.Join(artifactsDir, runID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create artifacts directory for run %s: %w", runID, err)

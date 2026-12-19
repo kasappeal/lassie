@@ -76,11 +76,11 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Attach** — connecting your terminal to a session (`lassie attach`), optionally with takeover (moving it out of Herdr's window).
 
-## Rules and artifacts
+## Rules and records
 
 **Worktree** — a run's private checkout (`~/.local/share/lassie/worktrees/<run-id>/`), created from the project's committed HEAD (`base_commit`) at submission. Lassie never resets or checks out an existing worktree; recreating a deleted one is a human decision.
 
-**Artifact** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Lassie. Agent-step artifacts come from the coordinator's `report-step`; command-step artifacts from the command's output. Never written by agents.
+**Step result** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Lassie. Agent-step results come from the coordinator's `report-step`; command-step results from the command's output. Never written by agents.
 
 **`waiting_for_user`** — the designed holding state for anything ambiguous: a blocked agent, a dead coordinator past its budget. Never a guess.
 

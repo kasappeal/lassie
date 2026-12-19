@@ -63,7 +63,7 @@ For each step, in order, the coordinator runs:
 | `start-step --prompt "<briefing>"` | Starts a fresh worker in the run's worktree, with that step's model and thinking level, and delivers the coordinator's briefing to it. |
 | `wait-step` | Blocks until the worker finishes its turn, then prints its state and the end of its screen (its final answer; screen text, so a long answer may be cut). |
 | *(the coordinator inspects the work: reads the diff, runs the checks)* | Nothing. This is the coordinator's judgment. |
-| `report-step --status succeeded\|failed --summary "..."` | Writes the step's result artifact, then advances the run. |
+| `report-step --status succeeded\|failed --summary "..."` | Writes the step's result, then advances the run. |
 
 **Command steps** (a shell command in the workflow, such as `make test`) skip the worker and the judgment. `start-step` runs the command in a visible terminal and the exit code settles the step: `0` succeeds, anything else fails.
 
@@ -96,7 +96,7 @@ The coordinator has three options:
 The last successful report settles the run as `succeeded`. Then:
 
 - the slot is freed and the next queued run starts,
-- the worktree, its `lassie/<run-id>` branch, the result artifacts, and what `setup_script` prepared stay until you remove them with `lassie delete`, which runs the project's `teardown_script`. The coordinator stays reachable for messages until then.
+- the worktree, its `lassie/<run-id>` branch, the step results, and what `setup_script` prepared stay until you remove them with `lassie delete`, which runs the project's `teardown_script`. The coordinator stays reachable for messages until then.
 
 `lassie events <run>` shows the full trail: every transition, spawn, triage decision, report, and answer.
 
