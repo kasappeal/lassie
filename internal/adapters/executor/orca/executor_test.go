@@ -237,10 +237,9 @@ func workspaceMiss() response {
 	return response{err: errors.New("selector_not_found: no workspace at path")}
 }
 
-func repoAdd(wsID, repoID string) response {
+func repoAdd(repoID string) response {
 	return jsonResponse(map[string]any{"ok": true, "result": map[string]any{
-		"repo":     map[string]any{"id": repoID},
-		"worktree": map[string]any{"id": wsID, "repoId": repoID},
+		"repo": map[string]any{"id": repoID},
 	}})
 }
 
@@ -286,8 +285,8 @@ func screenResponse(tail []string) response {
 func freshCoordinatorResponses(runDir, handle, wsID, repoID string) []response {
 	return []response{
 		workspaceMiss(),
-		repoAdd(wsID, repoID),
-		okResponse(),
+		repoAdd(repoID),
+		workspaceHit(wsID, repoID),
 		terminalCreate(handle),
 		okResponse(),
 		waitSatisfied(),
@@ -362,7 +361,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 
 		if len(runner.calls) != 11 {
-			t.Fatalf("orca calls = %d, want workspace, name, terminal, launch, briefing, baseline, waits and activity read", len(runner.calls))
+			t.Fatalf("orca calls = %d, want workspace lookup, repo add, re-show, terminal, launch, briefing, baseline, waits and activity read", len(runner.calls))
 		}
 		launch := flagValue(runner.calls[4].args, "--text")
 		wantLaunch := `LASSIE_BIN='lassie' LASSIE_RUN_ID='run-1' LASSIE_SOCKET='sock' 'pi'`
@@ -530,8 +529,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		run := newCoordinatorRun(t, store)
 		run.BaseCommit = "abc"
 		runDir := filepath.Join(dir, "worktrees", "run-1")
-		link := filepath.Join(dir, "orca", "🐶-fix-the-count-of-changes")
-		wsID := "repo-1::" + link
+		wsID := "repo-1::" + runDir
 
 		runner := &fakeRunner{responses: []response{
 			workspaceHit(wsID, "repo-1"),
@@ -549,11 +547,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		if session.AgentName != "term_w1" || session.WorkspaceID != wsID || session.PaneID != "term_w1" {
 			t.Errorf("session = %+v, want the terminal handle and workspace id", session)
 		}
-		if got := strings.Join(runner.calls[1].args, " "); got != "terminal create --worktree path:"+link+" --title implement --json" {
+		if got := strings.Join(runner.calls[1].args, " "); got != "terminal create --worktree path:"+runDir+" --title implement --json" {
 			t.Errorf("create args = %q", got)
-		}
-		if target, err := os.Readlink(link); err != nil || target != runDir {
-			t.Errorf("link %s -> %q (err %v), want the run directory %s", link, target, err, runDir)
 		}
 		launch := flagValue(runner.calls[2].args, "--text")
 		wantLaunch := `LASSIE_RUN_ID='run-1' LASSIE_STEP_ID='implement' 'pi'`
@@ -565,6 +560,52 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 		if got := strings.Join(runner.calls[4].args, " "); got != "terminal set-pane-title --terminal term_w1 --title implement --json" {
 			t.Errorf("pane title args = %q", got)
+		}
+	})
+
+	t.Run("registers the project and names a fresh run worktree under it", func(t *testing.T) {
+		store, dir := openStore(t)
+		run := newCoordinatorRun(t, store)
+		run.BaseCommit = "abc"
+		run.Task.Title = "Fix the count"
+		runDir := filepath.Join(dir, "worktrees", "run-1")
+		wsID := "repo-1::" + runDir
+		fresh := jsonResponse(map[string]any{"ok": true, "result": map[string]any{
+			"worktree": map[string]any{"id": wsID, "repoId": "repo-1", "displayNameMode": "automatic"},
+		}})
+
+		runner := &fakeRunner{responses: []response{
+			workspaceMiss(),
+			repoAdd("repo-1"),
+			fresh,
+			okResponse(),
+			okResponse(),
+			terminalCreate("term_w1"),
+			okResponse(),
+			waitSatisfied(),
+			okResponse(),
+		}}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+
+		session, err := executor.StartStepAgent(ctx, run, "implement")
+		if err != nil {
+			t.Fatalf("StartStepAgent() unexpected error: %v", err)
+		}
+		if session.WorkspaceID != wsID {
+			t.Errorf("workspace id = %q, want %q", session.WorkspaceID, wsID)
+		}
+		want := []string{
+			"worktree show --worktree path:" + runDir + " --json",
+			"repo add --path /project --json",
+			"worktree show --worktree path:" + runDir + " --json",
+			"repo set --repo id:repo-1 --external-worktree-visibility show --json",
+			"worktree set --worktree path:" + runDir + " --display-name 🐶 Fix the count --json",
+			"terminal create --worktree path:" + runDir + " --title implement --json",
+		}
+		for i, w := range want {
+			if got := strings.Join(runner.calls[i].args, " "); got != w {
+				t.Errorf("call %d = %q, want %q", i, got, w)
+			}
 		}
 	})
 
@@ -1100,23 +1141,35 @@ func TestRenameRunWorkspace(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	defer store.Close()
-	run := newExecutorRun(t, store, map[string]string{"workspace_id": "repo-1::/project"})
+	run := newExecutorRun(t, store, map[string]string{"workspace_id": "repo-1::/wt"})
 	run.Task.Title = "Fix validation"
 
-	runner := &fakeRunner{responses: []response{okResponse()}}
-	executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
+	t.Run("names the run worktree", func(t *testing.T) {
+		worktreeRun := run
+		worktreeRun.BaseCommit = "abc"
+		runner := &fakeRunner{responses: []response{okResponse()}}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
 
-	if err := executor.RenameRunWorkspace(ctx, run); err != nil {
-		t.Fatalf("RenameRunWorkspace() unexpected error: %v", err)
-	}
-	if len(runner.calls) != 1 {
-		t.Fatalf("calls = %+v, want one worktree set", runner.calls)
-	}
-	got := strings.Join(runner.calls[0].args, " ")
-	want := "worktree set --worktree path:" + runner.calls[0].args[3][len("path:"):] + " --display-name 🐶 Fix validation --json"
-	if got != want {
-		t.Errorf("args = %q, want %q", got, want)
-	}
+		if err := executor.RenameRunWorkspace(ctx, worktreeRun); err != nil {
+			t.Fatalf("RenameRunWorkspace() unexpected error: %v", err)
+		}
+		want := "worktree set --worktree path:" + filepath.Join(dir, "worktrees", "run-1") + " --display-name 🐶 Fix validation --json"
+		if len(runner.calls) != 1 || strings.Join(runner.calls[0].args, " ") != want {
+			t.Errorf("calls = %+v, want %q", runner.calls, want)
+		}
+	})
+
+	t.Run("leaves the project checkout's name alone", func(t *testing.T) {
+		runner := &fakeRunner{}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
+
+		if err := executor.RenameRunWorkspace(ctx, run); err != nil {
+			t.Fatalf("RenameRunWorkspace() unexpected error: %v", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("calls = %+v, want none for a run without a worktree", runner.calls)
+		}
+	})
 }
 
 func TestCloseRunWorkspace(t *testing.T) {
@@ -1129,52 +1182,48 @@ func TestCloseRunWorkspace(t *testing.T) {
 	defer store.Close()
 
 	run := newExecutorRun(t, store, map[string]string{
-		"workspace_id": "repo-1::/project",
+		"workspace_id": "repo-1::/wt",
 		"orca_repo_id": "repo-1",
 	})
+	run.BaseCommit = "abc"
 
-	t.Run("bulk closes terminals then hides the repo", func(t *testing.T) {
-		runner := &fakeRunner{responses: []response{okResponse(), okResponse()}}
+	t.Run("bulk closes the worktree's terminals and keeps the project", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{okResponse()}}
 		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
 
 		if err := executor.CloseRunWorkspace(ctx, run); err != nil {
 			t.Fatalf("CloseRunWorkspace() unexpected error: %v", err)
 		}
-		if len(runner.calls) != 2 {
-			t.Fatalf("calls = %d, want bulk close and repo hide", len(runner.calls))
-		}
-		if got := strings.Join(runner.calls[0].args, " "); got != "terminal close --worktree path:/project --all --json" {
-			t.Errorf("bulk close args = %q", got)
-		}
-		if got := strings.Join(runner.calls[1].args, " "); got != "repo hide --repo id:repo-1 --json" {
-			t.Errorf("repo hide args = %q", got)
-		}
-		for _, call := range runner.calls {
-			if len(call.args) > 1 && call.args[0] == "worktree" && call.args[1] == "rm" {
-				t.Errorf("unexpected worktree rm call: %v", call.args)
-			}
+		want := "terminal close --worktree path:" + filepath.Join(dir, "worktrees", "run-1") + " --all --json"
+		if len(runner.calls) != 1 || strings.Join(runner.calls[0].args, " ") != want {
+			t.Errorf("calls = %+v, want only %q", runner.calls, want)
 		}
 	})
 
-	t.Run("tolerates missing metadata and an already-hidden repo", func(t *testing.T) {
+	t.Run("tolerates a gone worktree", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{err: errors.New("selector_not_found")}}}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
+
+		if err := executor.CloseRunWorkspace(ctx, run); err != nil {
+			t.Fatalf("CloseRunWorkspace() unexpected error: %v", err)
+		}
+	})
+
+	t.Run("does nothing without metadata or without a worktree", func(t *testing.T) {
 		runner := &fakeRunner{}
 		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
 
 		empty := run
 		empty.Metadata = map[string]string{}
-		if err := executor.CloseRunWorkspace(ctx, empty); err != nil {
-			t.Fatalf("CloseRunWorkspace(no metadata) unexpected error: %v", err)
+		inPlace := run
+		inPlace.BaseCommit = ""
+		for _, r := range []domain.TaskRun{empty, inPlace} {
+			if err := executor.CloseRunWorkspace(ctx, r); err != nil {
+				t.Fatalf("CloseRunWorkspace() unexpected error: %v", err)
+			}
 		}
 		if len(runner.calls) != 0 {
-			t.Errorf("calls = %+v, want none without workspace metadata", runner.calls)
-		}
-
-		runner.responses = []response{okResponse(), {err: errors.New("already_hidden")}}
-		if err := executor.CloseRunWorkspace(ctx, run); err != nil {
-			t.Fatalf("CloseRunWorkspace(already hidden) unexpected error: %v", err)
-		}
-		if len(runner.calls) != 2 {
-			t.Errorf("calls = %d, want bulk close and hide attempt", len(runner.calls))
+			t.Errorf("calls = %+v, want none", runner.calls)
 		}
 	})
 }
