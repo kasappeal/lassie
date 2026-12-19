@@ -700,3 +700,94 @@ func waitUntil(t *testing.T, label string, done func() bool) {
 	}
 	t.Fatalf("condition %q was not met in time", label)
 }
+
+// TestRunSchedulerSettlesTheLedgerRun covers a coordinated run whose
+// coordinator selects a workflow and starts a step during execution, then
+// ends without settling the run: settling must keep that progress, not
+// overwrite it with the run as it was before execution.
+func TestRunSchedulerSettlesTheLedgerRun(t *testing.T) {
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		input      string
+		wantStatus domain.RunStatus
+	}{
+		{"wait for me", domain.RunWaitingForUser},
+		{"fail please", domain.RunFailed},
+	} {
+		t.Run(string(tc.wantStatus), func(t *testing.T) {
+			dir := t.TempDir()
+			store := openTestStore(t, dir)
+			created := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+			run := domain.TaskRun{
+				ID:        "run-1",
+				Task:      domain.Task{ID: "task-1", Input: tc.input, CreatedAt: created},
+				Project:   "demo",
+				Status:    domain.RunQueued,
+				CreatedAt: created,
+			}
+			if err := store.CreateTaskRun(ctx, run, domain.Event{
+				ID: "event-created", TaskRunID: run.ID, Type: "run_created",
+				Data: []byte(`{}`), CreatedAt: created,
+			}); err != nil {
+				t.Fatalf("create run: %v", err)
+			}
+
+			executor := &progressExecutor{store: store}
+			scheduler := app.NewRunScheduler(store, executor, schedulerConfig(1),
+				filepath.Join(dir, "worktrees"), endlessIDs("event"))
+			if err := scheduler.ProcessQueued(ctx); err != nil {
+				t.Fatalf("ProcessQueued() unexpected error: %v", err)
+			}
+			scheduler.Wait()
+
+			got, err := store.GetTaskRun(ctx, run.ID)
+			if err != nil {
+				t.Fatalf("GetTaskRun() unexpected error: %v", err)
+			}
+			if got.Status != tc.wantStatus {
+				t.Errorf("run status = %q, want %q", got.Status, tc.wantStatus)
+			}
+			if got.Workflow.Name != "small-change" {
+				t.Errorf("workflow = %q, want the coordinator's selection kept", got.Workflow.Name)
+			}
+			if len(got.Steps) != 1 || got.Steps[0].ResultSummary != "planned" {
+				t.Errorf("steps = %+v, want the coordinator's step kept", got.Steps)
+			}
+			if got.Metadata["agent_name"] != "coordinator-2" {
+				t.Errorf("agent_name = %q, want the replacement coordinator kept", got.Metadata["agent_name"])
+			}
+		})
+	}
+}
+
+// progressExecutor records coordinator progress in the ledger, as the socket
+// handlers do, then ends without settling the run.
+type progressExecutor struct {
+	store *sqlite.Store
+}
+
+func (e *progressExecutor) Execute(ctx context.Context, run domain.TaskRun, runDir string) (app.ExecutionOutcome, error) {
+	current, err := e.store.GetTaskRun(ctx, run.ID)
+	if err != nil {
+		return app.ExecutionOutcome{}, err
+	}
+	current.Workflow = domain.WorkflowSnapshot{
+		Version: 1,
+		Name:    "small-change",
+		Steps:   []domain.WorkflowStep{{ID: "plan", Type: domain.StepTypeAgent, Prompt: "Plan"}},
+	}
+	current.Steps = []domain.StepRun{{ID: run.ID + "-plan", RunID: run.ID, StepID: "plan",
+		Status: domain.StepRunning, ResultSummary: "planned"}}
+	current.Metadata = map[string]string{"agent_name": "coordinator-2"}
+	if err := e.store.SaveTaskRun(ctx, current, domain.Event{
+		ID: "event-progress", TaskRunID: run.ID, Type: "workflow_selected",
+		Data: []byte(`{}`), CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		return app.ExecutionOutcome{}, err
+	}
+	if strings.Contains(run.Task.Input, "fail") {
+		return app.ExecutionOutcome{}, errors.New("coordinator infrastructure failed")
+	}
+	return app.NeedsUserOutcome("coordinator ended 3 times", "coordinator-2", "manager"), nil
+}

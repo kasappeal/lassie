@@ -31,19 +31,42 @@ type execRunner struct {
 	err      error
 }
 
-// cliError is a non-zero Orca CLI exit with its command line and stderr kept
-// separate so callers classify failures by stderr, never by flags in argv.
+// cliError is a non-zero Orca CLI exit with its command line and failure
+// detail kept separate so callers classify failures by the detail, never by
+// flags in argv.
 type cliError struct {
 	args   []string
-	stderr string
+	detail string
 }
 
 func (e *cliError) Error() string {
-	return fmt.Sprintf("orca %s: %s", strings.Join(e.args, " "), e.stderr)
+	return fmt.Sprintf("orca %s: %s", strings.Join(e.args, " "), e.detail)
+}
+
+// failureDetail describes a failed Orca command. With --json, Orca prints its
+// error as a JSON envelope on standard output and leaves standard error
+// empty, so the envelope's code and message are used when stderr says nothing.
+func failureDetail(stderr, stdout []byte) string {
+	if detail := strings.TrimSpace(string(stderr)); detail != "" {
+		return detail
+	}
+	var env struct {
+		Error *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(stdout, &env) != nil || env.Error == nil {
+		return strings.TrimSpace(string(stdout))
+	}
+	if env.Error.Message == "" || env.Error.Message == env.Error.Code {
+		return env.Error.Code
+	}
+	return env.Error.Code + ": " + env.Error.Message
 }
 
 // Output runs Orca through exec.CommandContext after resolving the binary
-// once. Exiting commands include Orca's standard error in the returned
+// once. Exiting commands include Orca's failure detail in the returned
 // message because it describes the problem better than exit codes.
 func (r *execRunner) Output(ctx context.Context, args ...string) (string, error) {
 	r.once.Do(func() {
@@ -61,7 +84,7 @@ func (r *execRunner) Output(ctx context.Context, args ...string) (string, error)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return "", &cliError{args: args, stderr: strings.TrimSpace(string(exitErr.Stderr))}
+			return "", &cliError{args: args, detail: failureDetail(exitErr.Stderr, output)}
 		}
 		return "", fmt.Errorf("orca %s: %w", strings.Join(args, " "), err)
 	}
@@ -456,7 +479,7 @@ func (r waitEnvelope) payload() waitPayload {
 
 // isTimeoutError reports whether a failed wait failed because its chunk
 // timeout elapsed. The argv always carries --timeout-ms, so only the CLI's
-// stderr is inspected, never the whole message.
+// failure detail is inspected, never the whole message.
 func isTimeoutError(err error) bool {
 	if err == nil {
 		return false
@@ -464,7 +487,7 @@ func isTimeoutError(err error) bool {
 	msg := err.Error()
 	var cli *cliError
 	if errors.As(err, &cli) {
-		msg = cli.stderr
+		msg = cli.detail
 	} else if strings.HasPrefix(msg, "orca ") {
 		if idx := strings.Index(msg, ": "); idx >= 0 {
 			msg = msg[idx+2:]
