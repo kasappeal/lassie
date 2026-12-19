@@ -319,13 +319,19 @@ projects:
 		t.Fatalf("projects after reload = %+v, want [demo second]", projects)
 	}
 
-	var workflows []string
+	var workflows []struct {
+		Name string `json:"name"`
+	}
 	status, raw, err := client.do(http.MethodGet, "/v1/workflows", nil, &workflows)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("GET /v1/workflows = status %d, raw %s, err %v", status, raw, err)
 	}
-	if fmt.Sprint(workflows) != "[polish quick-fix]" {
-		t.Fatalf("workflows after reload = %v, want [polish quick-fix]", workflows)
+	names := make([]string, 0, len(workflows))
+	for _, workflow := range workflows {
+		names = append(names, workflow.Name)
+	}
+	if fmt.Sprint(names) != "[polish quick-fix]" {
+		t.Fatalf("workflows after reload = %v, want [polish quick-fix]", names)
 	}
 
 	// Submit a run to the newly registered project using the newly added workflow.
