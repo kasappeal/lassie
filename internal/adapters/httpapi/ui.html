@@ -1356,12 +1356,189 @@ main {
   color: var(--waiting-text);
   font-weight: 600;
 }
+
+/* Workflows catalog and editor */
+.workflows-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.page-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+.page-title-block { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.page-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--faint);
+}
+.page-title { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.page-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.page-search input { width: 260px; }
+.workflows-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 18px 32px;
+}
+.workflow-list { display: flex; flex-direction: column; gap: 10px; max-width: 1120px; }
+.workflow-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color .12s, box-shadow .12s, background-color .12s;
+}
+.workflow-card:hover, .workflow-card:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  box-shadow: var(--shadow);
+  outline: none;
+}
+.workflow-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.workflow-name { margin: 0; font: 700 15px var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.workflow-description { margin: 0; color: var(--muted); font-size: 13px; }
+.workflow-summary { font: 12px var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.workflow-meta-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--faint); font-size: 12px; }
+.workflow-diagnostics {
+  margin: 0;
+  padding: 8px 10px;
+  list-style: none;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--failed) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--failed) 38%, var(--border));
+  color: var(--error-text);
+  font: 12px/1.45 var(--mono);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.workflow-empty {
+  padding: 28px 18px;
+  text-align: center;
+  color: var(--faint);
+  border: 1.5px dashed var(--border);
+  border-radius: 9px;
+  max-width: 760px;
+}
+.workflow-empty.small { padding: 10px; font-size: 12px; }
+.workflow-editor { display: flex; flex-direction: column; gap: 14px; max-width: 1500px; }
+.workflow-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.workflow-detail-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.workflow-detail-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wf-apply-note { font-size: 12px; color: var(--muted); }
+.workflow-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 980px) { .workflow-editor-grid { grid-template-columns: 1fr; } }
+.wf-pipeline-panel, .workflow-step-panel {
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+}
+.workflow-step-panel { position: sticky; top: 0; display: flex; flex-direction: column; gap: 11px; }
+.wf-panel-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 700; font-size: 13px; }
+.wf-panel-empty { color: var(--faint); font-size: 13px; padding: 12px 2px; }
+.wf-pipeline { display: flex; flex-direction: column; gap: 10px; }
+.wf-step-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color .12s, box-shadow .12s;
+}
+.wf-step-card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+.wf-step-card.wf-child-card { background: var(--surface-2); }
+.wf-group-card { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+.wf-step-main { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; min-width: 0; }
+.wf-step-index {
+  flex: none;
+  font: 600 11px var(--mono);
+  color: var(--faint);
+  padding-top: 2px;
+}
+.wf-step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.wf-step-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wf-step-id { font: 650 12.5px var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.wf-step-summary { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.wf-step-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.wf-step-actions button { padding: 3px 7px; font-size: 11.5px; }
+.wf-parallel-children {
+  border-left: 2px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  margin-left: 4px;
+  padding-left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.workflow-field { display: flex; flex-direction: column; gap: 5px; }
+.workflow-field label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.workflow-field input, .workflow-field select, .workflow-field textarea { width: 100%; }
+.workflow-field textarea { min-height: 86px; resize: vertical; }
+.workflow-field-error {
+  font-size: 12px;
+  color: var(--error-text);
+  line-height: 1.35;
+}
+.workflow-field .hint { font-size: 11.5px; color: var(--faint); }
+.workflow-validation-summary { display: flex; flex-direction: column; gap: 6px; }
+.workflow-validation-ok { font-size: 12px; color: var(--muted); }
+.workflow-validation-title { font-size: 12px; font-weight: 700; color: var(--error-text); }
+.workflow-validation-list {
+  margin: 0;
+  padding: 8px 10px 8px 26px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--failed) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--failed) 38%, var(--border));
+  color: var(--error-text);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.workflow-validation-jump {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 600 12px var(--mono);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.workflow-validation-field { font: 600 12px var(--mono); }
+.workflow-prompt-input, .workflow-prompt-highlight { min-height: 150px; height: 180px; }
+.workflow-prompt-input { overflow-y: auto; resize: vertical; }
+.workflow-detail-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--faint); }
+
 </style>
 </head>
 <body>
 
 <header class="top">
-  <a class="brand" href="/">
+  <a class="brand" href="#/">
     <img src="/favicon.svg" alt="" aria-hidden="true">
     <span>Lassie</span>
   </a>
@@ -1383,7 +1560,7 @@ main {
       <option value="">All projects</option>
     </select>
 
-    <div class="search">
+    <div class="search" id="board-search">
       <span class="sicon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
@@ -1421,6 +1598,18 @@ main {
           </span>
           <span id="swim-lanes-text" class="settings-item-value">Off</span>
         </button>
+        <button type="button" id="workflows-btn" class="settings-item" role="menuitem" aria-label="Workflows" title="Workflows">
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="6" rx="1"/>
+              <rect x="14" y="3" width="7" height="6" rx="1"/>
+              <rect x="8.5" y="15" width="7" height="6" rx="1"/>
+              <path d="M6.5 9v3h11V9M12 12v3"/>
+            </svg>
+            <span>Workflows</span>
+          </span>
+          <span id="workflows-menu-text" class="settings-item-value">Open</span>
+        </button>
         <button type="button" id="theme-toggle-btn" class="settings-item" role="menuitem" aria-label="Switch to light theme" title="Switch to light theme">
           <span class="settings-item-label">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1450,6 +1639,26 @@ main {
 <main>
   <div class="workspace">
     <div id="board-view"></div>
+    <div id="workflows-view" class="workflows-view" hidden>
+      <div class="page-head">
+        <div class="page-title-block">
+          <div class="page-kicker" id="workflows-page-kicker">Catalog</div>
+          <h1 class="page-title" id="workflows-page-title">Workflows</h1>
+        </div>
+        <div class="page-head-actions">
+          <div class="search page-search">
+            <span class="sicon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+            </span>
+            <input type="search" id="workflow-search-input" placeholder="Filter workflows…" autocomplete="off">
+          </div>
+          <button type="button" id="new-workflow-btn" class="primary">New Workflow</button>
+        </div>
+      </div>
+      <div id="workflows-content" class="workflows-content"></div>
+    </div>
   </div>
 </main>
 
@@ -1539,6 +1748,43 @@ main {
     <div class="modal-foot">
       <button type="button" id="delete-modal-cancel-btn" aria-label="No, cancel deletion" title="Cancel (n / Esc)">NO</button>
       <button type="button" id="delete-modal-confirm-btn" class="danger" aria-label="Yes, delete run" title="Confirm delete (y)">YES</button>
+    </div>
+  </div>
+</div>
+
+<div id="workflow-name-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-name-modal-title">
+    <div class="modal-head">
+      <span id="workflow-name-modal-title">New Workflow</span>
+      <button type="button" id="workflow-name-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <form id="workflow-name-form">
+      <div class="modal-body">
+        <div id="workflow-name-error" class="form-error" hidden></div>
+        <div class="workflow-field">
+          <label for="workflow-name-input">Workflow name</label>
+          <input type="text" id="workflow-name-input" autocomplete="off" placeholder="quick-fix">
+          <div class="hint">Letters, numbers, dots, underscores, or hyphens; starts with a letter or number.</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="workflow-name-cancel-btn">Cancel</button>
+        <button type="submit" id="workflow-name-confirm-btn" class="primary">Continue</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="workflow-confirm-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-confirm-title" aria-describedby="workflow-confirm-message">
+    <div class="modal-head">
+      <span id="workflow-confirm-title">Confirm</span>
+      <button type="button" id="workflow-confirm-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <div id="workflow-confirm-message" class="modal-body"></div>
+    <div class="modal-foot">
+      <button type="button" id="workflow-confirm-cancel-btn" aria-label="No, cancel" title="Cancel (n / Esc)">NO</button>
+      <button type="button" id="workflow-confirm-confirm-btn" class="danger" aria-label="Yes, confirm" title="Confirm (y)">YES</button>
     </div>
   </div>
 </div>
@@ -1679,7 +1925,7 @@ main {
 
   function getEnabledSettingsItems() {
     const items = [];
-    for (const id of ["desktop-notif-btn", "swim-lanes-btn", "theme-toggle-btn", "keybindings-btn"]) {
+    for (const id of ["desktop-notif-btn", "swim-lanes-btn", "workflows-btn", "theme-toggle-btn", "keybindings-btn"]) {
       const el = document.getElementById(id);
       if (el && !el.hidden && !el.disabled) {
         items.push(el);
@@ -1824,7 +2070,19 @@ main {
     newRunSubmitting: false,
     answerSubmitting: false,
     messageSubmitting: false,
-    rerunSubmitting: false
+    rerunSubmitting: false,
+    routeKind: "board",
+    workflowName: null,
+    appliedHash: "#/",
+    workflowCatalog: [],
+    workflowCatalogLoaded: false,
+    workflowCatalogLoading: false,
+    workflowCatalogError: "",
+    workflowSearchQuery: "",
+    workflowEditor: null,
+    pendingNewWorkflow: null,
+    workflowConfirmAction: null,
+    workflowNameModalAction: null
   };
 
   function escapeHTML(val) {
@@ -3389,10 +3647,1440 @@ main {
     }
   }
 
+  const WORKFLOW_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+  const WORKFLOW_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+  function currentLocationHash() {
+    if (typeof window === "undefined" || !window.location) return "#/";
+    return window.location.hash || "#/";
+  }
+
+  function parseHashRoute(hash) {
+    const raw = String(hash || "");
+    if (!raw || raw === "#" || raw === "#/") return { kind: "board", name: null };
+    if (!raw.startsWith("#/")) return { kind: "board", name: null };
+    const path = raw.slice(2);
+    if (path === "workflows" || path === "workflows/") return { kind: "workflows", name: null };
+    if (path.startsWith("workflows/")) {
+      let name = path.slice("workflows/".length);
+      try {
+        name = decodeURIComponent(name);
+      } catch (_) {}
+      if (name) return { kind: "workflow-detail", name };
+    }
+    return { kind: "board", name: null };
+  }
+
+  function routeHash(route) {
+    if (!route) return "#/";
+    if (route.kind === "workflows") return "#/workflows";
+    if (route.kind === "workflow-detail") return `#/workflows/${encodeURIComponent(route.name || "")}`;
+    return "#/";
+  }
+
+  function syncRouteVisibility(route) {
+    const catalog = Boolean(route && route.kind !== "board");
+    const boardView = document.getElementById("board-view");
+    const workflowsView = document.getElementById("workflows-view");
+    if (boardView) boardView.hidden = catalog;
+    if (workflowsView) workflowsView.hidden = !catalog;
+    for (const id of ["project-filter", "board-search", "new-run-btn"]) {
+      const el = document.getElementById(id);
+      if (el) el.hidden = catalog;
+    }
+  }
+
+  function updateWorkflowsMenuButton() {
+    const btn = document.getElementById("workflows-btn");
+    if (!btn) return;
+    const active = state.routeKind === "workflows" || state.routeKind === "workflow-detail";
+    if (btn.classList && typeof btn.classList.toggle === "function") {
+      btn.classList.toggle("active", active);
+    }
+    if (typeof btn.setAttribute === "function") {
+      if (active) btn.setAttribute("aria-current", "page");
+      else if (typeof btn.removeAttribute === "function") btn.removeAttribute("aria-current");
+    }
+    const textEl = document.getElementById("workflows-menu-text");
+    if (textEl) textEl.textContent = active ? "Active" : "Open";
+  }
+
+  function workflowHasUnsavedChanges() {
+    return Boolean(state.workflowEditor && state.workflowEditor.dirty);
+  }
+
+  function markWorkflowDirty() {
+    const editor = state.workflowEditor;
+    if (!editor) return;
+    editor.dirty = true;
+    editor.serverErrors = [];
+  }
+
+  function cloneWorkflowStep(step) {
+    const src = step || {};
+    const type = src.type || "agent";
+    const isParallel = type === "parallel";
+    const rawMax = src.max_attempts;
+    let maxAttempts = 1;
+    if (isParallel) maxAttempts = 0;
+    else if (rawMax !== undefined && rawMax !== null && rawMax !== "" && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
+      maxAttempts = Number(rawMax);
+    }
+    return {
+      id: src.id || "",
+      type,
+      harness: src.harness || "",
+      model: src.model || "",
+      thinking: src.thinking || "",
+      prompt: src.prompt || "",
+      prompt_file: src.prompt_file || "",
+      title: src.title || "",
+      message: src.message || "",
+      run: src.run || "",
+      max_attempts: maxAttempts,
+      steps: isParallel && Array.isArray(src.steps) ? src.steps.map(cloneWorkflowStep) : []
+    };
+  }
+
+  function cloneWorkflowSteps(steps) {
+    return Array.isArray(steps) ? steps.map(cloneWorkflowStep) : [];
+  }
+
+  function makeWorkflowEditorFromData(data, isNew) {
+    const steps = cloneWorkflowSteps(data && data.steps);
+    return {
+      name: (data && data.name) || "",
+      isNew: Boolean(isNew),
+      description: (data && data.description) || "",
+      steps,
+      revision: (data && data.revision) || "",
+      modified: (data && data.modified) || "",
+      path: (data && data.path) || "",
+      valid: !(data && data.valid === false),
+      diagnostics: Array.isArray(data && data.diagnostics) ? data.diagnostics.slice() : [],
+      allowing_projects: Array.isArray(data && data.allowing_projects) ? data.allowing_projects.slice() : [],
+      step_summary: (data && data.step_summary) || "",
+      selectedStepPath: steps.length ? "0" : null,
+      serverErrors: [],
+      saveError: "",
+      saving: false,
+      dirty: false
+    };
+  }
+
+  function stepBarePath(path) {
+    const segs = String(path || "").split(".");
+    if (segs.length === 1) return `steps[${segs[0]}]`;
+    return `steps[${segs[0]}].steps[${segs[1]}]`;
+  }
+
+  function stepFieldPath(path, field) {
+    return `${stepBarePath(path)}.${field}`;
+  }
+
+  function workflowPathFromField(field) {
+    const m = /^steps\[(\d+)\](?:\.steps\[(\d+)\])?/.exec(String(field || ""));
+    if (!m) return null;
+    return m[2] !== undefined ? `${m[1]}.${m[2]}` : m[1];
+  }
+
+  function collectStepIDs(steps, set) {
+    (steps || []).forEach(step => {
+      if (step && step.id) set.add(step.id);
+      collectStepIDs(step && step.steps, set);
+    });
+  }
+
+  function newWorkflowStep(existingSteps, type, idBase) {
+    const used = new Set();
+    collectStepIDs(existingSteps, used);
+    const base = idBase || "step";
+    let id = base;
+    let n = 2;
+    while (used.has(id)) {
+      id = `${base}-${n++}`;
+    }
+    const stepType = type || "agent";
+    return {
+      id,
+      type: stepType,
+      harness: "",
+      model: "",
+      thinking: "",
+      prompt: "",
+      prompt_file: "",
+      title: "",
+      message: "",
+      run: "",
+      max_attempts: stepType === "parallel" ? 0 : 1,
+      steps: []
+    };
+  }
+
+  function duplicateWorkflowStep(step, usedIDs) {
+    const copy = cloneWorkflowStep(step);
+    const base = `${(step && step.id) || "step"}-copy`;
+    let id = base;
+    let n = 2;
+    while (usedIDs.has(id)) {
+      id = `${base}-${n++}`;
+    }
+    usedIDs.add(id);
+    copy.id = id;
+    if (copy.type === "parallel") {
+      copy.steps = (copy.steps || []).map(child => duplicateWorkflowStep(child, usedIDs));
+    }
+    return copy;
+  }
+
+  function normalizeWorkflowStepForType(step, isChild) {
+    if (step.type === "parallel") {
+      if (isChild) step.type = "agent";
+      else {
+        step.prompt = "";
+        step.prompt_file = "";
+        step.run = "";
+        step.title = "";
+        step.message = "";
+        step.harness = "";
+        step.model = "";
+        step.thinking = "";
+        step.max_attempts = 0;
+        if (!Array.isArray(step.steps)) step.steps = [];
+        return;
+      }
+    }
+    step.steps = [];
+    if (!(Number(step.max_attempts) > 0)) step.max_attempts = 1;
+    if (step.type === "agent") {
+      step.run = "";
+      step.title = "";
+      step.message = "";
+    } else if (step.type === "command") {
+      step.prompt = "";
+      step.prompt_file = "";
+      step.harness = "";
+      step.model = "";
+      step.thinking = "";
+      step.title = "";
+      step.message = "";
+    } else if (step.type === "approval") {
+      step.prompt = "";
+      step.prompt_file = "";
+      step.harness = "";
+      step.model = "";
+      step.thinking = "";
+      step.run = "";
+    }
+  }
+
+  function getStepAtPath(steps, path) {
+    if (!path) return null;
+    const parts = String(path).split(".");
+    const list = Array.isArray(steps) ? steps : [];
+    if (parts.length === 1) {
+      const index = Number(parts[0]);
+      if (!Number.isInteger(index) || index < 0 || index >= list.length) return null;
+      return { step: list[index], parent: list, index, isChild: false };
+    }
+    if (parts.length === 2) {
+      const groupIndex = Number(parts[0]);
+      const childIndex = Number(parts[1]);
+      const group = list[groupIndex];
+      if (!group || !Array.isArray(group.steps)) return null;
+      if (!Number.isInteger(groupIndex) || !Number.isInteger(childIndex) || groupIndex < 0 || groupIndex >= list.length || childIndex < 0 || childIndex >= group.steps.length) return null;
+      return { step: group.steps[childIndex], parent: group.steps, index: childIndex, isChild: true };
+    }
+    return null;
+  }
+
+  function validateWorkflowDraft(editor) {
+    const fields = [];
+    const add = (field, message) => fields.push({ field, message });
+    const allowing = editor.allowing_projects || [];
+    if ((!editor.description || !editor.description.trim()) && allowing.length > 0) {
+      add("description", `required while project(s) ${allowing.join(", ")} allowlist this workflow`);
+    }
+    const steps = Array.isArray(editor.steps) ? editor.steps : [];
+    if (steps.length === 0) {
+      add("steps", "workflow must contain at least one step");
+      return fields;
+    }
+    const seen = new Set();
+    const previous = new Set();
+    const validateTemplate = (text, field, prefix) => {
+      const src = String(text || "");
+      const pattern = /\{\{\s*([^{}]+?)\s*\}\}/g;
+      const rest = src.replace(pattern, "");
+      if (rest.includes("{{") || rest.includes("}}")) {
+        add(field, prefix + "malformed template variable");
+        return;
+      }
+      let match;
+      pattern.lastIndex = 0;
+      while ((match = pattern.exec(src)) !== null) {
+        const variable = match[1].trim();
+        if (variable === "task.input" || variable === "project.name") continue;
+        if (variable.startsWith("steps.") && variable.endsWith(".summary")) {
+          const stepID = variable.slice("steps.".length, -".summary".length);
+          if (previous.has(stepID)) continue;
+          add(field, prefix + `variable "${variable}" must reference a previous step`);
+          return;
+        }
+        add(field, prefix + `unknown template variable "${variable}"`);
+        return;
+      }
+    };
+    const validateStep = (step, path, prefix) => {
+      const base = stepBarePath(path);
+      const field = leaf => stepFieldPath(path, leaf);
+      const ownPrefix = prefix + `step "${step.id || ""}": `;
+      if (step.id) {
+        if (seen.has(step.id)) add(field("id"), ownPrefix + "duplicate id");
+        seen.add(step.id);
+      }
+      const maxAttempts = Number(step.max_attempts);
+      if (!Number.isFinite(maxAttempts) || maxAttempts < 1) {
+        const got = step.max_attempts === "" ? 0 : step.max_attempts;
+        add(field("max_attempts"), ownPrefix + `max_attempts must be at least 1, got ${got}`);
+      }
+      if (step.type !== "parallel" && Array.isArray(step.steps) && step.steps.length > 0) {
+        add(field("steps"), ownPrefix + "only parallel groups declare steps");
+      }
+      const type = step.type || "";
+      if (type === "agent") {
+        const hasPrompt = String(step.prompt || "") !== "";
+        const hasFile = String(step.prompt_file || "") !== "";
+        if (hasPrompt === hasFile) add(field("prompt"), ownPrefix + "exactly one of prompt or prompt_file is required");
+        if (/^\//.test(step.prompt_file || "") || /^[A-Za-z]:[\\/]/.test(step.prompt_file || "")) add(field("prompt_file"), ownPrefix + "prompt_file must be relative to the workflow file");
+        if (step.harness && step.harness !== "pi") add(field("harness"), ownPrefix + `unsupported harness "${step.harness}"`);
+        if (step.thinking && !WORKFLOW_THINKING_LEVELS.includes(step.thinking)) add(field("thinking"), ownPrefix + `unsupported thinking level "${step.thinking}" (harness pi accepts off, minimal, low, medium, high, xhigh, max)`);
+        validateTemplate(step.prompt, field("prompt"), ownPrefix);
+      } else if (type === "approval") {
+        if (String(step.title || "") === "") add(field("title"), ownPrefix + "approval title is required");
+        if (step.harness || step.model || step.thinking || step.prompt || step.prompt_file) add(base, ownPrefix + "harness, model, thinking, and prompts are only valid for agent steps");
+        validateTemplate(step.message, field("message"), ownPrefix);
+      } else if (type === "command") {
+        if (String(step.run || "") === "") add(field("run"), ownPrefix + "command run value is required");
+        if (step.harness || step.model || step.thinking || step.prompt || step.prompt_file) add(base, ownPrefix + "harness, model, thinking, and prompts are only valid for agent steps");
+        validateTemplate(step.run, field("run"), ownPrefix);
+      } else {
+        add(field("type"), ownPrefix + `unsupported type "${type}"`);
+      }
+    };
+    steps.forEach((step, index) => {
+      const path = String(index);
+      const base = stepBarePath(path);
+      if (!step.id) add(stepFieldPath(path, "id"), `step ${index + 1}: id is required`);
+      if (step.type !== "parallel") {
+        validateStep(step, path, "");
+        if (step.id) previous.add(step.id);
+        return;
+      }
+      const ownPrefix = `step "${step.id || ""}": `;
+      if (step.id) {
+        if (seen.has(step.id)) add(stepFieldPath(path, "id"), ownPrefix + "duplicate id");
+        seen.add(step.id);
+      }
+      if (step.harness || step.model || step.thinking || step.prompt || step.prompt_file || step.title || step.message || step.run) {
+        add(base, ownPrefix + "a parallel group only declares id, type, and steps");
+      }
+      if (Number(step.max_attempts) > 0) add(stepFieldPath(path, "max_attempts"), ownPrefix + "max_attempts belongs on the group's children, not on the group");
+      const children = Array.isArray(step.steps) ? step.steps : [];
+      if (children.length < 2) add(stepFieldPath(path, "steps"), ownPrefix + "a parallel group needs at least two steps");
+      children.forEach((child, childIndex) => {
+        const childPath = `${path}.${childIndex}`;
+        if (!child.id) add(stepFieldPath(childPath, "id"), ownPrefix + `child ${childIndex + 1}: id is required`);
+        if (child.type !== "agent" && child.type !== "command") {
+          add(stepFieldPath(childPath, "type"), ownPrefix + `child "${child.id || ""}": a parallel group only holds agent and command steps, got "${child.type || ""}"`);
+          return;
+        }
+        validateStep(child, childPath, ownPrefix);
+      });
+      children.forEach(child => {
+        if (child.id) previous.add(child.id);
+      });
+    });
+    return fields;
+  }
+
+  function collectWorkflowErrors(editor) {
+    const errors = validateWorkflowDraft(editor);
+    (editor.serverErrors || []).forEach(serverError => {
+      if (!errors.some(existing => existing.field === serverError.field && existing.message === serverError.message)) {
+        errors.push({ field: serverError.field, message: serverError.message });
+      }
+    });
+    return errors;
+  }
+
+  function updateWorkflowValidationUI() {
+    const editor = state.workflowEditor;
+    if (!editor) return;
+    const errors = collectWorkflowErrors(editor);
+    const byField = new Map();
+    errors.forEach(err => {
+      if (!byField.has(err.field)) byField.set(err.field, []);
+      byField.get(err.field).push(err.message);
+    });
+    const content = document.getElementById("workflows-content");
+    if (content && typeof content.querySelectorAll === "function") {
+      content.querySelectorAll("[data-error-field]").forEach(el => {
+        const messages = byField.get(el.dataset.errorField);
+        if (messages && messages.length) {
+          el.textContent = messages.join(" • ");
+          el.hidden = false;
+        } else {
+          el.textContent = "";
+          el.hidden = true;
+        }
+      });
+    }
+    const summary = document.getElementById("workflow-validation-summary");
+    if (!summary) return;
+    if (errors.length === 0) {
+      summary.innerHTML = `<div class="workflow-validation-ok">No validation issues.</div>`;
+      return;
+    }
+    summary.innerHTML = `<div class="workflow-validation-title">${errors.length} validation issue${errors.length === 1 ? "" : "s"}</div>` +
+      `<ul class="workflow-validation-list">` +
+      errors.map(err => {
+        const path = workflowPathFromField(err.field);
+        const fieldHTML = path
+          ? `<button type="button" class="workflow-validation-jump" data-workflow-error-path="${escapeHTML(path)}">${escapeHTML(err.field)}</button>`
+          : `<span class="workflow-validation-field">${escapeHTML(err.field)}</span>`;
+        return `<li>${fieldHTML}: ${escapeHTML(err.message)}</li>`;
+      }).join("") +
+      `</ul>`;
+  }
+
+  function workflowStepSearchText(step) {
+    if (!step) return "";
+    const parts = [step.id, step.type, step.harness, step.model, step.thinking, step.prompt, step.prompt_file, step.title, step.message, step.run];
+    (step.steps || []).forEach(child => parts.push(workflowStepSearchText(child)));
+    return parts.filter(Boolean).join(" ").toLowerCase();
+  }
+
+  function workflowStepSummaryText(step) {
+    const type = (step && step.type) || "agent";
+    if (type === "parallel") {
+      const count = (step.steps || []).length;
+      return `${count} child step${count === 1 ? "" : "s"}`;
+    }
+    if (type === "agent") {
+      if (step.prompt_file) return `prompt_file: ${step.prompt_file}`;
+      const prompt = String(step.prompt || "").trim();
+      if (prompt) {
+        const line = prompt.split(/\r?\n/).find(l => l.trim()) || prompt;
+        return line.length > 84 ? line.slice(0, 81) + "…" : line;
+      }
+      return "No prompt yet";
+    }
+    if (type === "command") return step.run ? `run: ${step.run}` : "No command yet";
+    if (type === "approval") return step.title ? `title: ${step.title}` : "No title yet";
+    return "";
+  }
+
+  function workflowFieldErrorHTML(field) {
+    return `<div class="workflow-field-error" data-error-field="${escapeHTML(field)}" hidden></div>`;
+  }
+
+  function workflowStepCardHTML(step, path, selectedPath, isChild, index, siblingCount) {
+    const type = (step && step.type) || "agent";
+    const selected = selectedPath === path;
+    const id = step.id || "(unnamed)";
+    const isParallel = type === "parallel";
+    const upDisabled = index <= 0 ? " disabled" : "";
+    const downDisabled = index >= siblingCount - 1 ? " disabled" : "";
+    const actions = `
+      <div class="wf-step-actions">
+        <button type="button" class="ghost" data-workflow-action="move-up" data-path="${escapeHTML(path)}" title="Move up" aria-label="Move step up"${upDisabled}>↑</button>
+        <button type="button" class="ghost" data-workflow-action="move-down" data-path="${escapeHTML(path)}" title="Move down" aria-label="Move step down"${downDisabled}>↓</button>
+        <button type="button" class="ghost" data-workflow-action="insert-after" data-path="${escapeHTML(path)}" title="Insert a step below">+ Insert</button>
+        <button type="button" class="ghost" data-workflow-action="duplicate" data-path="${escapeHTML(path)}" title="Duplicate step">Duplicate</button>
+        <button type="button" class="ghost danger" data-workflow-action="delete-step" data-path="${escapeHTML(path)}" title="Delete step">Delete</button>
+        ${!isChild && isParallel ? `<button type="button" class="ghost" data-workflow-action="add-child" data-path="${escapeHTML(path)}" title="Add a parallel child step">+ Child</button>` : ""}
+      </div>
+    `;
+    const main = `
+      <div class="wf-step-main" data-select-step-path="${escapeHTML(path)}">
+        <span class="wf-step-index">${isChild ? "↳" : `#${index + 1}`}</span>
+        <div class="wf-step-body">
+          <div class="wf-step-title-row">
+            <span class="wf-step-id">${escapeHTML(id)}</span>
+            <span class="chip">${escapeHTML(type)}</span>
+          </div>
+          <div class="wf-step-summary">${escapeHTML(workflowStepSummaryText(step))}</div>
+        </div>
+      </div>
+    `;
+    if (!isParallel) {
+      return `<div class="wf-step-card${selected ? " selected" : ""}${isChild ? " wf-child-card" : ""}" data-step-path="${escapeHTML(path)}">${main}${actions}</div>`;
+    }
+    const children = Array.isArray(step.steps) ? step.steps : [];
+    const childCards = children.length
+      ? children.map((child, childIndex) => workflowStepCardHTML(child, `${path}.${childIndex}`, selectedPath, true, childIndex, children.length)).join("")
+      : `<div class="workflow-empty small">No children yet. Add at least two agent or command steps.</div>`;
+    return `<div class="wf-step-card wf-group-card${selected ? " selected" : ""}" data-step-path="${escapeHTML(path)}">${main}${actions}<div class="wf-parallel-children">${childCards}</div></div>`;
+  }
+
+  function workflowPipelineHTML(editor) {
+    const steps = Array.isArray(editor.steps) ? editor.steps : [];
+    const q = state.workflowSearchQuery.trim().toLowerCase();
+    const cards = [];
+    steps.forEach((step, index) => {
+      if (q && !workflowStepSearchText(step).includes(q)) return;
+      cards.push(workflowStepCardHTML(step, String(index), editor.selectedStepPath, false, index, steps.length));
+    });
+    if (cards.length === 0) {
+      return steps.length === 0
+        ? `<div class="workflow-empty">No steps yet. Add the first step to build this workflow.</div>`
+        : `<div class="workflow-empty">No steps match this search.</div>`;
+    }
+    return `<div class="workflow-pipeline">${cards.join("")}</div>`;
+  }
+
+  function workflowTypeOptionsHTML(current, isChild) {
+    const types = isChild ? ["agent", "command"] : ["agent", "command", "approval", "parallel"];
+    return types.map(type => `<option value="${type}"${type === current ? " selected" : ""}>${type}</option>`).join("");
+  }
+
+  function workflowStepPanelHTML(editor) {
+    const found = getStepAtPath(editor.steps, editor.selectedStepPath);
+    if (!found) {
+      return `<div class="wf-panel-title">Step editor</div><div class="wf-panel-empty">Select a step to edit its fields.</div>`;
+    }
+    const step = found.step;
+    const path = editor.selectedStepPath;
+    const type = step.type || "agent";
+    const isParallel = type === "parallel";
+    const field = leaf => stepFieldPath(path, leaf);
+    const idField = `
+      <div class="workflow-field">
+        <label for="wf-step-id">ID</label>
+        <input id="wf-step-id" type="text" data-workflow-field="id" value="${escapeHTML(step.id || "")}" autocomplete="off">
+        ${workflowFieldErrorHTML(field("id"))}
+      </div>
+    `;
+    const typeField = `
+      <div class="workflow-field">
+        <label for="wf-step-type">Type</label>
+        <select id="wf-step-type" data-workflow-field="type">${workflowTypeOptionsHTML(type, found.isChild)}</select>
+        ${workflowFieldErrorHTML(field("type"))}
+      </div>
+    `;
+    const maxAttemptsField = isParallel ? "" : `
+      <div class="workflow-field">
+        <label for="wf-step-max-attempts">Max attempts</label>
+        <input id="wf-step-max-attempts" type="number" min="1" step="1" data-workflow-field="max_attempts" value="${escapeHTML(step.max_attempts)}">
+        ${workflowFieldErrorHTML(field("max_attempts"))}
+      </div>
+    `;
+    let fieldsHTML = "";
+    if (type === "agent") {
+      const mode = (step.prompt_file && !step.prompt) ? "file" : "inline";
+      const promptModeField = `
+        <div class="workflow-field">
+          <label for="wf-step-prompt-mode">Prompt source</label>
+          <select id="wf-step-prompt-mode" data-workflow-field="prompt_mode">
+            <option value="inline"${mode === "inline" ? " selected" : ""}>Inline prompt</option>
+            <option value="file"${mode === "file" ? " selected" : ""}>Prompt file</option>
+          </select>
+        </div>
+      `;
+      const promptField = mode === "file"
+        ? `<div class="workflow-field">
+            <label for="wf-step-prompt-file">Prompt file (relative path)</label>
+            <input id="wf-step-prompt-file" type="text" data-workflow-field="prompt_file" value="${escapeHTML(step.prompt_file || "")}" placeholder="prompts/review.md" autocomplete="off">
+            ${workflowFieldErrorHTML(field("prompt_file"))}
+          </div>`
+        : `<div class="workflow-field">
+            <label for="wf-step-prompt">Inline prompt</label>
+            <div class="composer-wrap">
+              <div id="workflow-step-prompt-highlight" class="composer-highlight workflow-prompt-highlight" aria-hidden="true">${renderComposerMarkdownHTML(step.prompt || "")}</div>
+              <textarea id="wf-step-prompt" class="composer-input workflow-prompt-input" data-workflow-field="prompt" rows="4" placeholder="Write the step prompt…">${escapeHTML(step.prompt || "")}</textarea>
+            </div>
+            ${workflowFieldErrorHTML(field("prompt"))}
+          </div>`;
+      const thinkingOptions = [""].concat(WORKFLOW_THINKING_LEVELS).map(level => `<option value="${level}"${level === (step.thinking || "") ? " selected" : ""}>${level || "default"}</option>`).join("");
+      fieldsHTML = `
+        ${promptModeField}
+        ${promptField}
+        <div class="workflow-field">
+          <label for="wf-step-model">Model</label>
+          <input id="wf-step-model" type="text" data-workflow-field="model" value="${escapeHTML(step.model || "")}" placeholder="OpenCode Go (default)" autocomplete="off">
+          ${workflowFieldErrorHTML(field("model"))}
+        </div>
+        <div class="workflow-field">
+          <label for="wf-step-thinking">Thinking</label>
+          <select id="wf-step-thinking" data-workflow-field="thinking">${thinkingOptions}</select>
+          ${workflowFieldErrorHTML(field("thinking"))}
+        </div>
+        ${maxAttemptsField}
+      `;
+    } else if (type === "command") {
+      fieldsHTML = `
+        <div class="workflow-field">
+          <label for="wf-step-run">Run</label>
+          <textarea id="wf-step-run" data-workflow-field="run" rows="3" placeholder="make test">${escapeHTML(step.run || "")}</textarea>
+          ${workflowFieldErrorHTML(field("run"))}
+        </div>
+        ${maxAttemptsField}
+      `;
+    } else if (type === "approval") {
+      fieldsHTML = `
+        <div class="workflow-field">
+          <label for="wf-step-title">Title</label>
+          <input id="wf-step-title" type="text" data-workflow-field="title" value="${escapeHTML(step.title || "")}" autocomplete="off">
+          ${workflowFieldErrorHTML(field("title"))}
+        </div>
+        <div class="workflow-field">
+          <label for="wf-step-message">Message</label>
+          <textarea id="wf-step-message" data-workflow-field="message" rows="3" placeholder="Approve this plan?">${escapeHTML(step.message || "")}</textarea>
+          ${workflowFieldErrorHTML(field("message"))}
+        </div>
+        ${maxAttemptsField}
+      `;
+    } else {
+      fieldsHTML = `<div class="hint">Parallel groups only declare an id and child steps. Edit the children in the pipeline; they may only be agent or command steps.</div>`;
+    }
+    return `
+      <div class="wf-panel-title"><span>Step editor</span><span class="chip">${escapeHTML(type)}</span></div>
+      <div class="workflow-field-error" data-error-field="${escapeHTML(stepBarePath(path))}" hidden></div>
+      ${idField}
+      ${typeField}
+      ${fieldsHTML}
+    `;
+  }
+
+  function workflowEditorHTML(editor) {
+    const allowing = (editor.allowing_projects || []).length ? editor.allowing_projects.join(", ") : "None";
+    const diagnostics = (editor.diagnostics || []).map(item => `<li>${escapeHTML(item)}</li>`).join("");
+    const diagnosticsHTML = diagnostics ? `<ul class="workflow-diagnostics">${diagnostics}</ul>` : "";
+    const saveErrorHTML = editor.saveError ? `<div class="form-error workflow-save-error">${escapeHTML(editor.saveError)}</div>` : "";
+    const meta = [
+      `Revision: ${escapeHTML(editor.revision ? editor.revision.slice(0, 12) + (editor.revision.length > 12 ? "…" : "") : "not saved")}`,
+      editor.modified ? `Modified: ${escapeHTML(formatTimestamp(editor.modified))}` : "",
+      `Allowing projects: ${escapeHTML(allowing)}`,
+      editor.path ? `Path: ${escapeHTML(editor.path)}` : ""
+    ].filter(Boolean).join(" · ");
+    const deleteButton = editor.isNew ? "" : `<button type="button" class="danger" data-workflow-action="delete">Delete</button>`;
+    return `
+      <div id="workflow-editor" class="workflow-editor">
+        <div class="workflow-detail-head">
+          <div class="workflow-detail-title">
+            <button type="button" class="ghost" data-workflow-action="back-to-list">← Workflows</button>
+            <span class="workflow-name">${escapeHTML(editor.name)}</span>
+            ${editor.isNew ? `<span class="chip slug">new</span>` : `<span class="chip">${editor.valid ? "valid" : "invalid"}</span>`}
+          </div>
+          <div class="workflow-detail-actions">
+            <span class="wf-apply-note">Changes apply to new runs only.</span>
+            <button type="button" data-workflow-action="duplicate">Duplicate as new</button>
+            ${deleteButton}
+            <button type="button" class="primary" data-workflow-action="save"${editor.saving ? " disabled" : ""}>${editor.saving ? "Saving…" : "Save"}</button>
+          </div>
+        </div>
+        ${saveErrorHTML}
+        ${diagnosticsHTML}
+        <div class="workflow-field">
+          <label for="workflow-description-input">Description</label>
+          <textarea id="workflow-description-input" data-workflow-field="description" rows="2" placeholder="What this workflow is for…">${escapeHTML(editor.description || "")}</textarea>
+          ${workflowFieldErrorHTML("description")}
+        </div>
+        <div class="workflow-detail-meta">${meta}</div>
+        <div id="workflow-validation-summary" class="workflow-validation-summary"></div>
+        <div class="workflow-editor-grid">
+          <div class="wf-pipeline-panel">
+            <div class="section-title">
+              <span>Step pipeline <span class="chip">${editor.steps.length} step${editor.steps.length === 1 ? "" : "s"}</span></span>
+              <button type="button" data-workflow-action="add-step">+ Add step</button>
+            </div>
+            <div id="workflow-pipeline">${workflowPipelineHTML(editor)}</div>
+          </div>
+          <aside class="workflow-step-panel" id="workflow-step-panel">${workflowStepPanelHTML(editor)}</aside>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderWorkflowPipeline() {
+    const editor = state.workflowEditor;
+    const pipeline = document.getElementById("workflow-pipeline");
+    if (!editor || !pipeline) return;
+    pipeline.innerHTML = workflowPipelineHTML(editor);
+  }
+
+  function syncWorkflowPromptComposer() {
+    const ta = document.getElementById("wf-step-prompt");
+    const highlight = document.getElementById("workflow-step-prompt-highlight");
+    if (!ta || !highlight) return;
+    highlight.innerHTML = renderComposerMarkdownHTML(ta.value || "");
+    autoGrowComposer(ta, highlight, true);
+  }
+
+  function renderWorkflowDetailBody() {
+    const editor = state.workflowEditor;
+    const content = document.getElementById("workflows-content");
+    if (!editor || !content) return;
+    content.innerHTML = workflowEditorHTML(editor);
+    syncWorkflowPromptComposer();
+    updateWorkflowValidationUI();
+  }
+
+  function setWorkflowsPageHead(opts) {
+    const titleEl = document.getElementById("workflows-page-title");
+    const kickerEl = document.getElementById("workflows-page-kicker");
+    const searchEl = document.getElementById("workflow-search-input");
+    const newBtn = document.getElementById("new-workflow-btn");
+    if (titleEl) titleEl.textContent = opts.title || "Workflows";
+    if (kickerEl) kickerEl.textContent = opts.kicker || "Catalog";
+    if (searchEl) {
+      searchEl.placeholder = opts.placeholder || "Filter workflows…";
+      if (document.activeElement !== searchEl && searchEl.value !== state.workflowSearchQuery) {
+        searchEl.value = state.workflowSearchQuery;
+      }
+    }
+    if (newBtn) newBtn.hidden = Boolean(opts.hideNew);
+  }
+
+  function renderWorkflowListPage() {
+    const content = document.getElementById("workflows-content");
+    if (!content) return;
+    setWorkflowsPageHead({ title: "Workflows", kicker: "Catalog", placeholder: "Filter workflows…", hideNew: false });
+    if (!state.workflowCatalogLoaded && state.workflowCatalogLoading) {
+      content.innerHTML = `<div class="workflow-empty">Loading workflows…</div>`;
+      return;
+    }
+    if (state.workflowCatalogError) {
+      content.innerHTML = `<div class="workflow-empty">Could not load workflows: ${escapeHTML(state.workflowCatalogError)} <button type="button" data-workflow-action="reload-list">Retry</button></div>`;
+      return;
+    }
+    const q = state.workflowSearchQuery.trim().toLowerCase();
+    const entries = (state.workflowCatalog || []).filter(entry => {
+      if (!q) return true;
+      const hay = [entry.name, entry.description, entry.step_summary, (entry.allowing_projects || []).join(" "), (entry.diagnostics || []).join(" ")].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+    if (entries.length === 0) {
+      content.innerHTML = `<div class="workflow-empty">${(state.workflowCatalog || []).length === 0 ? "No workflows yet. Create the first one." : "No workflows match this search."}<div style="margin-top:10px;"><button type="button" class="primary" data-workflow-action="new-workflow">New Workflow</button></div></div>`;
+      return;
+    }
+    const cards = entries.map(entry => {
+      const valid = entry.valid !== false;
+      const allowing = (entry.allowing_projects || []).length ? entry.allowing_projects.join(", ") : "None";
+      const diagnostics = (entry.diagnostics || []).length
+        ? `<ul class="workflow-diagnostics">${entry.diagnostics.map(item => `<li>${escapeHTML(item)}</li>`).join("")}</ul>`
+        : "";
+      return `
+        <article class="workflow-card" tabindex="0" role="button" data-workflow-name="${escapeHTML(entry.name)}" aria-label="Open workflow ${escapeHTML(entry.name)}">
+          <div class="workflow-card-head">
+            <h2 class="workflow-name">${escapeHTML(entry.name)}</h2>
+            <span class="badge ${valid ? "s-succeeded" : "s-failed"}">${valid ? "valid" : "invalid"}</span>
+          </div>
+          <p class="workflow-description">${escapeHTML(entry.description || "No description.")}</p>
+          <div class="workflow-summary">${escapeHTML(entry.step_summary || "No steps")}</div>
+          <div class="workflow-meta-row">
+            <span class="chip">Allowing projects: ${escapeHTML(allowing)}</span>
+            <span class="rel-time">Modified ${escapeHTML(entry.modified ? formatTimestamp(entry.modified) : "—")}</span>
+          </div>
+          ${diagnostics}
+        </article>
+      `;
+    }).join("");
+    content.innerHTML = `<div class="workflow-list">${cards}</div>`;
+  }
+
+  function renderWorkflowDetailLoading(name) {
+    setWorkflowsPageHead({ title: `Workflow ${name}`, kicker: "Workflow editor", placeholder: "Filter steps…", hideNew: true });
+    const content = document.getElementById("workflows-content");
+    if (content) content.innerHTML = `<div class="workflow-empty">Loading workflow…</div>`;
+  }
+
+  function renderWorkflowDetailError(name, message) {
+    setWorkflowsPageHead({ title: `Workflow ${name}`, kicker: "Workflow editor", placeholder: "Filter steps…", hideNew: true });
+    const content = document.getElementById("workflows-content");
+    if (!content) return;
+    content.innerHTML = `<div class="workflow-empty"><div class="form-error">${escapeHTML(message)}</div><div style="margin-top:10px;"><button type="button" data-workflow-action="back-to-list">← Back to Workflows</button></div></div>`;
+  }
+
+  function renderWorkflowDetailPage() {
+    const editor = state.workflowEditor;
+    if (!editor) return;
+    setWorkflowsPageHead({ title: `Workflow ${editor.name}`, kicker: "Workflow editor", placeholder: "Filter steps…", hideNew: true });
+    renderWorkflowDetailBody();
+  }
+
+  let workflowCatalogRequest = 0;
+  async function loadWorkflowCatalog(force) {
+    const request = ++workflowCatalogRequest;
+    state.workflowCatalogLoading = true;
+    state.workflowCatalogError = "";
+    if (force) state.workflowCatalogLoaded = false;
+    if (state.routeKind === "workflows") renderWorkflowListPage();
+    try {
+      const data = await fetchJSON("/v1/workflows");
+      if (request !== workflowCatalogRequest) return;
+      state.workflowCatalog = Array.isArray(data) ? data : [];
+      state.workflowCatalogLoaded = true;
+      state.workflowCatalogError = "";
+    } catch (err) {
+      if (request !== workflowCatalogRequest) return;
+      state.workflowCatalogError = err && err.message ? err.message : "Failed to load workflows";
+    } finally {
+      if (request === workflowCatalogRequest) {
+        state.workflowCatalogLoading = false;
+        if (state.routeKind === "workflows") renderWorkflowListPage();
+      }
+    }
+  }
+
+  let workflowDetailRequest = 0;
+  async function loadWorkflowDetail(name) {
+    const request = ++workflowDetailRequest;
+    if (state.pendingNewWorkflow && state.pendingNewWorkflow.name === name) {
+      const pending = state.pendingNewWorkflow;
+      state.workflowEditor = makeWorkflowEditorFromData({
+        name: pending.name,
+        description: pending.description || "",
+        steps: pending.steps || [],
+        valid: true,
+        diagnostics: [],
+        allowing_projects: [],
+        revision: "",
+        modified: "",
+        path: "",
+        step_summary: ""
+      }, true);
+      renderWorkflowDetailPage();
+      return;
+    }
+    renderWorkflowDetailLoading(name);
+    try {
+      const res = await fetch(`/v1/workflows/${encodeURIComponent(name)}`, { headers: { "Accept": "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      if (request !== workflowDetailRequest) return;
+      if (state.routeKind !== "workflow-detail" || state.workflowName !== name) return;
+      if (!res.ok) {
+        state.workflowEditor = null;
+        renderWorkflowDetailError(name, data.error || (res.status === 404 ? "Workflow not found." : `Failed to load workflow (${res.status})`));
+        return;
+      }
+      state.workflowEditor = makeWorkflowEditorFromData(data, false);
+      renderWorkflowDetailPage();
+    } catch (_) {
+      if (request !== workflowDetailRequest) return;
+      state.workflowEditor = null;
+      renderWorkflowDetailError(name, "Network error loading workflow.");
+    }
+  }
+
+  function renderRoute() {
+    const route = parseHashRoute(currentLocationHash());
+    const nextHash = routeHash(route);
+    const changed = state.routeKind !== route.kind || state.workflowName !== route.name;
+    state.routeKind = route.kind;
+    state.workflowName = route.name;
+    state.appliedHash = nextHash;
+    if (changed) state.workflowSearchQuery = "";
+    syncRouteVisibility(route);
+    updateWorkflowsMenuButton();
+    if (route.kind === "board") {
+      state.pendingNewWorkflow = null;
+      state.workflowEditor = null;
+      renderAll();
+      return;
+    }
+    state.selectedRunId = null;
+    state.lastDrawerSig = "";
+    renderDrawer();
+    if (route.kind === "workflows") {
+      state.pendingNewWorkflow = null;
+      state.workflowEditor = null;
+      renderWorkflowListPage();
+      loadWorkflowCatalog(true);
+      return;
+    }
+    renderWorkflowDetailLoading(route.name);
+    loadWorkflowDetail(route.name);
+  }
+
+  function handleHashChange() {
+    const targetRoute = parseHashRoute(currentLocationHash());
+    const targetHash = routeHash(targetRoute);
+    if (state.appliedHash && targetHash !== state.appliedHash && workflowHasUnsavedChanges()) {
+      const previousHash = state.appliedHash;
+      if (window.history && typeof window.history.replaceState === "function") {
+        window.history.replaceState(null, "", previousHash);
+      }
+      openWorkflowConfirmModal("Discard Unsaved Changes", "You have unsaved changes. Discard them and leave this workflow?", () => {
+        if (state.workflowEditor) state.workflowEditor.dirty = false;
+        window.location.hash = targetHash;
+      }, "Discard");
+      return;
+    }
+    renderRoute();
+  }
+
+  function navigateHash(hash) {
+    const target = hash || "#/";
+    const current = currentLocationHash();
+    if (current === target || (target === "#/" && current === "")) return;
+    if (workflowHasUnsavedChanges()) {
+      openWorkflowConfirmModal("Discard Unsaved Changes", "You have unsaved changes. Discard them and leave this workflow?", () => {
+        if (state.workflowEditor) state.workflowEditor.dirty = false;
+        window.location.hash = target;
+      }, "Discard");
+      return;
+    }
+    window.location.hash = target;
+  }
+
+  function buildWorkflowStepPayload(step) {
+    const type = (step && step.type) || "agent";
+    const payload = { id: step.id || "", type };
+    if (type === "agent") {
+      payload.harness = step.harness || "";
+      payload.model = step.model || "";
+      payload.thinking = step.thinking || "";
+      payload.prompt = step.prompt || "";
+      payload.prompt_file = step.prompt_file || "";
+      payload.max_attempts = Number(step.max_attempts);
+    } else if (type === "command") {
+      payload.run = step.run || "";
+      payload.max_attempts = Number(step.max_attempts);
+    } else if (type === "approval") {
+      payload.title = step.title || "";
+      payload.message = step.message || "";
+      payload.max_attempts = Number(step.max_attempts);
+    } else if (type === "parallel") {
+      payload.steps = (step.steps || []).map(buildWorkflowStepPayload);
+    }
+    if ((type === "agent" || type === "command" || type === "approval") && !Number.isFinite(payload.max_attempts)) {
+      payload.max_attempts = 0;
+    }
+    return payload;
+  }
+
+  async function saveWorkflowEditor() {
+    const editor = state.workflowEditor;
+    if (!editor || editor.saving) return;
+    editor.saving = true;
+    editor.saveError = "";
+    renderWorkflowDetailBody();
+    try {
+      const payload = {
+        description: editor.description || "",
+        steps: (editor.steps || []).map(buildWorkflowStepPayload)
+      };
+      let url = `/v1/workflows/${encodeURIComponent(editor.name)}`;
+      let method = "PUT";
+      if (editor.isNew) {
+        url = "/v1/workflows";
+        method = "POST";
+        payload.name = editor.name;
+      } else {
+        payload.revision = editor.revision || "";
+      }
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        editor.saving = false;
+        if (res.status === 400 && Array.isArray(data.fields)) {
+          editor.serverErrors = data.fields.map(item => ({ field: item.field, message: item.message }));
+          for (const item of editor.serverErrors) {
+            const path = workflowPathFromField(item.field);
+            if (path && getStepAtPath(editor.steps, path)) {
+              editor.selectedStepPath = path;
+              break;
+            }
+          }
+          editor.saveError = "";
+          renderWorkflowDetailBody();
+          showToast(data.error || "Workflow validation failed");
+        } else {
+          editor.serverErrors = [];
+          editor.saveError = data.error || `Save failed (${res.status})`;
+          renderWorkflowDetailBody();
+          showToast(editor.saveError);
+        }
+        return;
+      }
+      const previousSelected = editor.selectedStepPath;
+      state.workflowEditor = makeWorkflowEditorFromData(data, false);
+      if (previousSelected && getStepAtPath(state.workflowEditor.steps, previousSelected)) {
+        state.workflowEditor.selectedStepPath = previousSelected;
+      }
+      state.pendingNewWorkflow = null;
+      state.workflowCatalogLoaded = false;
+      renderWorkflowDetailPage();
+      loadWorkflowCatalog(true);
+      showToast(`Workflow "${state.workflowEditor.name}" saved — changes apply to new runs only`);
+    } catch (_) {
+      editor.saving = false;
+      editor.saveError = "Network error saving workflow";
+      renderWorkflowDetailBody();
+      showToast(editor.saveError);
+    }
+  }
+
+  async function deleteCurrentWorkflow() {
+    const editor = state.workflowEditor;
+    if (!editor || editor.isNew) return;
+    try {
+      const res = await fetch(`/v1/workflows/${encodeURIComponent(editor.name)}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        editor.saveError = data.error || `Delete failed (${res.status})`;
+        renderWorkflowDetailBody();
+        showToast(editor.saveError);
+        return;
+      }
+      const name = editor.name;
+      editor.dirty = false;
+      state.workflowEditor = null;
+      state.workflowCatalogLoaded = false;
+      showToast(`Workflow "${name}" deleted`);
+      window.location.hash = "#/workflows";
+    } catch (_) {
+      editor.saveError = "Network error deleting workflow";
+      renderWorkflowDetailBody();
+      showToast(editor.saveError);
+    }
+  }
+
+  function confirmDeleteCurrentWorkflow() {
+    const editor = state.workflowEditor;
+    if (!editor) return;
+    if (editor.isNew) {
+      openWorkflowConfirmModal("Discard Workflow", "Discard this unsaved workflow?", () => {
+        editor.dirty = false;
+        state.workflowEditor = null;
+        navigateHash("#/workflows");
+      }, "Discard");
+      return;
+    }
+    const allowing = editor.allowing_projects || [];
+    const message = allowing.length
+      ? `Delete workflow "${editor.name}"? It is allowlisted by ${allowing.join(", ")}; the server refuses deletion while it is allowlisted.`
+      : `Delete workflow "${editor.name}"? This cannot be undone.`;
+    openWorkflowConfirmModal("Delete Workflow", message, deleteCurrentWorkflow, "Delete");
+  }
+
+  function removeWorkflowStepAtPath(path) {
+    const editor = state.workflowEditor;
+    const found = getStepAtPath(editor.steps, path);
+    if (!found) return;
+    found.parent.splice(found.index, 1);
+    const selected = editor.selectedStepPath;
+    if (selected === path || (selected && selected.startsWith(path + "."))) {
+      if (found.parent.length > 0) {
+        const newIndex = Math.min(found.index, found.parent.length - 1);
+        const segs = String(path).split(".");
+        editor.selectedStepPath = found.isChild ? `${segs[0]}.${newIndex}` : String(newIndex);
+      } else {
+        editor.selectedStepPath = null;
+      }
+    } else if (selected) {
+      const segs = String(selected).split(".");
+      if (!found.isChild) {
+        const selTop = Number(segs[0]);
+        if (Number.isInteger(selTop) && selTop > found.index) {
+          editor.selectedStepPath = segs.length === 2 ? `${selTop - 1}.${segs[1]}` : String(selTop - 1);
+        }
+      } else {
+        const pathSegs = String(path).split(".");
+        const selChild = Number(segs[1]);
+        if (segs.length === 2 && segs[0] === pathSegs[0] && Number.isInteger(selChild) && selChild > found.index) {
+          editor.selectedStepPath = `${segs[0]}.${selChild - 1}`;
+        }
+      }
+    }
+    markWorkflowDirty();
+    renderWorkflowDetailBody();
+  }
+
+  function handleWorkflowAction(action, btn) {
+    if (action === "new-workflow") {
+      openNewWorkflowModal();
+      return;
+    }
+    if (action === "reload-list") {
+      loadWorkflowCatalog(true);
+      return;
+    }
+    if (action === "back-to-list") {
+      navigateHash("#/workflows");
+      return;
+    }
+    const editor = state.workflowEditor;
+    if (!editor) return;
+    const path = btn && btn.dataset ? btn.dataset.path : "";
+    if (action === "save") {
+      saveWorkflowEditor();
+      return;
+    }
+    if (action === "delete") {
+      confirmDeleteCurrentWorkflow();
+      return;
+    }
+    if (action === "duplicate") {
+      duplicateCurrentWorkflow();
+      return;
+    }
+    if (action === "add-step") {
+      const step = newWorkflowStep(editor.steps, "agent", "step");
+      editor.steps.push(step);
+      editor.selectedStepPath = String(editor.steps.length - 1);
+      markWorkflowDirty();
+      renderWorkflowDetailBody();
+      return;
+    }
+    if (action === "add-child") {
+      const found = getStepAtPath(editor.steps, path);
+      if (!found || found.step.type !== "parallel") return;
+      if (!Array.isArray(found.step.steps)) found.step.steps = [];
+      const child = newWorkflowStep(editor.steps, "agent", "child");
+      found.step.steps.push(child);
+      editor.selectedStepPath = `${path}.${found.step.steps.length - 1}`;
+      markWorkflowDirty();
+      renderWorkflowDetailBody();
+      return;
+    }
+    if (action === "insert-after") {
+      const found = getStepAtPath(editor.steps, path);
+      if (!found) return;
+      const step = newWorkflowStep(editor.steps, "agent", found.isChild ? "child" : "step");
+      found.parent.splice(found.index + 1, 0, step);
+      editor.selectedStepPath = found.isChild ? `${String(path).split(".")[0]}.${found.index + 1}` : String(found.index + 1);
+      markWorkflowDirty();
+      renderWorkflowDetailBody();
+      return;
+    }
+    if (action === "duplicate") {
+      const found = getStepAtPath(editor.steps, path);
+      if (!found) return;
+      const used = new Set();
+      collectStepIDs(editor.steps, used);
+      const copy = duplicateWorkflowStep(found.step, used);
+      found.parent.splice(found.index + 1, 0, copy);
+      editor.selectedStepPath = found.isChild ? `${String(path).split(".")[0]}.${found.index + 1}` : String(found.index + 1);
+      markWorkflowDirty();
+      renderWorkflowDetailBody();
+      return;
+    }
+    if (action === "move-up" || action === "move-down") {
+      const found = getStepAtPath(editor.steps, path);
+      if (!found) return;
+      const delta = action === "move-up" ? -1 : 1;
+      const targetIndex = found.index + delta;
+      if (targetIndex < 0 || targetIndex >= found.parent.length) return;
+      const temp = found.parent[targetIndex];
+      found.parent[targetIndex] = found.parent[found.index];
+      found.parent[found.index] = temp;
+      const segs = String(path).split(".");
+      const targetPath = found.isChild ? `${segs[0]}.${targetIndex}` : String(targetIndex);
+      if (editor.selectedStepPath === path) editor.selectedStepPath = targetPath;
+      else if (editor.selectedStepPath === targetPath) editor.selectedStepPath = path;
+      markWorkflowDirty();
+      renderWorkflowDetailBody();
+      return;
+    }
+    if (action === "delete-step") {
+      openWorkflowConfirmModal("Delete Step", "Delete this step? This removes it from the workflow draft.", () => {
+        removeWorkflowStepAtPath(path);
+      }, "Delete");
+    }
+  }
+
+  function duplicateCurrentWorkflow() {
+    const editor = state.workflowEditor;
+    if (!editor) return;
+    const suggested = `${editor.name}-copy`;
+    openWorkflowNameModal({
+      title: "Duplicate Workflow",
+      initialValue: suggested,
+      onSubmit: newName => {
+        if (state.workflowEditor) state.workflowEditor.dirty = false;
+        state.pendingNewWorkflow = {
+          name: newName,
+          description: editor.description || "",
+          steps: cloneWorkflowSteps(editor.steps)
+        };
+        state.workflowSearchQuery = "";
+        window.location.hash = `#/workflows/${encodeURIComponent(newName)}`;
+      }
+    });
+  }
+
+  function openNewWorkflowModal() {
+    openWorkflowNameModal({
+      title: "New Workflow",
+      initialValue: "",
+      onSubmit: name => {
+        state.pendingNewWorkflow = {
+          name,
+          description: "",
+          steps: [newWorkflowStep([], "agent", "step")]
+        };
+        state.workflowSearchQuery = "";
+        window.location.hash = `#/workflows/${encodeURIComponent(name)}`;
+      }
+    });
+  }
+
+  function openWorkflowNameModal(opts) {
+    const modal = document.getElementById("workflow-name-modal");
+    const titleEl = document.getElementById("workflow-name-modal-title");
+    const input = document.getElementById("workflow-name-input");
+    const errorEl = document.getElementById("workflow-name-error");
+    if (!modal || !input) return;
+    state.workflowNameModalAction = opts && typeof opts.onSubmit === "function" ? opts.onSubmit : null;
+    if (titleEl) titleEl.textContent = (opts && opts.title) || "Workflow";
+    input.value = (opts && opts.initialValue) || "";
+    if (errorEl) {
+      errorEl.hidden = true;
+      errorEl.textContent = "";
+    }
+    modal.hidden = false;
+    if (typeof input.focus === "function") input.focus();
+    if (typeof input.select === "function") input.select();
+  }
+
+  function closeWorkflowNameModal() {
+    const modal = document.getElementById("workflow-name-modal");
+    if (modal) modal.hidden = true;
+    state.workflowNameModalAction = null;
+  }
+
+  function submitWorkflowNameModal() {
+    const input = document.getElementById("workflow-name-input");
+    const errorEl = document.getElementById("workflow-name-error");
+    const name = input ? input.value.trim() : "";
+    const showError = message => {
+      if (!errorEl) return;
+      errorEl.textContent = message;
+      errorEl.hidden = false;
+    };
+    if (!WORKFLOW_NAME_PATTERN.test(name)) {
+      showError("Name must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens.");
+      return;
+    }
+    if ((state.workflowCatalog || []).some(entry => entry && entry.name === name)) {
+      showError(`Workflow "${name}" already exists.`);
+      return;
+    }
+    const action = state.workflowNameModalAction;
+    closeWorkflowNameModal();
+    if (typeof action === "function") action(name);
+  }
+
+  function openWorkflowConfirmModal(title, message, onConfirm, confirmLabel) {
+    const modal = document.getElementById("workflow-confirm-modal");
+    const titleEl = document.getElementById("workflow-confirm-title");
+    const messageEl = document.getElementById("workflow-confirm-message");
+    const confirmBtn = document.getElementById("workflow-confirm-confirm-btn");
+    const cancelBtn = document.getElementById("workflow-confirm-cancel-btn");
+    if (!modal) return;
+    state.workflowConfirmAction = typeof onConfirm === "function" ? onConfirm : null;
+    if (titleEl) titleEl.textContent = title || "Confirm";
+    if (messageEl) messageEl.textContent = message || "";
+    if (confirmBtn) confirmBtn.textContent = confirmLabel || "YES";
+    modal.hidden = false;
+    if (cancelBtn && typeof cancelBtn.focus === "function") cancelBtn.focus();
+  }
+
+  function closeWorkflowConfirmModal() {
+    const modal = document.getElementById("workflow-confirm-modal");
+    if (modal) modal.hidden = true;
+    state.workflowConfirmAction = null;
+  }
+
+  function confirmWorkflowModal() {
+    const action = state.workflowConfirmAction;
+    closeWorkflowConfirmModal();
+    if (typeof action === "function") action();
+  }
+
+  function handleWorkflowFieldEdit(target) {
+    const editor = state.workflowEditor;
+    if (!editor || !target) return;
+    const field = target.dataset.workflowField;
+    if (field === "description") {
+      editor.description = target.value;
+      editor.dirty = true;
+      editor.serverErrors = [];
+      updateWorkflowValidationUI();
+      return;
+    }
+    const found = getStepAtPath(editor.steps, editor.selectedStepPath);
+    if (!found) return;
+    const step = found.step;
+    if (field === "type") {
+      step.type = target.value;
+      normalizeWorkflowStepForType(step, found.isChild);
+      markWorkflowDirty();
+      renderWorkflowDetailBody();
+      return;
+    }
+    if (field === "prompt_mode") {
+      if (target.value === "file") step.prompt = "";
+      else step.prompt_file = "";
+      markWorkflowDirty();
+      renderWorkflowDetailBody();
+      return;
+    }
+    if (field === "max_attempts") {
+      const raw = target.value;
+      step.max_attempts = raw === "" ? 0 : Number(raw);
+    } else {
+      step[field] = target.value;
+    }
+    editor.dirty = true;
+    editor.serverErrors = [];
+    if (field === "prompt") {
+      const highlight = document.getElementById("workflow-step-prompt-highlight");
+      if (highlight) highlight.innerHTML = renderComposerMarkdownHTML(target.value || "");
+      if (highlight) autoGrowComposer(target, highlight, true);
+    }
+    renderWorkflowPipeline();
+    updateWorkflowValidationUI();
+  }
+
+  const workflowSearchInputEl = document.getElementById("workflow-search-input");
+  if (workflowSearchInputEl) {
+    workflowSearchInputEl.addEventListener("input", e => {
+      state.workflowSearchQuery = e.target.value;
+      if (state.routeKind === "workflows") renderWorkflowListPage();
+      else if (state.routeKind === "workflow-detail") renderWorkflowPipeline();
+    });
+  }
+  const newWorkflowBtnEl = document.getElementById("new-workflow-btn");
+  if (newWorkflowBtnEl) {
+    newWorkflowBtnEl.addEventListener("click", openNewWorkflowModal);
+  }
+  const workflowsMenuBtnEl = document.getElementById("workflows-btn");
+  if (workflowsMenuBtnEl) {
+    workflowsMenuBtnEl.addEventListener("click", () => {
+      closeSettingsMenu({ returnFocus: false });
+      navigateHash("#/workflows");
+    });
+  }
+  const workflowsViewEl = document.getElementById("workflows-view");
+  if (workflowsViewEl) {
+    workflowsViewEl.addEventListener("click", e => {
+      if (!e.target || typeof e.target.closest !== "function") return;
+      const actionBtn = e.target.closest("[data-workflow-action]");
+      if (actionBtn) {
+        e.preventDefault();
+        handleWorkflowAction(actionBtn.dataset.workflowAction, actionBtn);
+        return;
+      }
+      const errorJump = e.target.closest("[data-workflow-error-path]");
+      if (errorJump) {
+        e.preventDefault();
+        const editor = state.workflowEditor;
+        if (editor) {
+          editor.selectedStepPath = errorJump.dataset.workflowErrorPath;
+          renderWorkflowDetailBody();
+        }
+        return;
+      }
+      const selectEl = e.target.closest("[data-select-step-path]");
+      if (selectEl) {
+        const editor = state.workflowEditor;
+        if (editor && editor.selectedStepPath !== selectEl.dataset.selectStepPath) {
+          editor.selectedStepPath = selectEl.dataset.selectStepPath;
+          renderWorkflowDetailBody();
+        }
+        return;
+      }
+      const card = e.target.closest("[data-workflow-name]");
+      if (card) {
+        navigateHash(`#/workflows/${encodeURIComponent(card.dataset.workflowName)}`);
+      }
+    });
+    workflowsViewEl.addEventListener("input", e => {
+      if (!e.target || typeof e.target.closest !== "function") return;
+      const target = e.target.closest("[data-workflow-field]");
+      if (!target) return;
+      if (target.tagName === "SELECT" || target.type === "checkbox" || target.type === "radio") return;
+      handleWorkflowFieldEdit(target);
+    });
+    workflowsViewEl.addEventListener("change", e => {
+      if (!e.target || typeof e.target.closest !== "function") return;
+      const target = e.target.closest("[data-workflow-field]");
+      if (!target) return;
+      if (target.tagName === "SELECT" || target.type === "checkbox" || target.type === "radio") {
+        handleWorkflowFieldEdit(target);
+      }
+    });
+    workflowsViewEl.addEventListener("scroll", e => {
+      if (!e.target || e.target.id !== "wf-step-prompt") return;
+      const highlight = document.getElementById("workflow-step-prompt-highlight");
+      if (highlight) {
+        highlight.scrollTop = e.target.scrollTop;
+        highlight.scrollLeft = e.target.scrollLeft;
+      }
+    }, true);
+    workflowsViewEl.addEventListener("keydown", e => {
+      if ((e.key === "Enter" || e.key === " ") && e.target && typeof e.target.matches === "function" && e.target.matches("[data-workflow-name]")) {
+        e.preventDefault();
+        navigateHash(`#/workflows/${encodeURIComponent(e.target.dataset.workflowName)}`);
+      }
+    });
+  }
+  const workflowNameFormEl = document.getElementById("workflow-name-form");
+  if (workflowNameFormEl) {
+    workflowNameFormEl.addEventListener("submit", e => {
+      e.preventDefault();
+      submitWorkflowNameModal();
+    });
+  }
+  for (const id of ["workflow-name-modal-close-btn", "workflow-name-cancel-btn"]) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("click", closeWorkflowNameModal);
+  }
+  const workflowNameModalEl = document.getElementById("workflow-name-modal");
+  if (workflowNameModalEl) {
+    workflowNameModalEl.addEventListener("click", e => {
+      if (e.target === workflowNameModalEl) closeWorkflowNameModal();
+    });
+  }
+  for (const id of ["workflow-confirm-close-btn", "workflow-confirm-cancel-btn"]) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("click", closeWorkflowConfirmModal);
+  }
+  const workflowConfirmConfirmBtn = document.getElementById("workflow-confirm-confirm-btn");
+  if (workflowConfirmConfirmBtn) workflowConfirmConfirmBtn.addEventListener("click", confirmWorkflowModal);
+  const workflowConfirmModalEl = document.getElementById("workflow-confirm-modal");
+  if (workflowConfirmModalEl) {
+    workflowConfirmModalEl.addEventListener("click", e => {
+      if (e.target === workflowConfirmModalEl) closeWorkflowConfirmModal();
+    });
+  }
+  window.addEventListener("hashchange", handleHashChange);
+  window.addEventListener("beforeunload", e => {
+    if (workflowHasUnsavedChanges()) {
+      e.preventDefault();
+      e.returnValue = "";
+      return "";
+    }
+    return undefined;
+  });
+
   function renderAll() {
     updateHeaderNotification();
     syncProjectSelects();
+    updateWorkflowsMenuButton();
 
+    if (state.routeKind && state.routeKind !== "board") {
+      renderDrawer();
+      return;
+    }
     const runs = filteredRuns();
     renderBoardView(runs);
     renderDrawer();
@@ -4085,6 +5773,19 @@ main {
   function handleBoardKeydown(e) {
     if (e.isComposing) return;
 
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "s" || e.key === "S")) {
+      const editorEl = document.getElementById("workflow-editor");
+      if (editorEl && !editorEl.hidden) {
+        const nameModal = document.getElementById("workflow-name-modal");
+        const confirmModal = document.getElementById("workflow-confirm-modal");
+        if (!(nameModal && !nameModal.hidden) && !(confirmModal && !confirmModal.hidden)) {
+          e.preventDefault();
+          saveWorkflowEditor();
+        }
+      }
+      return;
+    }
+
     if (e.key === "Escape") {
       if (isSettingsMenuOpen()) {
         e.preventDefault();
@@ -4108,6 +5809,18 @@ main {
       }
       if (isNewRunModalOpen()) {
         closeNewRunModal();
+        return;
+      }
+      const wfConfirmModal = document.getElementById("workflow-confirm-modal");
+      if (wfConfirmModal && !wfConfirmModal.hidden) {
+        e.preventDefault();
+        closeWorkflowConfirmModal();
+        return;
+      }
+      const wfNameModal = document.getElementById("workflow-name-modal");
+      if (wfNameModal && !wfNameModal.hidden) {
+        e.preventDefault();
+        closeWorkflowNameModal();
         return;
       }
       if (state.selectedRunId) {
@@ -4142,6 +5855,17 @@ main {
     }
 
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const wfConfirmOpen = document.getElementById("workflow-confirm-modal");
+    if (wfConfirmOpen && !wfConfirmOpen.hidden) {
+      if (e.key === "y") {
+        e.preventDefault();
+        confirmWorkflowModal();
+      } else if (e.key === "n") {
+        e.preventDefault();
+        closeWorkflowConfirmModal();
+      }
+      return;
+    }
     if (isCancelRunModalOpen()) {
       if (e.key === "y") {
         e.preventDefault();
@@ -4163,6 +5887,11 @@ main {
       return;
     }
     if (isSettingsMenuOpen() || isKeybindingsModalOpen() || isNewRunModalOpen()) return;
+    const wfNameModalOpen = document.getElementById("workflow-name-modal");
+    if (wfNameModalOpen && !wfNameModalOpen.hidden) return;
+    const wfConfirmModalOpen = document.getElementById("workflow-confirm-modal");
+    if (wfConfirmModalOpen && !wfConfirmModalOpen.hidden) return;
+    if (state.routeKind && state.routeKind !== "board") return;
     if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
     if (state.selectedRunId) {
       const run = Array.isArray(state.runs) ? state.runs.find(r => r && r.id === state.selectedRunId) : null;
@@ -4282,6 +6011,7 @@ main {
   // refreshes again, covering events committed in between.
   applyTheme(state.theme);
   updateDesktopNotifButton();
+  renderRoute();
   pollAll();
   connectEventStream();
   setInterval(updatePipelineDurations, 1000);

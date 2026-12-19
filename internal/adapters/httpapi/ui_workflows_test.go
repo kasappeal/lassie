@@ -1,0 +1,134 @@
+package httpapi_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/kasappeal/lassie/internal/adapters/httpapi"
+	"github.com/kasappeal/lassie/internal/domain"
+)
+
+func uiBody(t *testing.T) string {
+	t.Helper()
+	server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{}, nil, nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", recorder.Code)
+	}
+	return recorder.Body.String()
+}
+
+func TestUIWorkflowPagesMarkup(t *testing.T) {
+	body := uiBody(t)
+	for _, want := range []string{
+		`id="workflows-btn"`,
+		`role="menuitem"`,
+		`<span>Workflows</span>`,
+		`id="workflows-view"`,
+		`id="workflow-search-input"`,
+		`id="new-workflow-btn"`,
+		`id="workflow-name-modal"`,
+		`id="workflow-confirm-modal"`,
+		`id="workflow-editor"`,
+		`id="workflow-step-panel"`,
+		`const WORKFLOW_NAME_PATTERN`,
+		`function parseHashRoute`,
+		`#/workflows`,
+		`window.addEventListener("hashchange", handleHashChange)`,
+		`window.addEventListener("beforeunload"`,
+		`function workflowHasUnsavedChanges`,
+		`function saveWorkflowEditor`,
+		`(e.key === "s" || e.key === "S")`,
+		`Changes apply to new runs only.`,
+		`workflow-step-prompt-highlight`,
+		`workflow-validation-summary`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET / body is missing %q", want)
+		}
+	}
+}
+
+func TestUIWorkflowPagesHideBoardControls(t *testing.T) {
+	body := uiBody(t)
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH; skipping JS execution check")
+	}
+	fnSource, err := extractJSFunction(body, "syncRouteVisibility")
+	if err != nil {
+		t.Fatalf("extract syncRouteVisibility: %v", err)
+	}
+	script := fnSource + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+const elements = {
+  "board-view": { hidden: false },
+  "workflows-view": { hidden: true },
+  "project-filter": { hidden: false },
+  "board-search": { hidden: false },
+  "new-run-btn": { hidden: false }
+};
+const document = {
+  getElementById(id) { return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null; }
+};
+syncRouteVisibility({ kind: "workflows", name: null });
+assert(elements["board-view"].hidden === true, "workflows route must hide #board-view");
+assert(elements["workflows-view"].hidden === false, "workflows route must show #workflows-view");
+for (const id of ["project-filter", "board-search", "new-run-btn"]) {
+  assert(elements[id].hidden === true, "workflows route must hide #" + id);
+}
+syncRouteVisibility({ kind: "workflow-detail", name: "quick-fix" });
+assert(elements["board-view"].hidden === true, "detail route must hide #board-view");
+assert(elements["workflows-view"].hidden === false, "detail route must show #workflows-view");
+assert(elements["project-filter"].hidden === true, "detail route must hide #project-filter");
+syncRouteVisibility({ kind: "board", name: null });
+assert(elements["board-view"].hidden === false, "board route must show #board-view");
+assert(elements["workflows-view"].hidden === true, "board route must hide #workflows-view");
+for (const id of ["project-filter", "board-search", "new-run-btn"]) {
+  assert(elements[id].hidden === false, "board route must show #" + id);
+}
+`
+	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("workflow route visibility JS check failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestUIWorkflowHashRoutes(t *testing.T) {
+	body := uiBody(t)
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH; skipping JS execution check")
+	}
+	var fnSources []string
+	for _, fnName := range []string{"parseHashRoute", "routeHash"} {
+		src, err := extractJSFunction(body, fnName)
+		if err != nil {
+			t.Fatalf("extract %s: %v", fnName, err)
+		}
+		fnSources = append(fnSources, src)
+	}
+	script := strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+assert(parseHashRoute("").kind === "board", "empty hash is board");
+assert(parseHashRoute("#/").kind === "board", "#/ is board");
+assert(parseHashRoute("#/workflows").kind === "workflows", "#/workflows is catalog");
+const detail = parseHashRoute("#/workflows/quick-fix");
+assert(detail.kind === "workflow-detail" && detail.name === "quick-fix", "#/workflows/<name> is detail");
+assert(parseHashRoute("#/workflows/a%20b").name === "a b", "detail name is decoded");
+assert(routeHash({ kind: "workflows" }) === "#/workflows", "catalog route hash");
+assert(routeHash({ kind: "workflow-detail", name: "quick-fix" }) === "#/workflows/quick-fix", "detail route hash");
+assert(routeHash({ kind: "board" }) === "#/", "board route hash");
+`
+	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("workflow hash route JS check failed: %v\n%s", err, string(out))
+	}
+}

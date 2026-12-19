@@ -5443,7 +5443,7 @@ func TestUIServesBrandMark(t *testing.T) {
 		}
 	})
 
-	t.Run("ui links the favicon and the brand to the root", func(t *testing.T) {
+	t.Run("ui links the favicon and the brand to the board", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 
@@ -5453,7 +5453,7 @@ func TestUIServesBrandMark(t *testing.T) {
 		body := recorder.Body.String()
 		for _, want := range []string{
 			`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
-			`<a class="brand" href="/">`,
+			`<a class="brand" href="#/">`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body is missing %q", want)
