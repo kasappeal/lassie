@@ -248,11 +248,11 @@ func TestExecutorCoordinateRun(t *testing.T) {
 				t.Errorf("briefing missing %q:\n%.400s", want, briefing)
 			}
 		}
-		if run.Metadata["executor"] != "herdrcore" || run.Metadata["agent_name"] != "lassie-run1" {
-			t.Errorf("metadata = %v, want executor herdrcore and coordinator agent_name", run.Metadata)
+		if run.Metadata["executor"] != "herdr-core" || run.Metadata["agent_name"] != "lassie-run1" {
+			t.Errorf("metadata = %v, want executor herdr-core and coordinator agent_name", run.Metadata)
 		}
 		if _, ok := run.Metadata["workspace_id"]; ok {
-			t.Errorf("metadata = %v, want no workspace_id under flat herdrcore terminals", run.Metadata)
+			t.Errorf("metadata = %v, want no workspace_id under flat herdr-core terminals", run.Metadata)
 		}
 		events, err := store.TaskRunEvents(ctx, "run-1")
 		if err != nil {

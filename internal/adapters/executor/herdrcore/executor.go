@@ -532,7 +532,7 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
-	run.Metadata["executor"] = "herdrcore"
+	run.Metadata["executor"] = "herdr-core"
 	run.Metadata["agent_name"] = agentName
 	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
 		ID:        "execution-" + run.ID,
@@ -571,7 +571,7 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 
-	run.Metadata["executor"] = "herdrcore"
+	run.Metadata["executor"] = "herdr-core"
 	run.Metadata["agent_name"] = agentName
 	payload, err := json.Marshal(CoordinatorReplacedEvent{Attempt: deaths, AgentName: agentName})
 	if err != nil {

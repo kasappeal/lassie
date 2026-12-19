@@ -258,7 +258,7 @@ func herdrcoreServicePaths(t *testing.T, root string) runtimePaths {
 limits:
   max_parallel_runs: 2
 defaults:
-  executor: herdrcore
+  executor: herdr-core
 projects:
   demo:
     path: %q

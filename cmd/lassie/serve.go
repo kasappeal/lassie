@@ -26,7 +26,7 @@ import (
 )
 
 // chooseExecutor selects the run executor declared by the configuration.
-// "herdr" and "herdrcore" drive real pi sessions; anything else validated by
+// "herdr" and "herdr-core" drive real pi sessions; anything else validated by
 // the config loader means the deterministic fake executor.
 func chooseExecutor(configSource *app.ConfigSource, store *sqlite.Store, workflows app.WorkflowSource, artifactsDir, configDir, socket, binaryPath string) app.RunExecutor {
 	projects := configSource.Current()

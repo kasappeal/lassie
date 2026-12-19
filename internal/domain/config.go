@@ -14,12 +14,12 @@ const (
 )
 
 // Supported executors. "fake" runs the deterministic fake executor; "herdr"
-// drives real pi sessions through the Herdr CLI; "herdrcore" drives real pi
+// drives real pi sessions through the Herdr CLI; "herdr-core" drives real pi
 // sessions through the herdr-core `hc` CLI.
 const (
 	ExecutorFake      = "fake"
 	ExecutorHerdr     = "herdr"
-	ExecutorHerdrcore = "herdrcore"
+	ExecutorHerdrcore = "herdr-core"
 )
 
 type Config struct {
