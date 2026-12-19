@@ -2,7 +2,9 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -208,7 +210,18 @@ func Load(path string) (domain.Config, error) {
 	}
 	defer file.Close()
 
-	decoder := yaml.NewDecoder(file)
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return domain.Config{}, fmt.Errorf("read config %q: %w", path, err)
+	}
+	return parseConfigBytes(path, data)
+}
+
+// parseConfigBytes decodes and validates configuration bytes as if they were
+// stored at path (so relative prompt_file and script paths resolve from the
+// config file's directory).
+func parseConfigBytes(path string, data []byte) (domain.Config, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 
 	var raw fileConfig

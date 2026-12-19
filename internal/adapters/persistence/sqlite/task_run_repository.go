@@ -180,6 +180,18 @@ func (s *Store) CountActiveTaskRuns(ctx context.Context) (int, error) {
 	return count, nil
 }
 
+// CountActiveRunsByProject counts queued, running, and waiting-with-user runs
+// for one project.
+func (s *Store) CountActiveRunsByProject(ctx context.Context, project string) (int, error) {
+	query := `SELECT COUNT(*) FROM task_runs
+		WHERE project = ? AND status IN ('queued', 'running', 'waiting_for_user')`
+	var count int
+	if err := s.db.QueryRowContext(ctx, query, project).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count active runs for project %q: %w", project, err)
+	}
+	return count, nil
+}
+
 const taskRunColumns = `r.id, r.project, r.base_commit, r.source, r.execution_metadata, r.workflow_snapshot, r.status, r.current_step, r.created_at, r.completed_at,
 	t.id, t.title, t.slug, t.input, t.created_at`
 

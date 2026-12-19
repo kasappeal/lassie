@@ -235,8 +235,10 @@ func runWorkflowsCommand(paths runtimePaths, args []string) error {
 		return err
 	}
 
-	var names []string
-	status, raw, err := newAPIClient(paths.socket).do(http.MethodGet, "/v1/workflows", nil, &names)
+	var entries []struct {
+		Name string `json:"name"`
+	}
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodGet, "/v1/workflows", nil, &entries)
 	if err != nil {
 		return err
 	}
@@ -246,8 +248,8 @@ func runWorkflowsCommand(paths runtimePaths, args []string) error {
 	if *asJSON {
 		return printRawJSON(raw)
 	}
-	for _, name := range names {
-		fmt.Println(name)
+	for _, entry := range entries {
+		fmt.Println(entry.Name)
 	}
 	return nil
 }

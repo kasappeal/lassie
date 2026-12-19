@@ -103,7 +103,7 @@ Registered projects: name, path, worktree mode.
 
 ### `lassie workflows [--json]`
 
-Available workflows: name and description.
+Available workflows: names, sorted, one per line.
 
 ## Coordinator control
 
