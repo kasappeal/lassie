@@ -28,7 +28,7 @@ limits:
   max_parallel_runs: 2        # runs allowed in "running" at once; must be >= 1
 
 defaults:
-  executor: herdr             # fake | herdr — read once at service start
+  executor: herdr             # fake | herdr | herdrcore — read once at service start
   harness: pi                 # the only harness today
   model:                      # fallback model for steps and coordinators
   thinking:                   # fallback thinking level for steps and coordinators
@@ -65,7 +65,7 @@ projects:
 
 - `version` — must be `1`.
 - `limits.max_parallel_runs` — scheduler capacity. Additional runs wait `queued`. `waiting_for_user` runs hold their slot.
-- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails) or `herdr` (real pi sessions). Read **once at service start**; changing it requires a restart.
+- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails), `herdr` (real pi sessions in the Herdr TUI), or `herdrcore` (real pi sessions through herdr-core's `hc` CLI). `herdrcore` uses flat named terminals with no workspaces or tabs, reads status from pi's OSC 7501 reports (`PI_PROGRAM_STATUS=1` is set for agent sessions), and ignores `close_tabs` and workspace naming. Read **once at service start**; changing it requires a restart.
 - `defaults.harness` — must be `pi`.
 - `defaults.model` — fallback model when a step or coordinator declares none.
 - `defaults.thinking` — fallback thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) when a step or coordinator declares none. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
