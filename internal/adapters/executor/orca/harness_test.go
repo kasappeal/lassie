@@ -16,6 +16,24 @@ func TestHarnessLaunchArgs(t *testing.T) {
 		}
 	})
 
+	t.Run("claude translates model and thinking into effort", func(t *testing.T) {
+		args, err := HarnessLaunchArgs("claude", "claude-sonnet-5-5", "xhigh")
+		if err != nil {
+			t.Fatalf("HarnessLaunchArgs() unexpected error: %v", err)
+		}
+		if strings.Join(args, " ") != "--model claude-sonnet-5-5 --effort xhigh" {
+			t.Errorf("args = %v, want the claude flags", args)
+		}
+	})
+
+	t.Run("claude refuses levels it has no effort for", func(t *testing.T) {
+		for _, level := range []string{"off", "minimal"} {
+			if _, err := HarnessLaunchArgs("claude", "", level); err == nil {
+				t.Errorf("HarnessLaunchArgs(claude, %q) unexpected nil error", level)
+			}
+		}
+	})
+
 	t.Run("empty settings launch nothing", func(t *testing.T) {
 		args, err := HarnessLaunchArgs("pi", "", "")
 		if err != nil {

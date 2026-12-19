@@ -138,11 +138,10 @@ func (c Config) coordinatorThinking(thinking string) string {
 
 // checkExecutorHarness rejects harnesses the configured executor cannot
 // run. herdr-core and herdr-app launch pi only: they read agent status from
-// pi's own terminal reports. orca launches pi only: no other harness has
-// been checked against it.
+// pi's own terminal reports.
 func (c Config) checkExecutorHarness(where, harness string) error {
 	switch c.Defaults.Executor {
-	case ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca:
+	case ExecutorHerdrcore, ExecutorHerdrapp:
 		if harness != DefaultHarness {
 			return fmt.Errorf("%s: executor %s only runs the pi harness, got %q", where, c.Defaults.Executor, harness)
 		}

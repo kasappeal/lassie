@@ -495,6 +495,10 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{name: "invalid defaults.thinking", content: "version: 1\ndefaults:\n  thinking: aggressive\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "invalid defaults.coordinator.thinking", content: "version: 1\ndefaults:\n  coordinator:\n    thinking: aggressive\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "invalid coordinator thinking", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    thinking: aggressive\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown defaults.harness", content: "version: 1\ndefaults:\n  harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown coordinator harness", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "claude defaults with a pi-only thinking level", content: "version: 1\ndefaults:\n  harness: claude\n  thinking: minimal\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "claude coordinator inherits a pi-only defaults.thinking", content: "version: 1\ndefaults:\n  thinking: off\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "project references unknown coordinator", content: "version: 1\nprojects:\n  lassie:\n    path: /lassie\n    coordinator: boss\n"},
 		{name: "project allowlist with empty name", content: "version: 1\nprojects:\n  lassie:\n    path: /lassie\n    workflows: [\"\"]\n"},
 		{name: "project allowlist with duplicate", content: "version: 1\nprojects:\n  lassie:\n    path: /lassie\n    workflows: [quick-fix, quick-fix]\n"},
@@ -507,12 +511,7 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{name: "relative project path", content: "version: 1\nprojects:\n  lassie:\n    path: Projects/Lassie\n"},
 		{name: "zero parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: 0\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "negative parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: -1\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "unknown defaults.harness", content: "version: 1\ndefaults:\n  harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "unknown coordinator harness", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "claude defaults with a pi-only thinking level", content: "version: 1\ndefaults:\n  harness: claude\n  thinking: minimal\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "claude coordinator inherits a pi-only defaults.thinking", content: "version: 1\ndefaults:\n  thinking: off\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "claude workers under herdr-core", content: "version: 1\ndefaults:\n  executor: herdr-core\n  harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "claude workers under orca", content: "version: 1\ndefaults:\n  executor: orca\n  harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "claude coordinator under herdr-app", content: "version: 1\ndefaults:\n  executor: herdr-app\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "unknown executor", content: "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  lassie:\n    path: /lassie\n"},
 	}
@@ -545,6 +544,27 @@ projects:
 	}
 	if config.Defaults.Harness != "claude" || config.Defaults.Coordinator.Harness != "claude" {
 		t.Errorf("harnesses = %q / %q, want claude for workers and coordinator", config.Defaults.Harness, config.Defaults.Coordinator.Harness)
+	}
+}
+
+func TestLoadClaudeHarnessUnderOrca(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+defaults:
+  executor: orca
+  harness: claude
+  coordinator:
+    harness: claude
+projects:
+  lassie:
+    path: /lassie
+`)
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	if config.Defaults.Harness != "claude" || config.Defaults.Coordinator.Harness != "claude" {
+		t.Errorf("harnesses = %q / %q, want claude under orca", config.Defaults.Harness, config.Defaults.Coordinator.Harness)
 	}
 }
 

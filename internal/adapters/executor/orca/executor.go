@@ -726,21 +726,24 @@ func (e Executor) withStepScriptEnv(run domain.TaskRun, runDir, role, stepID str
 	return env, nil
 }
 
-// startAgent types pi's launch command into a terminal, waits for Orca's
-// readiness idle, and best-effort restores the pane title. With a step
-// script, pi launches through the script with its absolute host path so the
-// terminal's shell PATH cannot bypass it.
-func (e Executor) startAgent(ctx context.Context, run domain.TaskRun, handle, label string, launchArgs []string, env map[string]string) error {
+// startAgent types the harness's launch command into a terminal, waits for
+// Orca's readiness idle, and best-effort restores the pane title. With a step
+// script, the harness launches through the script with its absolute host path
+// so the terminal's shell PATH cannot bypass it.
+func (e Executor) startAgent(ctx context.Context, run domain.TaskRun, handle, label, harness string, launchArgs []string, env map[string]string) error {
+	if harness == "" {
+		harness = domain.DefaultHarness
+	}
 	script := env["LASSIE_STEP_SCRIPT"]
 	var words []string
 	if script != "" {
-		piPath := "pi"
-		if path, err := exec.LookPath("pi"); err == nil && path != "" {
-			piPath = path
+		harnessPath := harness
+		if path, err := exec.LookPath(harness); err == nil && path != "" {
+			harnessPath = path
 		}
-		words = append([]string{script, piPath}, launchArgs...)
+		words = append([]string{script, harnessPath}, launchArgs...)
 	} else {
-		words = append([]string{"pi"}, launchArgs...)
+		words = append([]string{harness}, launchArgs...)
 	}
 	quoted := make([]string, len(words))
 	for i, word := range words {
@@ -776,7 +779,7 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	launchArgs, err := e.coordinatorLaunchArgs(run)
+	harness, launchArgs, err := e.coordinatorLaunchArgs(run)
 	if err != nil {
 		return sessionInfo{}, err
 	}
@@ -784,7 +787,7 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	if err := e.startAgent(ctx, run, handle, "coordinator", launchArgs, env); err != nil {
+	if err := e.startAgent(ctx, run, handle, "coordinator", harness, launchArgs, env); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", handle, err)
 	}
 
@@ -824,7 +827,7 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	launchArgs, err := e.coordinatorLaunchArgs(run)
+	harness, launchArgs, err := e.coordinatorLaunchArgs(run)
 	if err != nil {
 		return sessionInfo{}, err
 	}
@@ -832,7 +835,7 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	if err := e.startAgent(ctx, run, handle, "coordinator", launchArgs, env); err != nil {
+	if err := e.startAgent(ctx, run, handle, "coordinator", harness, launchArgs, env); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", handle, err)
 	}
 
@@ -858,9 +861,9 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 	return sessionInfo{agentName: handle}, nil
 }
 
-// coordinatorLaunchArgs resolves the referenced coordinator's harness
-// settings; the built-in persona runs on the configured defaults.
-func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
+// coordinatorLaunchArgs resolves the referenced coordinator's harness and
+// launch settings; the built-in persona runs on the configured defaults.
+func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) (string, []string, error) {
 	cfg := e.configForRun(run.ID)
 	harness := cfg.Defaults.Coordinator.Harness
 	model, thinking := cfg.Defaults.Coordinator.Model, cfg.Defaults.Coordinator.Thinking
@@ -882,9 +885,9 @@ func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
 	// fails here instead of silently starting pi.
 	args, err := HarnessLaunchArgs(harness, model, thinking)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	return append(args, harnessParams...), nil
+	return harness, append(args, harnessParams...), nil
 }
 
 // CoordinatorReplacedEvent records a coordinator death in the ledger.
@@ -942,7 +945,7 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("create terminal of step %q: %w", stepID, err)
 	}
-	if err := e.startAgent(ctx, run, handle, stepID, launchArgs, env); err != nil {
+	if err := e.startAgent(ctx, run, handle, stepID, harness, launchArgs, env); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", handle, err)
 	}
 	return app.StepSession{AgentName: handle, WorkspaceID: workspace.ID, PaneID: handle}, nil

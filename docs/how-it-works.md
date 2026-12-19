@@ -206,7 +206,7 @@ With `harness_params: ["--foo"]` on that step, the launch ends with `--thinking 
 
 ### Claude
 
-[Claude Code](https://docs.claude.com/en/docs/claude-code) is Anthropic's terminal coding agent (`harness: claude`). It runs under the `herdr` executor only; `herdr-core`, `herdr-app`, and `orca` run pi alone.
+[Claude Code](https://docs.claude.com/en/docs/claude-code) is Anthropic's terminal coding agent (`harness: claude`). It runs under the `herdr` and `orca` executors; `herdr-core` and `herdr-app` run pi alone.
 
 | Setting | claude flag | Values |
 | --- | --- | --- |
@@ -218,6 +218,12 @@ So a step with `harness: claude`, `model: opus` and `thinking: high` starts, und
 ```text
 herdr agent start <name> --kind claude --pane <pane> -- \
   --model opus --effort high
+```
+
+Under Orca, Lassie types the launch command into the terminal:
+
+```text
+claude --model opus --effort high
 ```
 
 **Trust the project once.** Claude asks "do you trust this folder?" the first time it starts in a repository, and waits there. Lassie cannot answer that prompt, so the session never becomes ready and the run fails at start with an `agent_not_ready` error from Herdr. Run `claude` once in the project's main checkout and accept. Claude Code 2.1.63 and later remember the answer for every worktree of that repository, so runs in Lassie's worktrees do not ask again. `--dangerously-skip-permissions` does not skip this prompt.

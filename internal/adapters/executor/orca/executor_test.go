@@ -387,6 +387,42 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 	})
 
+	t.Run("launches the coordinator on the configured claude harness", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		newCoordinatorRun(t, store)
+
+		runner := &fakeRunner{responses: append(
+			freshCoordinatorResponses("/project", "term_c1", "repo-1::/project", "repo-1"),
+			briefingTurnResponses([]string{"settled"})...,
+		)}
+		settled := false
+		runner.onCall = func(index int, args []string) {
+			if !settled && containsAll(args, []string{"terminal", "send", "## Protocol"}) {
+				settled = true
+				settleRunForTest(t, store, mustRun(t, store, "run-1"), domain.RunSucceeded, "done")
+			}
+		}
+		cfg := coordinatorProjects()
+		cfg.Defaults.Coordinator.Harness = "claude"
+		cfg.Defaults.Coordinator.Model = "claude-opus-5-5"
+		cfg.Defaults.Coordinator.Thinking = "medium"
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), cfg, testCatalog(), "", "sock", "lassie")
+
+		if _, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project"); err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		launch := flagValue(runner.calls[4].args, "--text")
+		want := `LASSIE_BIN='lassie' LASSIE_RUN_ID='run-1' LASSIE_SOCKET='sock' 'claude' '--model' 'claude-opus-5-5' '--effort' 'medium'`
+		if launch != want {
+			t.Errorf("coordinator launch = %q, want %q", launch, want)
+		}
+	})
+
 	t.Run("handles a settled turn without run progress and never reports blocked", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
@@ -589,22 +625,36 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 	})
 
-	t.Run("StartStepAgent refuses a harness other than pi without calling Orca", func(t *testing.T) {
+	t.Run("launches a claude step through the configured default harness", func(t *testing.T) {
 		store, dir := openStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Workflow = domain.WorkflowSnapshot{
 			Version: 1,
 			Name:    "quick-fix",
-			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Harness: "claude"}},
+			Steps: []domain.WorkflowStep{
+				{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Fix it"},
+			},
 		}
-		runner := &fakeRunner{}
-		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		cfg := coordinatorProjects()
+		cfg.Defaults.Harness = "claude"
+		cfg.Defaults.Model = "claude-sonnet-5-5"
+		cfg.Defaults.Thinking = "high"
+		runner := &fakeRunner{responses: []response{
+			workspaceHit("repo-1::/project", "repo-1"),
+			terminalCreate("term_w1"),
+			okResponse(),
+			waitSatisfied(),
+			okResponse(),
+		}}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), cfg, testCatalog(), "", "sock", "lassie")
 
-		if _, err := executor.StartStepAgent(ctx, run, "implement"); err == nil || !strings.Contains(err.Error(), `harness "claude"`) {
-			t.Fatalf("StartStepAgent() error = %v, want the claude harness refused", err)
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
+			t.Fatalf("StartStepAgent() unexpected error: %v", err)
 		}
-		if len(runner.calls) != 0 {
-			t.Errorf("calls = %+v, want nothing launched", runner.calls)
+		launch := flagValue(runner.calls[2].args, "--text")
+		want := `LASSIE_RUN_ID='run-1' LASSIE_STEP_ID='implement' 'claude' '--model' 'claude-sonnet-5-5' '--effort' 'high'`
+		if launch != want {
+			t.Errorf("launch = %q, want %q", launch, want)
 		}
 	})
 

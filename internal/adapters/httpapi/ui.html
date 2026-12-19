@@ -3955,6 +3955,7 @@ main {
 
   const WORKFLOW_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
   const WORKFLOW_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  const CLAUDE_THINKING_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
   function currentLocationHash() {
     if (typeof window === "undefined" || !window.location) return "#/";
@@ -4299,8 +4300,9 @@ main {
         const hasFile = String(step.prompt_file || "") !== "";
         if (hasPrompt === hasFile) add(field("prompt"), ownPrefix + "exactly one of prompt or prompt_file is required");
         if (/^\//.test(step.prompt_file || "") || /^[A-Za-z]:[\\/]/.test(step.prompt_file || "")) add(field("prompt_file"), ownPrefix + "prompt_file must be relative to the workflow file");
-        if (step.harness && step.harness !== "pi") add(field("harness"), ownPrefix + `unsupported harness "${step.harness}"`);
+        if (step.harness && step.harness !== "pi" && step.harness !== "claude") add(field("harness"), ownPrefix + `unsupported harness "${step.harness}"`);
         if (step.thinking && !WORKFLOW_THINKING_LEVELS.includes(step.thinking)) add(field("thinking"), ownPrefix + `unsupported thinking level "${step.thinking}" (harness pi accepts off, minimal, low, medium, high, xhigh, max)`);
+        else if (step.harness === "claude" && step.thinking && !CLAUDE_THINKING_LEVELS.includes(step.thinking)) add(field("thinking"), ownPrefix + `unsupported thinking level "${step.thinking}" (harness claude accepts low, medium, high, xhigh, max)`);
         validateTemplate(step.prompt, field("prompt"), ownPrefix);
       } else if (type === "approval") {
         if (String(step.title || "") === "") add(field("title"), ownPrefix + "approval title is required");

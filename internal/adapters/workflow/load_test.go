@@ -74,6 +74,30 @@ steps:
 	}
 }
 
+func TestLoadClaudeStep(t *testing.T) {
+	path := writeWorkflow(t, `
+version: 1
+name: claude-step
+steps:
+  - id: review
+    type: agent
+    harness: claude
+    model: claude-sonnet-5-5
+    thinking: max
+    prompt: Review {{ task.input }}
+  - id: fix
+    type: agent
+    prompt: Fix it
+`)
+	workflow, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	if got := workflow.Steps[0]; got.Harness != "claude" || got.Thinking != "max" {
+		t.Errorf("review step = %+v, want a claude step with thinking max", got)
+	}
+}
+
 func TestLoadParallelGroup(t *testing.T) {
 	path := writeWorkflow(t, `
 version: 1
@@ -111,31 +135,6 @@ steps:
 	}
 	if group.Steps[0].MaxAttempts != 1 || group.Steps[1].MaxAttempts != 2 {
 		t.Errorf("child MaxAttempts = %d, %d, want 1, 2", group.Steps[0].MaxAttempts, group.Steps[1].MaxAttempts)
-	}
-}
-
-func TestLoadClaudeStep(t *testing.T) {
-	path := writeWorkflow(t, `
-version: 1
-name: claude-step
-steps:
-  - id: review
-    type: agent
-    harness: claude
-    model: opus
-    thinking: max
-    prompt: Review {{ task.input }}
-  - id: fix
-    type: agent
-    thinking: minimal
-    prompt: Fix it
-`)
-	workflow, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load() unexpected error: %v", err)
-	}
-	if got := workflow.Steps[0]; got.Harness != "claude" || got.Thinking != "max" {
-		t.Errorf("review step = %+v, want a claude step with thinking max", got)
 	}
 }
 
