@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kasappeal/lassie/internal/adapters/executor/herdr"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // apiClient talks to the service over its Unix socket with a plain HTTP
@@ -646,8 +647,9 @@ func runMessageCommand(paths runtimePaths, args []string) error {
 }
 
 // runAttachCommand connects the user's foreground terminal to the run's agent
-// session through Herdr. Takeover moves the session from Herdr's window into
-// the calling terminal.
+// session. Herdr runs can be attached (takeover moves the session out of
+// Herdr's window into the calling terminal); orca runs are rejected because
+// Orca has no attachable session.
 func runAttachCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("attach", flag.ContinueOnError)
 	takeover := flags.Bool("takeover", false, "move the session out of Herdr's window into this terminal")
@@ -662,6 +664,9 @@ func runAttachCommand(paths runtimePaths, args []string) error {
 	run, err := fetchRun(paths, rest[0])
 	if err != nil {
 		return err
+	}
+	if run.Metadata["executor"] == domain.ExecutorOrca {
+		return fmt.Errorf("attach is not supported for orca runs — open the run's workspace in Orca")
 	}
 	agentName := run.Metadata["agent_name"]
 	if agentName == "" {

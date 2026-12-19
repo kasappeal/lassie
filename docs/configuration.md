@@ -29,7 +29,7 @@ limits:
   max_parallel_runs: 2        # runs allowed in "running" at once; must be >= 1
 
 defaults:
-  executor: herdr             # fake | herdr | herdr-core | herdr-app — read once at service start
+  executor: herdr             # fake | herdr | herdr-core | herdr-app | orca — read once at service start
   harness: pi                 # the only harness today
   model:                      # fallback model for steps and coordinators
   thinking:                   # fallback thinking level for steps and coordinators
@@ -66,7 +66,7 @@ projects:
 
 - `version` — must be `1`.
 - `limits.max_parallel_runs` — scheduler capacity. Additional runs wait `queued`. `waiting_for_user` runs hold their slot.
-- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails), `herdr` (real pi sessions in the Herdr TUI), `herdr-core` (real pi sessions through herdr-core's `hc` CLI), or `herdr-app` (the same `herdr-core` execution plus Herdr Desktop visibility). `herdr-core` uses flat named terminals with no workspaces or tabs, reads status from pi's OSC 7501 reports (`PI_PROGRAM_STATUS=1` is set for agent sessions), and ignores `close_tabs` and workspace naming. `herdr-app` creates one Herdr Desktop space per run named `🐶 <title>` (folder: the run worktree or project path) and one named tab per session (`coordinator`, `<step>`), labels every `hc run` with `herdr.space=<space-id>` (Herdr Desktop opens the session's tab, which Lassie then names), persists the space id as `workspace_id` in run metadata before the first terminal launch, renames the space after triage, and closes the space on `lassie delete`; `close_tabs` closes a step's tab when its tab id was resolved. Any window/CLI failure is logged and the run continues headless exactly like `herdr-core` (no space, no window labels, no tab ids). Read **once at service start**; changing it requires a restart.
+- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails), `herdr` (real pi sessions in the Herdr TUI), `herdr-core` (real pi sessions through herdr-core's `hc` CLI), `herdr-app` (the same `herdr-core` execution plus Herdr Desktop visibility), or `orca` (terminal agent sessions through the Orca CLI; no attach, no `blocked` state, and a hidden Orca workspace left behind on delete). `herdr-core` uses flat named terminals with no workspaces or tabs, reads status from pi's OSC 7501 reports (`PI_PROGRAM_STATUS=1` is set for agent sessions), and ignores `close_tabs` and workspace naming. `herdr-app` creates one Herdr Desktop space per run named `🐶 <title>` (folder: the run worktree or project path) and one named tab per session (`coordinator`, `<step>`), labels every `hc run` with `herdr.space=<space-id>` (Herdr Desktop opens the session's tab, which Lassie then names), persists the space id as `workspace_id` in run metadata before the first terminal launch, renames the space after triage, and closes the space on `lassie delete`; `close_tabs` closes a step's tab when its tab id was resolved. Any window/CLI failure is logged and the run continues headless exactly like `herdr-core` (no space, no window labels, no tab ids). Read **once at service start**; changing it requires a restart.
 - `defaults.harness` — must be `pi`.
 - `defaults.model` — fallback model when a step or coordinator declares none.
 - `defaults.thinking` — fallback thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) when a step or coordinator declares none. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
@@ -116,7 +116,7 @@ When `step_script` is configured on a project (or inherited from `defaults`), La
 
 - For agent sessions, `$1` is the resolved path to the real harness executable on the host, and `"${@:2}"` are the launch flags (`--model`, `--thinking`).
 - For command steps, the arguments are `/bin/bash -c <command>`; the step's exit code is the script's exit code.
-- Lassie types the full command (script, absolute harness path, flags) into the session's terminal, so the shell's own `PATH` setup cannot bypass the script. The script must keep the harness in the foreground of that terminal (`exec "$@"`, or `exec bwrap ... -- "$@"`): Herdr detects the agent there and Lassie waits up to 60 seconds for it to be ready.
+- Lassie types the full command (script, absolute harness path, flags) into the session's terminal, so the shell's own `PATH` setup cannot bypass the script. The script must keep the harness in the foreground of that terminal (`exec "$@"`, or `exec bwrap ... -- "$@"`): the execution environment detects the agent there and Lassie waits up to 60 seconds for it to be ready.
 - Environment variables provided to `step_script`:
   - `LASSIE_RUN_ID` — the run ID
   - `LASSIE_ROLE` — `"coordinator"` for the coordinator session, `"worker"` for agent and command steps
