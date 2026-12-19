@@ -133,7 +133,12 @@ func collectPromptFileDiagnostics(workflowName, dir string, steps []domain.Workf
 		if step.PromptFile == "" {
 			continue
 		}
-		if _, err := os.ReadFile(filepath.Join(dir, step.PromptFile)); err != nil {
+		path, err := domain.PromptFilePath(dir, step.PromptFile)
+		if err != nil {
+			*diagnostics = append(*diagnostics, fmt.Sprintf("workflow %q: step %q: %v", workflowName, step.ID, err))
+			continue
+		}
+		if _, err := os.ReadFile(path); err != nil {
 			*diagnostics = append(*diagnostics, fmt.Sprintf("workflow %q: read prompt for step %q: %v", workflowName, step.ID, err))
 		}
 	}

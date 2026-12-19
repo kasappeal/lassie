@@ -215,13 +215,13 @@ Catalog of workflow files on disk (`<configDir>/workflows/<name>.yaml`), sorted 
 
 ### `GET /v1/workflows/{name}`
 
-Full definition of one workflow: the catalog fields above plus `steps`, an array of schema-shaped step objects (`id`, `type`, `harness`, `model`, `thinking`, `prompt`, `prompt_file`, `title`, `message`, `run`, `max_attempts`, and nested `steps` for parallel group children); `max_attempts` is omitted when it is the default `1`. A file that cannot be loaded returns `200` with `valid: false`, `diagnostics: [<load error>]`, and `steps: []`. Unknown name: `404`. `prompt_file` is path-only everywhere: it is validated as an existing readable file relative to the workflow file's directory, and its content is never read or edited through the API.
+Full definition of one workflow: the catalog fields above plus `steps`, an array of schema-shaped step objects (`id`, `type`, `harness`, `model`, `thinking`, `prompt`, `prompt_file`, `title`, `message`, `run`, `max_attempts`, and nested `steps` for parallel group children); `max_attempts` is omitted when it is the default `1`. A file that cannot be loaded returns `200` with `valid: false`, `diagnostics: [<load error>]`, and `steps: []`. Unknown name: `404`. `prompt_file` is path-only everywhere: it is validated as an existing readable file relative to the workflow file's directory and confined to it (absolute paths and `..` escapes are rejected), and its content is never read or edited through the API.
 
 ### `POST /v1/workflows`
 
 Create a workflow from `{name, description, steps}` (step objects use the same schema field names as the detail response; there is no `version` field — the server always writes `version: 1`).
 
-The candidate is validated with the same rules as `lassie reload` before anything is written: workflow validation rules, readable `prompt_file` paths relative to the workflow directory, and a non-empty `description` when the workflow name is allowlisted by any project (returned as a field error on `description`). Files are written atomically (temp file + rename), then the same reload as [`POST /v1/reload`](#post-v1reload) runs.
+The candidate is validated with the same rules as `lassie reload` before anything is written: workflow validation rules, readable `prompt_file` paths confined to the workflow directory, and a non-empty `description` when the workflow name is allowlisted by any project (returned as a field error on `description`). Files are written atomically (temp file + rename), then the same reload as [`POST /v1/reload`](#post-v1reload) runs.
 
 `201` with the detail shape · `400` invalid name, malformed JSON, or validation failure with the field payload below · `409` a workflow with that name already exists · `503` workflow editing is not wired (`workflow editing is not enabled`) or no reloader is wired (`config reload is not enabled`). If the post-write reload rejects the new state (for example a concurrent disk edit), the response is `500` stating that the file was written but reload rejected it; the file stays on disk and the previously active configuration remains unchanged until a later successful reload.
 

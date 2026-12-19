@@ -228,7 +228,15 @@ func checkPromptFiles(dir string, steps []domain.WorkflowStep, prefix string) []
 		if step.PromptFile == "" {
 			continue
 		}
-		if _, err := os.ReadFile(filepath.Join(dir, step.PromptFile)); err != nil {
+		path, pathErr := domain.PromptFilePath(dir, step.PromptFile)
+		if pathErr != nil {
+			errs = append(errs, domain.FieldError{
+				Field:   base + ".prompt_file",
+				Message: fmt.Sprintf("step %q: %v", step.ID, pathErr),
+			})
+			continue
+		}
+		if _, err := os.ReadFile(path); err != nil {
 			errs = append(errs, domain.FieldError{
 				Field:   base + ".prompt_file",
 				Message: fmt.Sprintf("read prompt for step %q: %v", step.ID, err),

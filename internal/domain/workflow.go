@@ -125,6 +125,19 @@ func copySteps(steps []WorkflowStep) []WorkflowStep {
 	return copied
 }
 
+// PromptFilePath resolves a workflow step's prompt_file within dir, rejecting
+// absolute paths and paths that escape dir.
+func PromptFilePath(dir, rel string) (string, error) {
+	if filepath.IsAbs(rel) {
+		return "", errors.New("prompt_file must be relative to the workflow file")
+	}
+	clean := filepath.Clean(rel)
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", errors.New("prompt_file must stay within the workflow file's directory")
+	}
+	return filepath.Join(dir, clean), nil
+}
+
 // FieldError reports one workflow validation violation. Field uses the
 // workflow field path grammar: name, description, steps[i].<yaml-field>, or
 // steps[i].steps[j].<yaml-field> for parallel group children.
@@ -244,8 +257,10 @@ func validateStep(step WorkflowStep, base, prefix string, seenIDs, previousSteps
 		if (step.Prompt == "") == (step.PromptFile == "") {
 			emit(base+".prompt", "step %q: exactly one of prompt or prompt_file is required", step.ID)
 		}
-		if filepath.IsAbs(step.PromptFile) {
-			emit(base+".prompt_file", "step %q: prompt_file must be relative to the workflow file", step.ID)
+		if step.PromptFile != "" {
+			if _, err := PromptFilePath("", step.PromptFile); err != nil {
+				emit(base+".prompt_file", "step %q: %v", step.ID, err)
+			}
 		}
 		if step.Harness != "" && step.Harness != DefaultHarness {
 			emit(base+".harness", "step %q: unsupported harness %q", step.ID, step.Harness)

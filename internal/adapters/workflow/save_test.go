@@ -197,4 +197,58 @@ func TestDirectorySaveValidationWritesNothing(t *testing.T) {
 	if _, err := directory.Create(valid); err != nil {
 		t.Fatalf("Create(with readable prompt_file) error: %v", err)
 	}
+
+	promptsDir := filepath.Join(dir, "prompts")
+	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(promptsDir, "plan.md"), []byte("nested prompt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nested := app.WorkflowCandidate{
+		Name:  "nested-prompt",
+		Steps: []domain.WorkflowStep{{ID: "write", Type: domain.StepTypeAgent, PromptFile: "prompts/plan.md"}},
+	}
+	if _, err := directory.Create(nested); err != nil {
+		t.Fatalf("Create(with nested readable prompt_file) error: %v", err)
+	}
+}
+
+func TestDirectoryRejectsEscapingPromptFiles(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "workflows")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(parent, "outside.md")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	directory := workflow.NewDirectory(dir)
+
+	for _, tc := range []struct {
+		name       string
+		promptFile string
+	}{
+		{name: "parent traversal", promptFile: "../outside.md"},
+		{name: "nested traversal", promptFile: "prompts/../../outside.md"},
+		{name: "absolute path", promptFile: outside},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := directory.Create(app.WorkflowCandidate{
+				Name:  "traverse",
+				Steps: []domain.WorkflowStep{{ID: "write", Type: domain.StepTypeAgent, PromptFile: tc.promptFile}},
+			})
+			var validationErr *app.ValidationError
+			if !errors.As(err, &validationErr) {
+				t.Fatalf("Create() error = %v, want *app.ValidationError", err)
+			}
+			if len(validationErr.Fields) != 1 || validationErr.Fields[0].Field != "steps[0].prompt_file" || !strings.Contains(validationErr.Fields[0].Message, "prompt_file") {
+				t.Errorf("validation fields = %+v", validationErr.Fields)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "traverse.yaml")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("escaping prompt_file candidate was written: %v", err)
+			}
+		})
+	}
 }
