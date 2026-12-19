@@ -39,7 +39,7 @@ Use cases and **ports** — the interfaces adapters fulfill and the app consumes
 - `Git` — inspection, worktree creation, and worktree/branch removal on run deletion. A deep module: four methods, a lot of behavior (orphan-branch recovery, reattachment, base-commit pinning, safe teardown).
 - `WorkflowSource` — resolve a named workflow into an immutable snapshot; list names.
 - `RunExecutor` — runs one run to settlement, returning facts (the scheduler owns transitions).
-- `LifecycleHookRunner` — runs a project's `setup_script` before execution and again before an answer or a settled-run message (restoring what it prepared), and `teardown_script` on terminal settlement (`succeeded`, `failed`, `cancelled`) and on delete.
+- `LifecycleHookRunner` — runs a project's `setup_script` before execution and again before an answer or a settled-run message (restoring what it prepared), and `teardown_script` on delete (and when `setup_script` itself fails). Settling or cancelling a run does not run `teardown_script`: the coordinator session outlives settlement and must keep its shell for later messages.
 - `StepAgentSpawner`, `AgentMessenger`, `StepWatcher`, `StepCommandRunner`, `StepTabCloser` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker, run a deterministic command step, and close a step's execution tab once the step succeeds. A `StepWatcher` that also implements the optional `StepOutputReader` hands the worker's last output to `wait-step`; the port names no tool, so an executor other than Herdr implements it its own way (or not at all).
 - `BuildBriefing` — the single builder of run facts, shared by the socket API (when it existed) and the executors that inject facts into prompts.
 
@@ -80,7 +80,8 @@ lassie run "task"
                                              or rewinds to an earlier step up to max_attempts)
        supervisor             → reloads the run after each coordinator turn; the
                                 ledger is the truth, nothing settles twice
-  └─ last report              → succeeded; teardown_script runs; OnSettled offers capacity to the queue
+  └─ last report              → succeeded; OnSettled offers capacity to the queue
+                                (teardown_script waits for lassie delete)
 ```
 
 Failure paths: a dead coordinator is replaced (handoff from the event log) up to `max_deaths`; a failed step report with `--rewind-to` resets the plan back to the target step (recording `step_rewound`) until the target step's `attempts` reaches `max_attempts`, at which point the deterministic circuit breaker moves the run to `waiting_for_user` (`door: "max_retries"`); infrastructure errors fail the run; agent-level ambiguity waits for the user with a tagged door.

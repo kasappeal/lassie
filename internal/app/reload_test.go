@@ -340,7 +340,7 @@ defaults:
 projects:
   demo:
     path: /demo-v1
-    teardown_script: /demo-v1/teardown.sh
+    setup_script: /demo-v1/setup.sh
 `)
 		initial, err := config.Load(configPath)
 		if err != nil {
@@ -397,7 +397,7 @@ projects:
 			return statuses["run-1"] == domain.RunRunning && statuses["run-2"] == domain.RunQueued
 		})
 
-		// Reload with max_parallel_runs: 2 and a changed teardown_script.
+		// Reload with max_parallel_runs: 2 and a changed setup_script.
 		writeFile(t, configPath, `version: 1
 limits:
   max_parallel_runs: 2
@@ -406,7 +406,7 @@ defaults:
 projects:
   demo:
     path: /demo-v2
-    teardown_script: /demo-v2/teardown.sh
+    setup_script: /demo-v2/setup.sh
 `)
 		if _, err := reloader.Reload(ctx); err != nil {
 			t.Fatalf("Reload(raise limit): %v", err)
@@ -427,7 +427,7 @@ defaults:
 projects:
   demo:
     path: /demo-v3
-    teardown_script: /demo-v3/teardown.sh
+    setup_script: /demo-v3/setup.sh
 `)
 		if _, err := reloader.Reload(ctx); err != nil {
 			t.Fatalf("Reload(lower limit): %v", err)
@@ -437,21 +437,21 @@ projects:
 			t.Fatalf("statuses after lowering limit = %+v, want both still running", statuses)
 		}
 
-		// Release both runs and verify each run used the teardown_script from its own claim-time snapshot
+		// Release both runs and verify each run used the setup_script from its own claim-time snapshot
 		// (run-1 started with v1, run-2 started with v2) and released its snapshot on settlement.
 		executor.releaseAll()
 		scheduler.Wait()
 
 		hookCalls := hooks.recorded()
-		teardownByRun := map[string]string{}
+		setupByRun := map[string]string{}
 		for _, call := range hookCalls {
-			teardownByRun[call.env.RunID] = call.scriptPath
+			setupByRun[call.env.RunID] = call.scriptPath
 		}
-		if teardownByRun["run-1"] != "/demo-v1/teardown.sh" {
-			t.Errorf("run-1 teardown = %q, want /demo-v1/teardown.sh (pinned snapshot)", teardownByRun["run-1"])
+		if setupByRun["run-1"] != "/demo-v1/setup.sh" {
+			t.Errorf("run-1 setup = %q, want /demo-v1/setup.sh (pinned snapshot)", setupByRun["run-1"])
 		}
-		if teardownByRun["run-2"] != "/demo-v2/teardown.sh" {
-			t.Errorf("run-2 teardown = %q, want /demo-v2/teardown.sh (claim-time snapshot)", teardownByRun["run-2"])
+		if setupByRun["run-2"] != "/demo-v2/setup.sh" {
+			t.Errorf("run-2 setup = %q, want /demo-v2/setup.sh (claim-time snapshot)", setupByRun["run-2"])
 		}
 
 		// After settlement, run-1's snapshot was released so a fresh Snapshot("run-1") reads v3.

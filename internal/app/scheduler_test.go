@@ -363,7 +363,7 @@ func TestRunSchedulerLifecycleHooks(t *testing.T) {
 		},
 	}
 
-	t.Run("runs setup before execution and teardown on succeeded", func(t *testing.T) {
+	t.Run("runs setup before execution and no teardown on succeeded", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
@@ -385,17 +385,14 @@ func TestRunSchedulerLifecycleHooks(t *testing.T) {
 
 		wantDir := filepath.Join(worktreesDir, "run-ok")
 		calls := hooks.recorded()
-		if len(calls) != 2 {
-			t.Fatalf("len(hook calls) = %d, want 2: %+v", len(calls), calls)
+		if len(calls) != 1 {
+			t.Fatalf("len(hook calls) = %d, want 1 (setup only): %+v", len(calls), calls)
 		}
 		if calls[0].scriptPath != "/demo-path/.lassie/setup.sh" || calls[0].workDir != wantDir {
 			t.Errorf("setup call = %+v, want setup.sh in %q", calls[0], wantDir)
 		}
 		if calls[0].env.RunID != "run-ok" || calls[0].env.Project != "demo" || calls[0].env.ProjectPath != "/demo-path" || calls[0].env.RunDir != wantDir {
 			t.Errorf("setup env = %+v", calls[0].env)
-		}
-		if calls[1].scriptPath != "/demo-path/.lassie/teardown.sh" || calls[1].workDir != wantDir {
-			t.Errorf("teardown call = %+v, want teardown.sh in %q", calls[1], wantDir)
 		}
 	})
 
@@ -422,6 +419,35 @@ func TestRunSchedulerLifecycleHooks(t *testing.T) {
 		calls := hooks.recorded()
 		if len(calls) != 1 || calls[0].scriptPath != "/demo-path/.lassie/setup.sh" {
 			t.Fatalf("hook calls on waiting_for_user = %+v, want only setup_script", calls)
+		}
+	})
+
+	t.Run("does not run teardown when execution fails", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("Open() error: %v", err)
+		}
+		defer store.Close()
+
+		queueRun(t, store, "run-fail", "", "break it")
+
+		hooks := &fakeHookRunner{}
+		executor := &gateExecutor{failInputs: map[string]bool{"break it": true}}
+		scheduler := app.NewRunScheduler(store, executor, cfg, filepath.Join(dir, "worktrees"), endlessIDs("evt"))
+		scheduler.Hooks = hooks
+
+		if err := scheduler.ProcessQueued(ctx); err != nil {
+			t.Fatalf("ProcessQueued() error: %v", err)
+		}
+		scheduler.Wait()
+
+		if stored, _ := store.GetTaskRun(ctx, "run-fail"); stored.Status != domain.RunFailed {
+			t.Errorf("run status = %q, want failed", stored.Status)
+		}
+		calls := hooks.recorded()
+		if len(calls) != 1 || calls[0].scriptPath != "/demo-path/.lassie/setup.sh" {
+			t.Errorf("hook calls = %+v, want only setup_script", calls)
 		}
 	})
 

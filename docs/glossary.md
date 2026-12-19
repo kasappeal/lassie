@@ -22,7 +22,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **`step_script`** — an optional user script that wraps every process Lassie launches for a run: the coordinator session, every agent step, and every command step (despite the name, the coordinator goes through it too). It receives the program and its arguments and runs them, e.g. inside a sandbox (`bwrap`, `podman`, `devcontainer`). Configured in `defaults.step_script` and optionally overridden in `projects.<name>.step_script`.
 
-**`teardown_script`** — an optional user script run when a run reaches a terminal state (`succeeded`, `failed`, `cancelled`) and again when the run is deleted. Configured in `defaults.teardown_script` and optionally overridden in `projects.<name>.teardown_script`.
+**`teardown_script`** — an optional user script run when the run is deleted (`lassie delete`), and when `setup_script` fails. It does not run when a run settles (`succeeded`, `failed`, `cancelled`), because the coordinator session outlives settlement and may be messaged again. Configured in `defaults.teardown_script` and optionally overridden in `projects.<name>.teardown_script`.
 
 ## Work
 

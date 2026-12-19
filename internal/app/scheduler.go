@@ -68,8 +68,8 @@ type RunScheduler struct {
 	worktreesDir string
 	newID        func() string
 
-	// Hooks executes a project's setup_script before a run starts and
-	// teardown_script when the run reaches a terminal state. Optional.
+	// Hooks executes a project's setup_script before a run starts, and
+	// teardown_script when setup_script fails. Optional.
 	Hooks LifecycleHookRunner
 
 	maxParallel int
@@ -228,6 +228,8 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 	}
 
 	if err := runSetupHook(ctx, s.Hooks, runCfg, run, runDir); err != nil {
+		// No session exists yet, so cleaning partial setup is safe.
+		_ = runTeardownHook(ctx, s.Hooks, runCfg, s.worktreesDir, run)
 		s.settleRunAsFailed(ctx, run, fmt.Errorf("run setup_script: %w", err))
 		return
 	}
@@ -299,7 +301,6 @@ func (s *RunScheduler) settleRunAsSucceeded(ctx context.Context, run domain.Task
 	now := time.Now().UTC()
 	run.CompletedAt = &now
 
-	runCfg := s.configForRun(run.ID)
 	defer func() {
 		s.releaseRunConfig(run.ID)
 	}()
@@ -307,12 +308,10 @@ func (s *RunScheduler) settleRunAsSucceeded(ctx context.Context, run domain.Task
 	if err := s.saveRun(ctx, run, "run_succeeded", nil); err != nil {
 		return
 	}
-	_ = runTeardownHook(ctx, s.Hooks, runCfg, s.worktreesDir, run)
 	s.ProcessQueued(ctx)
 }
 
 func (s *RunScheduler) settleRunAsFailed(ctx context.Context, run domain.TaskRun, cause error) {
-	runCfg := s.configForRun(run.ID)
 	defer s.releaseRunConfig(run.ID)
 
 	if err := run.TransitionTo(domain.RunFailed); err != nil {
@@ -338,7 +337,6 @@ func (s *RunScheduler) settleRunAsFailed(ctx context.Context, run domain.TaskRun
 	if err := s.saveRun(ctx, run, "run_failed", payload); err != nil {
 		return
 	}
-	_ = runTeardownHook(ctx, s.Hooks, runCfg, s.worktreesDir, run)
 	s.ProcessQueued(ctx)
 }
 
