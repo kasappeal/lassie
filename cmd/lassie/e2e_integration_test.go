@@ -357,11 +357,15 @@ projects:
 		t.Fatal("runReloadCommand() with invalid config succeeded, want error")
 	}
 
-	projectsAfterFailure, err := client.listProjects()
-	if err != nil {
-		t.Fatalf("listProjects() after failed reload: %v", err)
-	}
-	if len(projectsAfterFailure) != 2 || projectsAfterFailure[0].Name != "demo" || projectsAfterFailure[1].Name != "second" {
-		t.Errorf("projects after failed reload = %+v, want [demo second] preserved", projectsAfterFailure)
+	// GET /v1/projects reflects config.yaml when the project editor is wired, so
+	// verify the active configuration directly by submitting to the reloaded project.
+	var runAfterFailure runEntry
+	status, raw, err = client.do(http.MethodPost, "/v1/runs", map[string]string{
+		"project":  "second",
+		"workflow": "polish",
+		"input":    "Verify previous config stays active",
+	}, &runAfterFailure)
+	if err != nil || status != http.StatusCreated {
+		t.Errorf("POST /v1/runs after failed reload = status %d, raw %s, err %v; previous config was not preserved", status, raw, err)
 	}
 }
