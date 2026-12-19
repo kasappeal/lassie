@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/kasappeal/lassie/internal/domain"
@@ -18,6 +19,7 @@ steps:
   - id: plan
     type: agent
     harness: pi
+    harness_params: ["--allowedTools", "Bash(go test:*)"]
     model: opencode-go/kimi-k3.1-pro
     prompt: |
       Plan this task for {{ project.name }}:
@@ -51,6 +53,9 @@ steps:
 	plan := workflow.Steps[0]
 	if plan.Type != domain.StepTypeAgent || plan.Harness != "pi" {
 		t.Errorf("plan step = %+v, want pi agent step", plan)
+	}
+	if want := []string{"--allowedTools", "Bash(go test:*)"}; !slices.Equal(plan.HarnessParams, want) {
+		t.Errorf("HarnessParams = %q, want %q", plan.HarnessParams, want)
 	}
 	if plan.Model != "opencode-go/kimi-k3.1-pro" {
 		t.Errorf("Model = %q, want configured model", plan.Model)
@@ -130,6 +135,9 @@ func TestLoadRejectsInvalidWorkflow(t *testing.T) {
 		{name: "approval with model", content: "version: 1\nname: test\nsteps:\n  - id: approve\n    type: approval\n    title: Approve\n    model: test\n"},
 		{name: "missing command", content: "version: 1\nname: test\nsteps:\n  - id: test\n    type: command\n"},
 		{name: "command with harness", content: "version: 1\nname: test\nsteps:\n  - id: test\n    type: command\n    run: go test ./...\n    harness: pi\n"},
+		{name: "command with harness_params", content: "version: 1\nname: test\nsteps:\n  - id: test\n    type: command\n    run: go test ./...\n    harness_params: [--x]\n"},
+		{name: "approval with harness_params", content: "version: 1\nname: test\nsteps:\n  - id: approve\n    type: approval\n    title: Approve\n    harness_params: [--x]\n"},
+		{name: "group with harness_params", content: "version: 1\nname: test\nsteps:\n  - id: verify\n    type: parallel\n    harness_params: [--x]\n    steps:\n      - id: a\n        type: command\n        run: a\n      - id: b\n        type: command\n        run: b\n"},
 		{name: "unknown variable", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ task.unknown }}\"\n"},
 		{name: "later step reference", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ steps.review.summary }}\"\n  - id: review\n    type: agent\n    prompt: Review\n"},
 		{name: "self reference", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: \"{{ steps.build.summary }}\"\n"},

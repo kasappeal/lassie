@@ -30,6 +30,7 @@ limits:
 defaults:
   executor: herdr             # fake | herdr — read once at service start
   harness: pi                 # the only harness today
+  harness_params: []          # extra launch arguments for workers, added after Lassie's flags
   model:                      # fallback model for steps and coordinators
   thinking:                   # fallback thinking level for steps and coordinators
   setup_script:               # optional default setup script (relative to config.yaml or absolute)
@@ -37,6 +38,7 @@ defaults:
   teardown_script:            # optional default teardown script (relative to config.yaml or absolute)
   coordinator:
     harness: pi
+    harness_params: []        # extra launch arguments for coordinators (defaults.harness_params does not apply)
     model:                    # built-in persona's model
     thinking:                 # built-in persona's thinking level (overrides defaults.thinking)
     max_deaths: 2             # dead coordinators tolerated before a run waits
@@ -67,11 +69,13 @@ projects:
 - `limits.max_parallel_runs` — scheduler capacity. Additional runs wait `queued`. `waiting_for_user` runs hold their slot.
 - `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails) or `herdr` (real pi sessions). Read **once at service start**; changing it requires a restart.
 - `defaults.harness` — must be `pi`.
+- `defaults.harness_params` — optional list of extra arguments added, unchanged and after Lassie's own flags, to the launch command of every agent step that sets neither `harness` nor `harness_params`. A step that sets `harness` gets only its own `harness_params`, or none. Do not repeat flags Lassie already passes (`--model`, `--thinking`).
+- `defaults.coordinator.harness_params` — the same for coordinators: used by the built-in persona and by every entry in `coordinators` that sets neither `harness` nor `harness_params`. It does not inherit `defaults.harness_params`.
 - `defaults.model` — fallback model when a step or coordinator declares none.
 - `defaults.thinking` — fallback thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) when a step or coordinator declares none. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
 - `defaults.setup_script`, `defaults.step_script`, `defaults.teardown_script` — optional default lifecycle and step scripts inherited by projects that do not declare their own. Relative paths resolve against the directory containing `config.yaml`.
 - `defaults.coordinator.close_tabs` — whether to close a step's execution tab once the step succeeds (default `true`). The coordinator's own tab and any failed or waiting step tabs are never closed automatically.
-- `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `model`, `thinking`, `max_deaths`, and `close_tabs` are optional and inherit from `defaults.coordinator`. A project referencing a missing id is a configuration error.
+- `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `model`, `thinking`, `max_deaths`, and `close_tabs` are optional and inherit from `defaults.coordinator`. `harness_params` is optional too, but an entry that sets its own `harness` does not inherit it. A project referencing a missing id is a configuration error.
 - `projects.<name>.workflows` — the **allowlist**: what this project's coordinator may triage among. Every allowlisted workflow must declare a `description`. Omit the list and the coordinator may choose any registered workflow.
 - `projects.<name>.setup_script`, `projects.<name>.step_script`, `projects.<name>.teardown_script` — optional per-project overrides for the run lifecycle and step scripts. Unset fields inherit from `defaults`; relative paths resolve against `projects.<name>.path`.
 - `projects.<name>.worktree` — where a run executes:
@@ -113,7 +117,7 @@ When `step_script` is configured on a project (or inherited from `defaults`), La
 <step_script> /bin/bash -c '<rendered run command>'
 ```
 
-- For agent sessions, `$1` is the resolved path to the real harness executable on the host, and `"${@:2}"` are the launch flags (`--model`, `--thinking`).
+- For agent sessions, `$1` is the resolved path to the real harness executable on the host, and `"${@:2}"` are the launch flags (`--model`, `--thinking`, then any `harness_params`).
 - For command steps, the arguments are `/bin/bash -c <command>`; the step's exit code is the script's exit code.
 - Lassie types the full command (script, absolute harness path, flags) into the session's terminal, so the shell's own `PATH` setup cannot bypass the script. The script must keep the harness in the foreground of that terminal (`exec "$@"`, or `exec bwrap ... -- "$@"`): Herdr detects the agent there and Lassie waits up to 60 seconds for it to be ready.
 - Environment variables provided to `step_script`:
@@ -155,6 +159,7 @@ steps:
 | `prompt` | agent | inline prompt template (exactly one of `prompt` / `prompt_file`) |
 | `prompt_file` | agent | relative path to a template file next to the workflow file |
 | `harness` | agent | optional; only `pi` (or empty) today |
+| `harness_params` | agent | optional list of extra launch arguments, added after Lassie's flags; replaces `defaults.harness_params`, and setting `harness` drops the inherited ones |
 | `model` | agent | model pattern for this step's session, e.g. `provider/id` |
 | `thinking` | agent | thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `title` / `message` | approval | reserved (approval not executed yet) |

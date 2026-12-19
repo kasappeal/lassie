@@ -26,17 +26,20 @@ type Workflow struct {
 }
 
 type WorkflowStep struct {
-	ID          string
-	Type        StepType
-	Harness     string
-	Model       string
-	Thinking    string
-	Prompt      string
-	PromptFile  string
-	Title       string
-	Message     string
-	Run         string
-	MaxAttempts int
+	ID      string
+	Type    StepType
+	Harness string
+	// HarnessParams are extra launch arguments for the step's harness. A
+	// step that names its own harness gets only these, never the defaults'.
+	HarnessParams []string
+	Model         string
+	Thinking      string
+	Prompt        string
+	PromptFile    string
+	Title         string
+	Message       string
+	Run           string
+	MaxAttempts   int
 	// Steps are the children of a parallel group: agent or command steps
 	// that run at the same time. Empty for every other step type.
 	Steps []WorkflowStep
@@ -168,7 +171,7 @@ func validateParallelGroup(group WorkflowStep, seenIDs, previousSteps map[string
 		return fmt.Errorf("step %q: duplicate id", group.ID)
 	}
 	seenIDs[group.ID] = true
-	if group.Harness != "" || group.Model != "" || group.Thinking != "" || group.Prompt != "" || group.PromptFile != "" ||
+	if group.Harness != "" || group.HarnessParams != nil || group.Model != "" || group.Thinking != "" || group.Prompt != "" || group.PromptFile != "" ||
 		group.Title != "" || group.Message != "" || group.Run != "" {
 		return fmt.Errorf("step %q: a parallel group only declares id, type, and steps", group.ID)
 	}
@@ -226,8 +229,8 @@ func validateStep(step WorkflowStep, seenIDs, previousSteps map[string]bool) err
 		if step.Title == "" {
 			return fmt.Errorf("step %q: approval title is required", step.ID)
 		}
-		if step.Harness != "" || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
-			return fmt.Errorf("step %q: harness, model, thinking, and prompts are only valid for agent steps", step.ID)
+		if step.Harness != "" || step.HarnessParams != nil || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
+			return fmt.Errorf("step %q: harness, harness_params, model, thinking, and prompts are only valid for agent steps", step.ID)
 		}
 		templateText = step.Message
 	case StepTypeCommand:
@@ -235,8 +238,8 @@ func validateStep(step WorkflowStep, seenIDs, previousSteps map[string]bool) err
 			return fmt.Errorf("step %q: command run value is required", step.ID)
 		}
 		templateText = step.Run
-		if step.Harness != "" || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
-			return fmt.Errorf("step %q: harness, model, thinking, and prompts are only valid for agent steps", step.ID)
+		if step.Harness != "" || step.HarnessParams != nil || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
+			return fmt.Errorf("step %q: harness, harness_params, model, thinking, and prompts are only valid for agent steps", step.ID)
 		}
 	default:
 		return fmt.Errorf("step %q: unsupported type %q", step.ID, step.Type)

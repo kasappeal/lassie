@@ -175,6 +175,11 @@ Where the settings come from:
 
 The harness is set with `defaults.harness`, `defaults.coordinator.harness`, and a step's `harness` field. See [configuration](configuration.md).
 
+`harness_params` adds extra arguments to the harness's launch command, after Lassie's own flags, for anything Lassie does not manage itself (for example a permission mode). Lassie does not check them. Params belong to the harness declared next to them:
+
+- **Workers**: the step's `harness_params`. A step that sets neither `harness` nor `harness_params` uses `defaults.harness_params`. A step that sets `harness` gets only its own params, or none.
+- **Coordinator**: the project's entry in `coordinators:`, with the same rule against `defaults.coordinator.harness_params`. `defaults.harness_params` never reaches the coordinator.
+
 ### pi
 
 [pi](https://github.com/badlogic/pi-mono) is a terminal coding agent, and the only harness today (`harness: pi`, also the default when empty).
@@ -192,3 +197,5 @@ So a step with `model: opencode-go/kimi-k3.1-pro` and `thinking: high` starts, u
 herdr agent start <name> --kind pi --pane <pane> -- \
   --model opencode-go/kimi-k3.1-pro --thinking high
 ```
+
+With `harness_params: ["--foo"]` on that step, the launch ends with `--thinking high --foo`.

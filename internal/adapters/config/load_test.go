@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/kasappeal/lassie/internal/domain"
@@ -255,6 +256,52 @@ projects:
 			t.Errorf("explicit model = %q, want its own %q", got, "opencode-go/kimi-k2")
 		}
 	})
+}
+
+func TestLoadHarnessParams(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+defaults:
+  harness_params: ["--worker-flag"]
+  coordinator:
+    harness_params: ["--allowedTools", "Bash(lassie coordinator:*)"]
+coordinators:
+  inherited:
+    prompt: Inherits the defaults.coordinator params.
+  replaced:
+    prompt: Replaces them.
+    harness_params: ["--own"]
+  named-harness:
+    prompt: Names its harness, so it drops the inherited params.
+    harness: pi
+projects:
+  lassie:
+    path: /home/kas/Projects/Lassie
+`)
+
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		got  []string
+		want []string
+	}{
+		{"defaults", config.Defaults.HarnessParams, []string{"--worker-flag"}},
+		{"defaults.coordinator does not inherit defaults", config.Defaults.Coordinator.HarnessParams, []string{"--allowedTools", "Bash(lassie coordinator:*)"}},
+		{"coordinator inherits defaults.coordinator", config.Coordinators["inherited"].HarnessParams, []string{"--allowedTools", "Bash(lassie coordinator:*)"}},
+		{"coordinator replaces defaults.coordinator", config.Coordinators["replaced"].HarnessParams, []string{"--own"}},
+		{"coordinator with its own harness drops inherited params", config.Coordinators["named-harness"].HarnessParams, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !slices.Equal(tt.got, tt.want) {
+				t.Errorf("HarnessParams = %q, want %q", tt.got, tt.want)
+			}
+		})
+	}
 }
 
 func TestLoadWorktreeModes(t *testing.T) {

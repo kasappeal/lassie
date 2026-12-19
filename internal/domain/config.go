@@ -34,6 +34,7 @@ type Limits struct {
 
 type Defaults struct {
 	Harness        string
+	HarnessParams  []string
 	Executor       string
 	Model          string
 	Thinking       string
@@ -46,11 +47,12 @@ type Defaults struct {
 // CoordinatorDefaults are the inherited values for every declared
 // coordinator; the loader applies them, so domain code sees resolved fields.
 type CoordinatorDefaults struct {
-	Harness   string
-	Model     string
-	Thinking  string
-	MaxDeaths int
-	CloseTabs bool
+	Harness       string
+	HarnessParams []string
+	Model         string
+	Thinking      string
+	MaxDeaths     int
+	CloseTabs     bool
 }
 
 // Coordinator is a named manager persona. A project references one by ID;
@@ -63,10 +65,13 @@ type Coordinator struct {
 	Prompt     string
 	PromptFile string
 	Harness    string
-	Model      string
-	Thinking   string
-	MaxDeaths  int
-	CloseTabs  bool
+	// HarnessParams are resolved by the loader: a coordinator that names its
+	// own harness gets only its own params, never defaults.coordinator's.
+	HarnessParams []string
+	Model         string
+	Thinking      string
+	MaxDeaths     int
+	CloseTabs     bool
 }
 
 type Project struct {

@@ -18,6 +18,8 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Harness** — the agent itself: `pi` today, `claude`/`codex`/… tomorrow. The workflow schema records which harness a step wants; a **launch adapter** per harness translates settings like model and thinking level into that harness's own launch flags.
 
+**Harness params** — extra arguments a user adds to a harness's launch command (`harness_params`, a list), for flags Lassie does not manage, such as a permission mode. Lassie passes them unchanged after its own flags. They belong to the harness declared at the same level: a step or coordinator that names its own `harness` gets only its own params, never inherited ones.
+
 **`setup_script`** — an optional user script run when a run starts executing in its run directory, before the coordinator or any step runs, and again before an answer or a settled-run message reaches the coordinator (so it must be safe to run again). Configured in `defaults.setup_script` (relative to `config.yaml` or absolute) and optionally overridden per project in `projects.<name>.setup_script` (relative to `projects.<name>.path` or absolute).
 
 **`step_script`** — an optional user script that wraps every process Lassie launches for a run: the coordinator session, every agent step, and every command step (despite the name, the coordinator goes through it too). It receives the program and its arguments and runs them, e.g. inside a sandbox (`bwrap`, `podman`, `devcontainer`). Configured in `defaults.step_script` and optionally overridden in `projects.<name>.step_script`.
