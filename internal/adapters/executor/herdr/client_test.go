@@ -224,7 +224,7 @@ func TestStartAgent(t *testing.T) {
 		{output: `{"id":"cli:agent:start","result":{"type":"agent_result","status":"ready"}}`},
 	}}
 
-	if err := herdr.NewClient(runner).StartAgent(ctx, "lassie-run-1", "w5B:t1", nil); err != nil {
+	if err := herdr.NewClient(runner).StartAgent(ctx, "lassie-run-1", "w5B:t1", "pi", nil); err != nil {
 		t.Fatalf("StartAgent() unexpected error: %v", err)
 	}
 	wantArgs := []string{"agent", "start", "lassie-run-1", "--kind", "pi", "--pane", "w5B:t1"}
@@ -232,14 +232,14 @@ func TestStartAgent(t *testing.T) {
 		t.Errorf("args = %v, want %v", runner.calls[0].args, wantArgs)
 	}
 
-	// Launch args travel after `--`, unchanged, in the harness's own flag
-	// language.
-	if err := herdr.NewClient(runner).StartAgent(ctx, "lassie-run-2", "w5B:t2",
-		[]string{"--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}); err != nil {
+	// The harness is the agent kind, and launch args travel after `--`,
+	// unchanged, in the harness's own flag language.
+	if err := herdr.NewClient(runner).StartAgent(ctx, "lassie-run-2", "w5B:t2", "claude",
+		[]string{"--model", "sonnet", "--effort", "high"}); err != nil {
 		t.Fatalf("StartAgent() with launch args: %v", err)
 	}
-	wantArgs = []string{"agent", "start", "lassie-run-2", "--kind", "pi", "--pane", "w5B:t2",
-		"--", "--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}
+	wantArgs = []string{"agent", "start", "lassie-run-2", "--kind", "claude", "--pane", "w5B:t2",
+		"--", "--model", "sonnet", "--effort", "high"}
 	if strings.Join(runner.calls[1].args, " ") != strings.Join(wantArgs, " ") {
 		t.Errorf("args = %v, want %v", runner.calls[1].args, wantArgs)
 	}
@@ -366,7 +366,7 @@ func TestStartAgentThrough(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
 			{output: `{"id":"x","result":{"type":"agent_info","agent":{"agent_status":"idle"}}}`},
 		}}
-		err := herdr.NewClient(runner).StartAgentThrough(ctx, "lassie-a", "w1:p1", "/my scripts/step.sh", []string{"--model", "it's/m"}, time.Second)
+		err := herdr.NewClient(runner).StartAgentThrough(ctx, "lassie-a", "w1:p1", "/my scripts/step.sh", "pi", []string{"--model", "it's/m"}, time.Second)
 		if err != nil {
 			t.Fatalf("StartAgentThrough() unexpected error: %v", err)
 		}
@@ -384,7 +384,7 @@ func TestStartAgentThrough(t *testing.T) {
 			{output: `{"id":"x","result":{"type":"pane_result"}}`},
 			{err: errors.New("agent_not_found")},
 		}}
-		err := herdr.NewClient(runner).StartAgentThrough(ctx, "lassie-a", "w1:p1", "/step.sh", nil, time.Millisecond)
+		err := herdr.NewClient(runner).StartAgentThrough(ctx, "lassie-a", "w1:p1", "/step.sh", "pi", nil, time.Millisecond)
 		if err == nil || !strings.Contains(err.Error(), "did not become ready") {
 			t.Fatalf("StartAgentThrough() error = %v, want a readiness timeout", err)
 		}

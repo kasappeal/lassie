@@ -68,7 +68,8 @@ func containsAll(args []string, want []string) bool {
 // project name for workspace labels.
 func executorProjects() domain.Config {
 	return domain.Config{
-		Version: 1,
+		Version:  1,
+		Defaults: domain.Defaults{Harness: "pi"},
 		Projects: map[string]domain.Project{
 			"lassie": {Name: "lassie", Path: "/project"},
 			"demo":   {Name: "demo", Path: "/project"},
@@ -610,7 +611,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 	})
 }
 
-func TestExecutorCoordinatorHarnessParams(t *testing.T) {
+func TestExecutorCoordinatorLaunch(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
 		name        string
@@ -620,6 +621,11 @@ func TestExecutorCoordinatorHarnessParams(t *testing.T) {
 		{
 			name:     "built-in coordinator uses defaults.coordinator params",
 			wantTail: []string{"--", "--coordinator-default"},
+		},
+		{
+			name:        "named claude coordinator starts claude with its effort",
+			coordinator: &domain.Coordinator{ID: "reviewer", Prompt: "You are reviewer.", Harness: "claude", Thinking: "max", MaxDeaths: 1},
+			wantTail:    []string{"--kind", "claude", "--pane", "w5B:p1", "--", "--effort", "max"},
 		},
 		{
 			name:        "named coordinator uses its resolved params",
@@ -872,6 +878,53 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 		if containsAll(verifyStart.args, []string{"--thinking"}) {
 			t.Errorf("verify start args = %v, want no thinking flag", verifyStart.args)
+		}
+	})
+
+	t.Run("StartStepAgent launches the step's harness, or the default one", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.BaseCommit = "abc"
+		run.Workflow = domain.WorkflowSnapshot{
+			Version: 1,
+			Name:    "quick-fix",
+			Steps: []domain.WorkflowStep{
+				{ID: "default-harness", Type: domain.StepTypeAgent, Thinking: "high"},
+				{ID: "own-harness", Type: domain.StepTypeAgent, Harness: "pi", Thinking: "minimal"},
+			},
+		}
+
+		stepSession := []response{
+			{output: `{"id":"x","result":{"type":"worktree_list","source":{"source_workspace_id":"w33"}}}`},
+			{output: `{"id":"x","result":{"type":"worktree_opened","already_open":true,"workspace":{"workspace_id":"w5B"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
+			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
+			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
+		}
+		runner := &fakeRunner{responses: append(append([]response{}, stepSession...), stepSession...)}
+		projects := coordinatorProjects()
+		projects.Defaults.Harness = "claude"
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
+
+		tests := []struct {
+			stepID   string
+			wantArgs []string
+		}{
+			{"default-harness", []string{"--kind", "claude", "--pane", "w5B:t3", "--", "--effort", "high"}},
+			{"own-harness", []string{"--kind", "pi", "--pane", "w5B:t3", "--", "--thinking", "minimal"}},
+		}
+		for i, tt := range tests {
+			if _, err := executor.StartStepAgent(ctx, run, tt.stepID); err != nil {
+				t.Fatalf("StartStepAgent(%s) unexpected error: %v", tt.stepID, err)
+			}
+			args := runner.calls[i*4+3].args
+			if len(args) < len(tt.wantArgs) || !slices.Equal(args[len(args)-len(tt.wantArgs):], tt.wantArgs) {
+				t.Errorf("%s start args = %q, want them to end with %q", tt.stepID, args, tt.wantArgs)
+			}
 		}
 	})
 
