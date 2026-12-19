@@ -11,6 +11,8 @@ import (
 var ErrTaskRunNotFound = errors.New("task run not found")
 var ErrTaskInputRequired = errors.New("task input is required")
 var ErrProjectNotFound = errors.New("project not found")
+var ErrProjectExists = errors.New("project already exists")
+var ErrProjectStale = errors.New("was modified since it was read")
 var ErrNotAGitRepository = errors.New("not a git repository")
 var ErrRunNotClaimed = errors.New("run not claimed")
 var ErrWorkflowNotFound = errors.New("workflow not found")
@@ -107,6 +109,50 @@ type WorkflowFileEntry struct {
 type WorkflowDetail struct {
 	WorkflowFileEntry
 	StepSummary string
+}
+
+// ProjectStore is the file-truth project catalog and editor port.
+type ProjectStore interface {
+	Catalog() ([]ProjectFileEntry, error)
+	Get(name string) (ProjectFileEntry, error)
+	Create(candidate ProjectCandidate) (ProjectFileEntry, error)
+	Update(candidate ProjectCandidate, revision string) (ProjectFileEntry, error)
+	Delete(name, revision string) error
+}
+
+// ProjectCandidate is a project definition proposed for create or update.
+type ProjectCandidate struct {
+	Name           string
+	Path           string
+	Worktree       *bool
+	Coordinator    string
+	Workflows      []string
+	SetupScript    string
+	StepScript     string
+	TeardownScript string
+}
+
+// ProjectScripts are the raw script values as written in config.yaml; empty
+// means the project inherits the corresponding default.
+type ProjectScripts struct {
+	SetupScript    string
+	StepScript     string
+	TeardownScript string
+}
+
+// ProjectFileEntry describes one project mapping as found in config.yaml.
+type ProjectFileEntry struct {
+	Name         string
+	Path         string
+	WorktreeMode string
+	Coordinator  string
+	Workflows    []string
+	Scripts      ProjectScripts
+	Valid        bool
+	Diagnostics  []string
+	Revision     string
+	Modified     string
+	ConfigPath   string
 }
 
 // ValidationError reports field-level workflow validation failures.
