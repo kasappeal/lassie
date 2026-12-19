@@ -16,6 +16,7 @@ import (
 	config "github.com/kasappeal/lassie/internal/adapters/config"
 	fakeexecutor "github.com/kasappeal/lassie/internal/adapters/executor/fake"
 	herdrexecutor "github.com/kasappeal/lassie/internal/adapters/executor/herdr"
+	herdrappexecutor "github.com/kasappeal/lassie/internal/adapters/executor/herdrapp"
 	herdrcoreexecutor "github.com/kasappeal/lassie/internal/adapters/executor/herdrcore"
 	"github.com/kasappeal/lassie/internal/adapters/git"
 	"github.com/kasappeal/lassie/internal/adapters/httpapi"
@@ -26,8 +27,8 @@ import (
 )
 
 // chooseExecutor selects the run executor declared by the configuration.
-// "herdr" and "herdr-core" drive real pi sessions; anything else validated by
-// the config loader means the deterministic fake executor.
+// "herdr", "herdr-core", and "herdr-app" drive real pi sessions; anything else
+// validated by the config loader means the deterministic fake executor.
 func chooseExecutor(configSource *app.ConfigSource, store *sqlite.Store, workflows app.WorkflowSource, artifactsDir, configDir, socket, binaryPath string) app.RunExecutor {
 	projects := configSource.Current()
 	switch projects.Defaults.Executor {
@@ -35,6 +36,8 @@ func chooseExecutor(configSource *app.ConfigSource, store *sqlite.Store, workflo
 		return herdrexecutor.NewExecutor(herdrexecutor.NewClient(), store, artifactsDir, projects, workflows, configDir, socket, binaryPath).WithConfigSource(configSource)
 	case domain.ExecutorHerdrcore:
 		return herdrcoreexecutor.NewExecutor(herdrcoreexecutor.NewClient(), store, artifactsDir, projects, workflows, configDir, socket, binaryPath).WithConfigSource(configSource)
+	case domain.ExecutorHerdrapp:
+		return herdrappexecutor.NewExecutor(store, artifactsDir, projects, workflows, configDir, socket, binaryPath).WithConfigSource(configSource)
 	default:
 		return fakeexecutor.New(artifactsDir)
 	}
