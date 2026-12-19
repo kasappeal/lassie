@@ -29,7 +29,7 @@ limits:
 
 defaults:
   executor: herdr             # fake | herdr — read once at service start
-  harness: pi                 # the only harness today
+  harness: pi                 # pi | claude — the workers' harness
   harness_params: []          # extra launch arguments for workers, added after Lassie's flags
   model:                      # fallback model for steps and coordinators
   thinking:                   # fallback thinking level for steps and coordinators
@@ -37,7 +37,7 @@ defaults:
   step_script:                # optional default step script (relative to config.yaml or absolute)
   teardown_script:            # optional default teardown script (relative to config.yaml or absolute)
   coordinator:
-    harness: pi
+    harness: pi               # pi | claude — the coordinators' harness (does not follow defaults.harness)
     harness_params: []        # extra launch arguments for coordinators (defaults.harness_params does not apply)
     model:                    # built-in persona's model
     thinking:                 # built-in persona's thinking level (overrides defaults.thinking)
@@ -67,12 +67,13 @@ projects:
 
 - `version` — must be `1`.
 - `limits.max_parallel_runs` — scheduler capacity. Additional runs wait `queued`. `waiting_for_user` runs hold their slot.
-- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails) or `herdr` (real pi sessions). Read **once at service start**; changing it requires a restart.
-- `defaults.harness` — must be `pi`.
+- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails) or `herdr` (real agent sessions). Read **once at service start**; changing it requires a restart.
+- `defaults.harness` — the harness of every agent step that sets no `harness`: `pi` (default) or `claude`. See [harnesses](how-it-works.md#harnesses).
+- `defaults.coordinator.harness` — the harness of the built-in persona and of every entry in `coordinators` that sets no `harness`: `pi` (default) or `claude`. It does not follow `defaults.harness`.
 - `defaults.harness_params` — optional list of extra arguments added, unchanged and after Lassie's own flags, to the launch command of every agent step that sets neither `harness` nor `harness_params`. A step that sets `harness` gets only its own `harness_params`, or none. Do not repeat flags Lassie already passes (`--model`, `--thinking`).
 - `defaults.coordinator.harness_params` — the same for coordinators: used by the built-in persona and by every entry in `coordinators` that sets neither `harness` nor `harness_params`. It does not inherit `defaults.harness_params`.
 - `defaults.model` — fallback model when a step or coordinator declares none.
-- `defaults.thinking` — fallback thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) when a step or coordinator declares none. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
+- `defaults.thinking` — fallback thinking level when a step or coordinator declares none. pi accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; claude accepts `low`, `medium`, `high`, `xhigh`, `max`. The level a harness would receive must be one it accepts, so `off` here with a claude coordinator that sets no `thinking` is a configuration error. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
 - `defaults.setup_script`, `defaults.step_script`, `defaults.teardown_script` — optional default lifecycle and step scripts inherited by projects that do not declare their own. Relative paths resolve against the directory containing `config.yaml`.
 - `defaults.coordinator.close_tabs` — whether to close a step's execution tab once the step succeeds (default `true`). The coordinator's own tab and any failed or waiting step tabs are never closed automatically.
 - `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `model`, `thinking`, `max_deaths`, and `close_tabs` are optional and inherit from `defaults.coordinator`. `harness_params` is optional too, but an entry that sets its own `harness` does not inherit it. A project referencing a missing id is a configuration error.
@@ -158,10 +159,10 @@ steps:
 | `max_attempts` | agent, command | optional retry ceiling when rewinding to this step (integer `>= 1`, default `1`); reaching it trips the `max_retries` circuit breaker into `waiting_for_user` |
 | `prompt` | agent | inline prompt template (exactly one of `prompt` / `prompt_file`) |
 | `prompt_file` | agent | relative path to a template file next to the workflow file |
-| `harness` | agent | optional; only `pi` (or empty) today |
+| `harness` | agent | optional; `pi` or `claude`; empty means `defaults.harness` |
 | `harness_params` | agent | optional list of extra launch arguments, added after Lassie's flags; replaces `defaults.harness_params`, and setting `harness` drops the inherited ones |
 | `model` | agent | model pattern for this step's session, e.g. `provider/id` |
-| `thinking` | agent | thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
+| `thinking` | agent | thinking level: pi accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; claude accepts `low` to `max` |
 | `title` / `message` | approval | reserved (approval not executed yet) |
 | `run` | command | shell command to execute; template variables allowed |
 | `steps` | parallel | the group's children: at least two agent or command steps |

@@ -21,7 +21,7 @@ internal/
     ├── workflow/           workflow files, snapshots, the workflow directory
     ├── executor/
     │   ├── fake/           deterministic executor (tests, no external tools)
-    │   └── herdr/          real execution: Herdr CLI + pi sessions
+    │   └── herdr/          real execution: Herdr CLI + agent sessions
     ├── git/                git inspection and run worktrees
     ├── httpapi/            HTTP API and embedded Web UI over a Unix socket and TCP (0.0.0.0:8765)
     └── persistence/sqlite/ repositories, migrations, the event log
@@ -51,7 +51,7 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 
 **Herdr executor** (`adapters/executor/herdr`) — the real environment. Every run is coordinated: spawn the coordinator session in the run workspace's first tab (`coordinator`), deliver the briefing (protocol + injected run facts + persona), and supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`. The coordinator drives agent steps through the contract (when `report-step --status succeeded` records a step's success, `StepTabCloser` closes the worker's tab when `close_tabs` is enabled; the coordinator's own tab and failed or waiting step tabs are never closed); command steps are executed and settled by Lassie itself — the coordinator starts them but never judges them.
 
-**Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...`. The resolved `harness_params` are appended unchanged after those flags; the adapter does not interpret them. When a project configures `step_script`, the executor does not use `herdr agent start` (it can only type the bare harness name, which the tab's shell resolves through its own `PATH`): it types `step_script <absolute-harness-path> <launch-args...>` into the tab, waits until Herdr detects the agent as ready, and names it with `herdr agent rename`. Command steps go through the same script as `step_script /bin/bash -c <command>`, so every process of a run executes in the same environment.
+**Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`; `claude`: `--model`, `--effort`), passed through `herdr agent start --kind <harness> -- ...`. The harness name is both Herdr's agent kind and the executable name. The resolved `harness_params` are appended unchanged after those flags; the adapter does not interpret them. When a project configures `step_script`, the executor does not use `herdr agent start` (it can only type the bare harness name, which the tab's shell resolves through its own `PATH`): it types `step_script <absolute-harness-path> <launch-args...>` into the tab, waits until Herdr detects the agent as ready, and names it with `herdr agent rename`. Command steps go through the same script as `step_script /bin/bash -c <command>`, so every process of a run executes in the same environment.
 
 **Git adapter** (`adapters/git`) — inspection and worktree creation with the safety rules: never reset or check out an existing worktree; reattach read-only; a deleted worktree stays deleted until a human decides.
 

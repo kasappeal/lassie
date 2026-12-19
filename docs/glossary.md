@@ -16,7 +16,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Environment** — the tool Lassie drives agents through (Herdr today). Selected once at service start via `defaults.executor`.
 
-**Harness** — the agent itself: `pi` today, `claude`/`codex`/… tomorrow. The workflow schema records which harness a step wants; a **launch adapter** per harness translates settings like model and thinking level into that harness's own launch flags.
+**Harness** — the agent itself: `pi` (the default) or `claude`. The workflow schema records which harness a step wants; a **launch adapter** per harness translates settings like model and thinking level into that harness's own launch flags.
 
 **Harness params** — extra arguments a user adds to a harness's launch command (`harness_params`, a list), for flags Lassie does not manage, such as a permission mode. Lassie passes them unchanged after its own flags. They belong to the harness declared at the same level: a step or coordinator that names its own `harness` gets only its own params, never inherited ones.
 
@@ -74,7 +74,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Root pane** — the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator`. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead.
 
-**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable. The executor clears a session's name when the agent exits, is released, or is replaced; a *gone session* can never be prompted again, so answers and messages to it fail with a named `agent session no longer exists` error instead of raw executor output, and the run must be cancelled and resubmitted rather than retried.
+**Session** — one agent instance (a harness process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable. The executor clears a session's name when the agent exits, is released, or is replaced; a *gone session* can never be prompted again, so answers and messages to it fail with a named `agent session no longer exists` error instead of raw executor output, and the run must be cancelled and resubmitted rather than retried.
 
 **Attach** — connecting your terminal to a session (`lassie attach`), optionally with takeover (moving it out of Herdr's window).
 
