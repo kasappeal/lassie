@@ -1096,6 +1096,9 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 		return err
 	}
 	if err := s.messenger.Deliver(ctx, agentName, answerMessage(answer)); err != nil {
+		if errors.Is(err, ErrAgentSessionGone) {
+			return fmt.Errorf("%w: the run's coordinator session %q is gone, the run cannot be resumed through it — cancel the run and submit a new one", ErrAgentSessionGone, agentName)
+		}
 		return fmt.Errorf("deliver answer to coordinator: %w", err)
 	}
 
@@ -1143,6 +1146,9 @@ func (s *CoordinatorService) Message(ctx context.Context, runID, message string)
 		}
 	}
 	if err := s.messenger.Deliver(ctx, agentName, prompt); err != nil {
+		if errors.Is(err, ErrAgentSessionGone) {
+			return fmt.Errorf("%w: the run's coordinator session %q is gone, the message cannot be delivered — cancel or delete the run as its state allows and submit a new one", ErrAgentSessionGone, agentName)
+		}
 		return fmt.Errorf("deliver message to coordinator: %w", err)
 	}
 
