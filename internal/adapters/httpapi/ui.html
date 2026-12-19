@@ -2482,7 +2482,7 @@ main {
       filterEl.value = state.projectFilter;
     }
 
-    const wfNames = Array.isArray(state.workflows) ? state.workflows : [];
+    const wfNames = (Array.isArray(state.workflows) ? state.workflows : []).map(w => w.name);
     const currentWfOptions = Array.from(modalWfEl.options).slice(1).map(o => o.value);
     if (JSON.stringify(wfNames) !== JSON.stringify(currentWfOptions)) {
       const prevWf = modalWfEl.value;

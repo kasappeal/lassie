@@ -189,7 +189,69 @@ Registered projects: name, path, resolved worktree mode.
 
 ### `GET /v1/workflows`
 
-Registered workflow names.
+Catalog of workflow files on disk (`<configDir>/workflows/<name>.yaml`), sorted by name. **Breaking change:** this endpoint used to return a bare array of workflow names; it now returns catalog objects:
+
+```json
+[
+  {
+    "name": "quick-fix",
+    "description": "Fix a bug",
+    "step_summary": "lint → fix (2 in parallel) → verify",
+    "valid": true,
+    "diagnostics": [],
+    "allowing_projects": ["my-project"],
+    "revision": "<64-char lowercase hex sha256 of file bytes>",
+    "modified": "2026-10-30T12:00:00Z",
+    "path": "/home/me/.config/lassie/workflows/quick-fix.yaml"
+  }
+]
+```
+
+- Files that fail to load are still listed with `valid: false`, `step_summary: ""`, and the load error in `diagnostics`.
+- `diagnostics` also carries config-context problems for allowlisted workflows: a missing `description` or an unreadable step `prompt_file`.
+- `allowing_projects` lists every registered project whose allowlist contains the workflow's name.
+- `revision` is the content hash (lowercase hex SHA-256 of the file's raw bytes), an opaque optimistic-concurrency token that changes whenever the bytes change. `modified` is the file mtime (RFC3339) for display only and is never used for conflict detection.
+- `503` when workflow editing is not wired on the server.
+
+### `GET /v1/workflows/{name}`
+
+Full definition of one workflow: the catalog fields above plus `steps`, an array of schema-shaped step objects (`id`, `type`, `harness`, `model`, `thinking`, `prompt`, `prompt_file`, `title`, `message`, `run`, `max_attempts`, and nested `steps` for parallel group children); `max_attempts` is omitted when it is the default `1`. A file that cannot be loaded returns `200` with `valid: false`, `diagnostics: [<load error>]`, and `steps: []`. Unknown name: `404`. `prompt_file` is path-only everywhere: it is validated as an existing readable file relative to the workflow file's directory, and its content is never read or edited through the API.
+
+### `POST /v1/workflows`
+
+Create a workflow from `{name, description, steps}` (step objects use the same schema field names as the detail response; there is no `version` field — the server always writes `version: 1`).
+
+The candidate is validated with the same rules as `lassie reload` before anything is written: workflow validation rules, readable `prompt_file` paths relative to the workflow directory, and a non-empty `description` when the workflow name is allowlisted by any project (returned as a field error on `description`). Files are written atomically (temp file + rename), then the same reload as [`POST /v1/reload`](#post-v1reload) runs.
+
+`201` with the detail shape · `400` invalid name, malformed JSON, or validation failure with the field payload below · `409` a workflow with that name already exists · `503` workflow editing is not wired (`workflow editing is not enabled`) or no reloader is wired (`config reload is not enabled`). If the post-write reload rejects the new state (for example a concurrent disk edit), the response is `500` stating that the file was written but reload rejected it; the file stays on disk and the previously active configuration remains unchanged until a later successful reload.
+
+### `PUT /v1/workflows/{name}`
+
+Update a workflow from `{revision, description, steps}`. The body must not contain `name` (the path is the workflow name; rename attempts return `400` plain `{"error": ...}`), and `revision` is required (`400` if missing). Validation and atomic write/reload follow the same pipeline as `POST`.
+
+`200` with the detail shape · `400` malformed JSON, missing revision, `name` present, or validation failure with the field payload · `404` unknown workflow · `409` stale revision: `{"error": "workflow \"<name>\" was modified since it was read"}` with the file left byte-identical · `503` when unwired.
+
+### `DELETE /v1/workflows/{name}`
+
+Delete a workflow file. Deletion takes no revision and does not reload. `204` on success · `404` unknown workflow · `409` when any project allowlists it — `{"error": "workflow \"<name>\" is allowlisted by projects: <a, b>"}` with the project names sorted (checked before existence) · `503` when workflow editing is not wired.
+
+### Workflow field validation errors
+
+Validation failures return `400` with field-level detail so clients can point at the offending field or step:
+
+```json
+{
+  "error": "workflow validation failed",
+  "fields": [
+    {
+      "field": "steps[1].prompt",
+      "message": "step \"lint\": exactly one of prompt or prompt_file is required"
+    }
+  ]
+}
+```
+
+`field`/`message` are always present and every violation is returned, in rule-walk order. Field paths are top-level `name`, `description`, `version`, or `steps`; a step field is `steps[<i>].<yaml-field>`; a parallel child field is `steps[<i>].steps[<j>].<yaml-field>`; rules about a step as a whole (for example fields on a parallel group) use the bare step path `steps[<i>]`. Non-validation `400`s (malformed JSON, missing revision, `name` supplied on `PUT`, invalid workflow name) keep the plain `{"error": "..."}` shape.
 
 ### `GET /`
 
