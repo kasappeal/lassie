@@ -252,3 +252,88 @@ func TestDirectoryRejectsEscapingPromptFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectoryCreateMakesWorkflowsDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "workflows")
+	directory := workflow.NewDirectory(dir)
+	candidate := app.WorkflowCandidate{
+		Name:  "first",
+		Steps: []domain.WorkflowStep{agentStep("implement", "Fix {{ task.input }}")},
+	}
+	if _, err := directory.Create(candidate); err != nil {
+		t.Fatalf("Create() in fresh dir error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "first.yaml")); err != nil {
+		t.Fatalf("created workflow file missing: %v", err)
+	}
+}
+
+func TestDirectoryUpdatePreservesFileMode(t *testing.T) {
+	dir := t.TempDir()
+	directory := workflow.NewDirectory(dir)
+	candidate := app.WorkflowCandidate{
+		Name:        "private",
+		Description: "Private workflow",
+		Steps:       []domain.WorkflowStep{agentStep("implement", "Fix {{ task.input }}")},
+	}
+	created, err := directory.Create(candidate)
+	if err != nil {
+		t.Fatalf("Create() error: %v", err)
+	}
+	path := filepath.Join(dir, "private.yaml")
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	candidate.Description = "Updated private workflow"
+	updated, err := directory.Update(candidate, created.Revision)
+	if err != nil {
+		t.Fatalf("Update() error: %v", err)
+	}
+	if updated.Revision == created.Revision {
+		t.Error("revision did not change")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("mode after update = %o, want 600", info.Mode().Perm())
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".private.yaml.tmp")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("temporary file left behind after update: %v", err)
+	}
+}
+
+func TestDirectoryWriteDoesNotFollowTemporarySymlink(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "workflows")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(parent, "victim.txt")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tmpPath := filepath.Join(dir, ".safe.yaml.tmp")
+	if err := os.Symlink(victim, tmpPath); err != nil {
+		t.Fatal(err)
+	}
+	directory := workflow.NewDirectory(dir)
+	candidate := app.WorkflowCandidate{
+		Name:  "safe",
+		Steps: []domain.WorkflowStep{agentStep("implement", "Do it")},
+	}
+	if _, err := directory.Create(candidate); err == nil {
+		t.Fatal("Create() error = nil with pre-existing temp symlink, want error")
+	}
+	content, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "keep" {
+		t.Errorf("victim content = %q, want keep", content)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "safe.yaml")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("workflow file was written despite temp symlink: %v", err)
+	}
+}

@@ -100,6 +100,9 @@ func (d Directory) Create(candidate app.WorkflowCandidate) (app.WorkflowFileEntr
 	if !workflowNamePattern.MatchString(candidate.Name) {
 		return app.WorkflowFileEntry{}, fmt.Errorf("%w: %q", app.ErrWorkflowNameInvalid, candidate.Name)
 	}
+	if err := os.MkdirAll(d.dir, 0o755); err != nil {
+		return app.WorkflowFileEntry{}, fmt.Errorf("create workflow directory %q: %w", d.dir, err)
+	}
 	path := filepath.Join(d.dir, candidate.Name+".yaml")
 	if _, err := os.Stat(path); err == nil {
 		return app.WorkflowFileEntry{}, fmt.Errorf("%w: %q", app.ErrWorkflowExists, candidate.Name)
@@ -296,11 +299,28 @@ func saveSteps(steps []domain.WorkflowStep) []saveStep {
 }
 
 func (d Directory) writeAtomic(name string, data []byte) error {
+	path := filepath.Join(d.dir, name+".yaml")
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat workflow %q: %w", path, err)
+	}
+
 	tmpPath := filepath.Join(d.dir, "."+name+".yaml.tmp")
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	file, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
 		return fmt.Errorf("write temporary workflow %q: %w", tmpPath, err)
 	}
-	path := filepath.Join(d.dir, name+".yaml")
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write temporary workflow %q: %w", tmpPath, err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write temporary workflow %q: %w", tmpPath, err)
+	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("replace workflow %q: %w", path, err)
