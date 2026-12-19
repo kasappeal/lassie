@@ -12,7 +12,8 @@ Everything derives from the XDG directories — redirect them and you get a comp
 | Workflow definitions | `$XDG_CONFIG_HOME/lassie/workflows/<name>.yaml` |
 | Coordinator prompts | `$XDG_CONFIG_HOME/lassie/` (referenced by relative `prompt_file`) |
 | Database (runs, events) | `$XDG_DATA_HOME/lassie/lassie.db` |
-| Run artifacts (results) | `$XDG_DATA_HOME/lassie/artifacts/<run-id>/` |
+| Run step results | `$XDG_DATA_HOME/lassie/artifacts/<run-id>/` |
+| Run artifacts | `$XDG_DATA_HOME/lassie/artifacts/<run-id>/files/` |
 | Run worktrees | `$XDG_DATA_HOME/lassie/worktrees/<run-id>/` |
 | Service log | `$XDG_DATA_HOME/lassie/lassie.log` |
 | Socket / pid file | `$XDG_RUNTIME_DIR/lassie/lassie.sock`, `lassie.pid` |
@@ -28,7 +29,7 @@ limits:
   max_parallel_runs: 2        # runs allowed in "running" at once; must be >= 1
 
 defaults:
-  executor: herdr             # fake | herdr — read once at service start
+  executor: herdr             # fake | herdr | herdr-core | herdr-app — read once at service start
   harness: pi                 # the only harness today
   harness_params: []          # extra launch arguments for workers, added after Lassie's flags
   model:                      # fallback model for steps and coordinators
@@ -67,14 +68,14 @@ projects:
 
 - `version` — must be `1`.
 - `limits.max_parallel_runs` — scheduler capacity. Additional runs wait `queued`. `waiting_for_user` runs hold their slot.
-- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails) or `herdr` (real pi sessions). Read **once at service start**; changing it requires a restart.
+- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails), `herdr` (real pi sessions in the Herdr TUI), `herdr-core` (real pi sessions through herdr-core's `hc` CLI), or `herdr-app` (the same `herdr-core` execution plus Herdr Desktop visibility). `herdr-core` uses flat named terminals with no workspaces or tabs, reads status from pi's OSC 7501 reports (`PI_PROGRAM_STATUS=1` is set for agent sessions), and ignores `close_tabs` and workspace naming. `herdr-app` creates one Herdr Desktop space per run named `🐶 <title>` (folder: the run worktree or project path) and one named tab per session (`coordinator`, `<step>`), labels every `hc run` with `herdr.space=<space-id>` (Herdr Desktop opens the session's tab, which Lassie then names), persists the space id as `workspace_id` in run metadata before the first terminal launch, renames the space after triage, and closes the space on `lassie delete`; `close_tabs` closes a step's tab when its tab id was resolved. Any window/CLI failure is logged and the run continues headless exactly like `herdr-core` (no space, no window labels, no tab ids). Read **once at service start**; changing it requires a restart.
 - `defaults.harness` — must be `pi`.
 - `defaults.harness_params` — optional list of extra arguments added, unchanged and after Lassie's own flags, to the launch command of every agent step that sets neither `harness` nor `harness_params`. A step that sets `harness` gets only its own `harness_params`, or none. Do not repeat flags Lassie already passes (`--model`, `--thinking`).
 - `defaults.coordinator.harness_params` — the same for coordinators: used by the built-in persona and by every entry in `coordinators` that sets neither `harness` nor `harness_params`. It does not inherit `defaults.harness_params`.
 - `defaults.model` — fallback model when a step or coordinator declares none.
 - `defaults.thinking` — fallback thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) when a step or coordinator declares none. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
 - `defaults.setup_script`, `defaults.step_script`, `defaults.teardown_script` — optional default lifecycle and step scripts inherited by projects that do not declare their own. Relative paths resolve against the directory containing `config.yaml`.
-- `defaults.coordinator.close_tabs` — whether to close a step's execution tab once the step succeeds (default `true`). The coordinator's own tab and any failed or waiting step tabs are never closed automatically.
+- `defaults.coordinator.close_tabs` — whether to close a step's execution tab once the step succeeds (default `true`). Honored under the `herdr` and `herdr-app` executors (under `herdr-app` only when the step's tab id was resolved and persisted as `pane_id.<step>`; command steps close on exit code `0`). The coordinator's own tab and any failed or waiting step tabs are never closed automatically. Under `herdr-core` it has no effect: finished terminals stay open for inspection.
 - `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `model`, `thinking`, `max_deaths`, and `close_tabs` are optional and inherit from `defaults.coordinator`. `harness_params` is optional too, but an entry that sets its own `harness` does not inherit it. A project referencing a missing id is a configuration error.
 - `projects.<name>.workflows` — the **allowlist**: what this project's coordinator may triage among. Every allowlisted workflow must declare a `description`. Omit the list and the coordinator may choose any registered workflow.
 - `projects.<name>.setup_script`, `projects.<name>.step_script`, `projects.<name>.teardown_script` — optional per-project overrides for the run lifecycle and step scripts. Unset fields inherit from `defaults`; relative paths resolve against `projects.<name>.path`.
@@ -100,10 +101,10 @@ When configured on a project (or inherited from `defaults`), Lassie executes the
 Execution timing:
 
 - `setup_script` runs when a claimed run starts executing (`queued → running`), before the coordinator or any step runs. A non-zero exit fails the run immediately (and still invokes `teardown_script` so partial setup resources can be cleaned up).
-- `setup_script` runs **again** before Lassie hands the coordinator new input when what it prepared may be gone: before `lassie answer` delivers to a `waiting_for_user` run (a restart may have undone it; an interrupted run waits for the user after a restart) and before `lassie message` delivers to a settled run (a restart may have undone it). It must therefore be **safe to run again**: reuse what still exists, restore what is missing. A non-zero exit rejects the answer or message, nothing is delivered, and the run state does not change.
+- `setup_script` runs **again** before Lassie hands the coordinator new input when what it prepared may be gone: before `lassie answer` delivers to a `waiting_for_user` run (a restart may have undone it; a run interrupted before its coordinator session was persisted waits for the user after a restart) and before `lassie message` delivers to a settled run (a restart may have undone it). It must therefore be **safe to run again**: reuse what still exists, restore what is missing. A non-zero exit rejects the answer or message, nothing is delivered, and the run state does not change.
 - `teardown_script` runs when the run is deleted (`lassie delete`), and when `setup_script` fails (so partial setup resources can be cleaned up). It does **not** run when a run settles (`succeeded`, `failed`, or `cancelled`) or moves to `waiting_for_user`: the coordinator session stays open after settlement and can be messaged again, and removing what `setup_script` prepared would break the shell of that live session, which a later `setup_script` run cannot repair. What `setup_script` prepared therefore lives until the run is deleted. `teardown_script` must be safe to run when there is nothing left to remove.
 
-A settled run's coordinator tab stays open so its session can be read and messaged, and what `setup_script` prepared stays with it until `lassie delete`. If it is lost anyway (e.g. a restart), a `step_script` that finds its setup gone should say so in plain words rather than pass on a raw error from the tools it relies on. While a run is `running`, Lassie does not re-run `setup_script`: what it prepared and was lost without a restart is not restored automatically.
+A settled run's coordinator tab stays open so its session can be read and messaged, and what `setup_script` prepared stays with it until `lassie delete`. If it is lost anyway (e.g. a restart), a `step_script` that finds its setup gone should say so in plain words rather than pass on a raw error from the tools it relies on. While a run is `running` — including when a run is reattached after a service restart — Lassie does not re-run `setup_script`: what it prepared and was lost without a restart is not restored automatically.
 
 ### Step script (`step_script`)
 
@@ -128,6 +129,13 @@ When `step_script` is configured on a project (or inherited from `defaults`), La
   - `LASSIE_PROJECT_PATH` — the project's absolute checkout path
   - `LASSIE_RUN_DIR` — the directory where the session executes (worktree path or project path)
   - `LASSIE_SOCKET` and `LASSIE_BIN` — the Lassie Unix socket and binary path (set when `LASSIE_ROLE=coordinator`)
+- [Artifacts](glossary.md) live outside the run directory, under `$XDG_DATA_HOME/lassie/artifacts/<run-id>/files/`, and the coordinator's run facts list them by absolute path. A sandbox that should let agents read them (for example the files a user attached to the task) must make that directory readable. Adding artifacts needs no extra access: `lassie coordinator add-artifact` reads the files inside the sandbox and uploads them over the socket.
+
+### Editing projects from the Web UI and API
+
+Project entries can be edited from the Web UI (`#/projects`) or the HTTP API (`/v1/projects`), described in [http-api.md](http-api.md). Saves edit only the `projects.<name>` mapping in `config.yaml`: comments, formatting, and every unrelated entry (defaults, limits, coordinators, and other projects) are preserved. Scripts are saved exactly as written — relative paths resolve against the project path at load, and an empty/omitted script inherits from `defaults` — and the worktree setting round-trips as `auto` (key omitted), `always` (`true`), or `never` (`false`).
+
+Before writing, the candidate is validated with the same reload rules as below (config validation including coordinator references, plus every allowlist entry naming an existing described workflow), the file is written atomically (temp file + rename, mode preserved), and the service reloads. Changes apply to new submissions only. Deleting a project entry removes only its `config.yaml` mapping; its existing runs stay in the ledger (deleting the last project is rejected because config requires at least one).
 
 ## Workflow files
 
@@ -157,7 +165,7 @@ steps:
 | `type` | all | `agent` (worker judgment), `command` (deterministic shell step), or `parallel` (a [parallel group](#parallel-groups)) |
 | `max_attempts` | agent, command | optional retry ceiling when rewinding to this step (integer `>= 1`, default `1`); reaching it trips the `max_retries` circuit breaker into `waiting_for_user` |
 | `prompt` | agent | inline prompt template (exactly one of `prompt` / `prompt_file`) |
-| `prompt_file` | agent | relative path to a template file next to the workflow file |
+| `prompt_file` | agent | relative path to a template file inside the workflow file's directory (absolute paths and paths escaping that directory are rejected) |
 | `harness` | agent | optional; only `pi` (or empty) today |
 | `harness_params` | agent | optional list of extra launch arguments, added after Lassie's flags; replaces `defaults.harness_params`, and setting `harness` drops the inherited ones |
 | `model` | agent | model pattern for this step's session, e.g. `provider/id` |
@@ -168,7 +176,7 @@ steps:
 
 ### Command steps
 
-A `type: command` step runs **no agent**: Lassie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs; through the project's [`step_script`](#step-script-step_script) when one is configured), and waits for its exit code — Lassie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary — the last lines, plus the earlier `FAIL`/`panic:` lines when it fails, so a long test log still names the failing package; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). When `close_tabs` is enabled, a command step's shell tab is closed automatically on exit code `0`, and kept open on a non-zero exit code for inspection. Command steps run in coordinated runs too: the coordinator starts them, but Lassie executes and settles them itself — the coordinator neither briefs nor reports them.
+A `type: command` step runs **no agent**: Lassie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs; through the project's [`step_script`](#step-script-step_script) when one is configured), and waits for its exit code — Lassie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary — the last lines, plus the earlier `FAIL`/`panic:` lines when it fails, so a long test log still names the failing package; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). When `close_tabs` is enabled, a command step's shell tab is closed automatically on exit code `0` under `herdr` and `herdr-app` (under `herdr-app` only when its named `<step>` tab id was resolved), and kept open on a non-zero exit code for inspection; `herdr-core` always leaves the terminal open. Command steps run in coordinated runs too: the coordinator starts them, but Lassie executes and settles them itself — the coordinator neither briefs nor reports them.
 
 A step's agent session is launched with its resolved settings (`model` falls back to `defaults.model`, `thinking` falls back to `defaults.thinking`): every step gets its own worker, launched with that step's settings.
 
@@ -222,6 +230,7 @@ When a run is created, Lassie takes an immutable snapshot of the workflow — re
 `lassie reload` (or `POST /v1/reload`) re-reads `config.yaml` and validates every workflow file in `$XDG_CONFIG_HOME/lassie/workflows/` inside the running service.
 
 - **All-or-nothing validation**: Lassie validates `config.yaml`, checks that every coordinator `prompt_file` can be read, resolves every workflow file (including step `prompt_file` templates), and verifies that every project allowlist entry names an existing workflow with a non-empty `description`. If any check fails, the reload is rejected and the previous configuration stays active.
-- **Executor changes require a restart**: `defaults.executor` is bound when the service starts. A reload that changes `defaults.executor` is rejected; run `lassie down && lassie up` to switch executors.
+- **Executor changes require a restart**: `defaults.executor` (including switching to or from `herdr-app`) is bound when the service starts. A reload that changes `defaults.executor` is rejected; run `lassie down && lassie up` to switch executors.
 - **New work and capacity**: updated projects, defaults, coordinators, workflow definitions, and `limits.max_parallel_runs` apply immediately to future submissions and future scheduling claims. Raising `max_parallel_runs` immediately claims queued runs up to the new limit; lowering it does not interrupt runs that are already executing.
-- **Per-run configuration snapshots**: when the scheduler claims a run (`queued → running`), Lassie pins a snapshot of the active `config.yaml` for that run ID until the run settles (`succeeded`, `failed`, or `cancelled`). While running (or `waiting_for_user`), the run continues to use the project path, coordinator settings, default model/thinking, and lifecycle/harness scripts from the snapshot it started with. Because per-run config snapshots live in service memory (unlike workflow snapshots, which are persisted in the database), a run that was left in `waiting_for_user` across a full service restart will fall back to the newly loaded `config.yaml` when resumed or cancelled after the restart.
+- **Per-run configuration snapshots**: when the scheduler claims a run (`queued → running`), Lassie pins a snapshot of the active `config.yaml` for that run ID until the run settles (`succeeded`, `failed`, or `cancelled`). While running (or `waiting_for_user`), the run continues to use the project path, coordinator settings, default model/thinking, and lifecycle/harness scripts from the snapshot it started with. Because per-run config snapshots live in service memory (unlike workflow snapshots, which are persisted in the database), a run that was left in `waiting_for_user` across a full service restart will fall back to the newly loaded `config.yaml` when resumed or cancelled after the restart, and a running run reattached at restart pins the configuration loaded at that restart.
+- **Saves from the Web UI/API**: project and workflow editor saves run these same reload rules before writing and then reload; if a write succeeds but the reload is rejected, the API returns `500` and the previously active configuration stays unchanged until a later successful reload.

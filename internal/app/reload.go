@@ -70,38 +70,8 @@ func (r *ConfigReloader) Reload(ctx context.Context) (ReloadOutcome, error) {
 	}
 
 	configDir := filepath.Dir(r.configPath)
-	coordinatorIDs := make([]string, 0, len(loaded.Coordinators))
-	for id := range loaded.Coordinators {
-		coordinatorIDs = append(coordinatorIDs, id)
-	}
-	sort.Strings(coordinatorIDs)
-	for _, id := range coordinatorIDs {
-		coordinator := loaded.Coordinators[id]
-		if coordinator.PromptFile == "" {
-			continue
-		}
-		promptPath := filepath.Join(configDir, coordinator.PromptFile)
-		if _, err := os.ReadFile(promptPath); err != nil {
-			return ReloadOutcome{}, fmt.Errorf("coordinator %q: read prompt_file %q: %w", id, coordinator.PromptFile, err)
-		}
-	}
-
-	workflowNames := []string{}
-	resolvedWorkflows := map[string]domain.WorkflowSnapshot{}
-	if r.workflows != nil {
-		names, err := r.workflows.List()
-		if err != nil {
-			return ReloadOutcome{}, err
-		}
-		sort.Strings(names)
-		workflowNames = names
-		for _, name := range workflowNames {
-			snapshot, err := r.workflows.Resolve(name)
-			if err != nil {
-				return ReloadOutcome{}, fmt.Errorf("workflow %q: %w", name, err)
-			}
-			resolvedWorkflows[name] = snapshot
-		}
+	if err := validateLoaded(configDir, loaded, r.workflows); err != nil {
+		return ReloadOutcome{}, err
 	}
 
 	projectNames := make([]string, 0, len(loaded.Projects))
@@ -109,17 +79,14 @@ func (r *ConfigReloader) Reload(ctx context.Context) (ReloadOutcome, error) {
 		projectNames = append(projectNames, name)
 	}
 	sort.Strings(projectNames)
-	for _, projectName := range projectNames {
-		project := loaded.Projects[projectName]
-		for _, allowed := range project.Workflows {
-			snapshot, ok := resolvedWorkflows[allowed]
-			if !ok {
-				return ReloadOutcome{}, fmt.Errorf("project %q: allowlisted workflow %q does not exist", projectName, allowed)
-			}
-			if snapshot.Description == "" {
-				return ReloadOutcome{}, fmt.Errorf("project %q: allowlisted workflow %q has no description", projectName, allowed)
-			}
+	workflowNames := []string{}
+	if r.workflows != nil {
+		names, err := r.workflows.List()
+		if err != nil {
+			return ReloadOutcome{}, err
 		}
+		sort.Strings(names)
+		workflowNames = names
 	}
 
 	if r.source != nil {
@@ -137,4 +104,64 @@ func (r *ConfigReloader) Reload(ctx context.Context) (ReloadOutcome, error) {
 		Projects:        projectNames,
 		Workflows:       workflowNames,
 	}, nil
+}
+
+// validateLoaded checks the reload rules for a loaded configuration:
+// configuration validity, coordinator prompt files, every workflow definition,
+// and that every allowlisted workflow exists and has a description.
+func validateLoaded(configDir string, cfg domain.Config, workflows WorkflowSource) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+
+	coordinatorIDs := make([]string, 0, len(cfg.Coordinators))
+	for id := range cfg.Coordinators {
+		coordinatorIDs = append(coordinatorIDs, id)
+	}
+	sort.Strings(coordinatorIDs)
+	for _, id := range coordinatorIDs {
+		coordinator := cfg.Coordinators[id]
+		if coordinator.PromptFile == "" {
+			continue
+		}
+		promptPath := filepath.Join(configDir, coordinator.PromptFile)
+		if _, err := os.ReadFile(promptPath); err != nil {
+			return fmt.Errorf("coordinator %q: read prompt_file %q: %w", id, coordinator.PromptFile, err)
+		}
+	}
+
+	resolvedWorkflows := map[string]domain.WorkflowSnapshot{}
+	if workflows != nil {
+		names, err := workflows.List()
+		if err != nil {
+			return err
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			snapshot, err := workflows.Resolve(name)
+			if err != nil {
+				return fmt.Errorf("workflow %q: %w", name, err)
+			}
+			resolvedWorkflows[name] = snapshot
+		}
+	}
+
+	projectNames := make([]string, 0, len(cfg.Projects))
+	for name := range cfg.Projects {
+		projectNames = append(projectNames, name)
+	}
+	sort.Strings(projectNames)
+	for _, projectName := range projectNames {
+		project := cfg.Projects[projectName]
+		for _, allowed := range project.Workflows {
+			snapshot, ok := resolvedWorkflows[allowed]
+			if !ok {
+				return fmt.Errorf("project %q: allowlisted workflow %q does not exist", projectName, allowed)
+			}
+			if snapshot.Description == "" {
+				return fmt.Errorf("project %q: allowlisted workflow %q has no description", projectName, allowed)
+			}
+		}
+	}
+	return nil
 }

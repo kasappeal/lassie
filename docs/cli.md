@@ -15,7 +15,7 @@ Starts the service and the embedded web UI HTTP server on `http://0.0.0.0:8765`.
 - without `-d`: runs in the foreground of this terminal, prints `lassie ui listening on http://0.0.0.0:8765`; Ctrl+C stops it.
 - `-d`: spawns the service detached and returns once the socket and web UI listener answer, printing `lassie is up (pid <pid>, socket <socket>)` followed by `lassie ui listening on http://0.0.0.0:8765`.
 
-Refuses to start a second instance. On start, interrupted runs are reconciled (see `run_recovered` in the event history).
+Refuses to start a second instance. On start, interrupted runs are reconciled: a `running` run with a persisted coordinator session is reattached automatically (`run_reconnected`), and one interrupted before its coordinator session was persisted moves to `waiting_for_user` (`run_recovered`).
 
 ### `lassie down`
 
@@ -31,7 +31,7 @@ Reloads `config.yaml`, coordinator `prompt_file` references, and every workflow 
 
 ## Runs
 
-### `lassie run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] [--json] <task input...>`
+### `lassie run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] [--file <path>...] [--json] <task input...>`
 
 Submits a task and returns immediately once the run is created.
 
@@ -41,13 +41,14 @@ Submits a task and returns immediately once the run is created.
 | `--project <name>` | run against a registered project other than the one containing the working directory (the longest registered path containing the cwd wins by default) |
 | `--title <title>` | override the initial concise task title (when omitted, Lassie derives a title and kebab-case slug deterministically from the task input) |
 | `--source <source>` | attach an opaque [source](glossary.md) to the run (see below) |
+| `--file <path>` | attach a file to the task as an [artifact](glossary.md) (origin `task`); repeat it for several files. The files are uploaded to the service, which keeps a copy, and a missing file fails before anything is submitted |
 | `--json` | print the raw API response |
 
 The task input is all remaining words, joined with spaces. Submission creates the run `queued` with its worktree pinned to the committed HEAD; the scheduler claims it as capacity allows.
 
 Behavior by invocation:
 
-- **Triage** (no `-w`): no workflow at submission; the coordinator spawns in its Herdr tab, is briefed, and triages among the project's allowlist while `lassie run` returns immediately. Step into the session any time with `lassie attach <run-id> [--takeover]`.
+- **Triage** (no `-w`): no workflow at submission; the coordinator spawns in its execution terminal (a Herdr tab under `herdr`, a named terminal under `herdr-core`, or the `coordinator` tab of the run's Herdr Desktop space under `herdr-app`), is briefed, and triages among the project's allowlist while `lassie run` returns immediately. Step into the session any time: under `herdr` use `lassie attach <run-id> [--takeover]`; under `herdr-core` and `herdr-app`, attach the named terminal directly with `hc attach <agent_name>` (the run's `agent_name` metadata). Under `herdr-app`, the run's `workspace_id` metadata is the Herdr Desktop space id (non-empty when the window was reachable; empty when the run proceeded headless).
 - **Source**: `--source` is stored with the run as is. Without `--source`, when `$LASSIE_RUN_ID` is set (inside a coordinator session), the new run inherits the source of that run, so follow-up work the coordinator starts reports to the same place; if that run cannot be read, `lassie run` fails instead of dropping the source. `--source ""` submits with no source and skips inheritance.
 - **Preselected** (`-w`): the workflow is fixed by the user at submission; the coordinator still spawns and drives every step, but skips triage — `select-workflow` is rejected because a workflow is already selected. A workflow outside the project allowlist may be preselected, with a warning in the submission response.
 
@@ -73,9 +74,8 @@ The append-only event history — the complete chronological truth: every transi
 
 ### `lassie attach <run-id> [--takeover]`
 
-Connects your terminal to the run's coordinator session — the latest coordinator, handoff replacements included (step workers are not attach targets).
-
-- `--takeover` moves the session out of Herdr's window into this terminal.
+- Under the `herdr` executor, `lassie attach` connects your terminal to the run's coordinator session — the latest coordinator, handoff replacements included (step workers are not attach targets); `--takeover` moves the session out of Herdr's window into this terminal.
+- Under `herdr-core` and `herdr-app`, `lassie attach` does not apply: attach the named terminal directly with `hc attach <agent_name>` (the run's persisted `agent_name` metadata). Under `herdr-app`, `workspace_id` is the run's Herdr Desktop space id when the window was reachable, and the step tab ids are `pane_id.<step>` when resolved.
 - Fails cleanly when the run has no attachable session yet.
 
 ### `lassie answer <run-id> <reply...>`
@@ -88,11 +88,11 @@ Delivers a message to a run's coordinator. For a `running` run it travels to the
 
 ### `lassie cancel <run-id>`
 
-Stops a `queued`, `running`, or `waiting_for_user` run. The state change and a `run_cancelled` event are recorded immediately and capacity is freed; a coordinator still mid-turn observes the cancellation when its supervision reloads the run. Worker sessions it spawned stay open in Herdr for you to close deliberately.
+Stops a `queued`, `running`, or `waiting_for_user` run. The state change and a `run_cancelled` event are recorded immediately and capacity is freed; a coordinator still mid-turn observes the cancellation when its supervision reloads the run. Worker sessions it spawned stay open in the execution environment (Herdr tabs, herdr-core terminals, or herdr-app tabs) for you to close deliberately.
 
 ### `lassie delete <run-id>`
 
-Removes a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace, after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so event stream clients learn about the deletion. Active runs (`queued`, `running`, `waiting_for_user`) are rejected with a conflict — cancel or settle them first.
+Removes a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and execution container — its Herdr workspace under `herdr`, or its Herdr Desktop space under `herdr-app` (`herdr-core` has neither) — after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so event stream clients learn about the deletion. Active runs (`queued`, `running`, `waiting_for_user`) are rejected with a conflict — cancel or settle them first.
 
 ## Catalog
 
@@ -102,7 +102,7 @@ Registered projects: name, path, worktree mode.
 
 ### `lassie workflows [--json]`
 
-Available workflows: name and description.
+Available workflows: names, sorted, one per line.
 
 ## Coordinator control
 
@@ -112,9 +112,10 @@ lassie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]
 lassie coordinator wait-step --step <id> [--step <id>...] [--run <id>]
 lassie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--rewind-to <step-id>] [--run <id>]
 lassie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]
+lassie coordinator add-artifact --file <path> [--file <path>...] [--step <id>] [--run <id>]
 ```
 
-The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$LASSIE_RUN_ID`, which coordinator sessions carry. Passing `--title` to `select-workflow` updates the run's task title and re-derives its slug, recording both in the `workflow_selected` event; `select-workflow` prints the selected workflow's steps with their intents as plain text, marking each step of a parallel group with `(parallel group <id>)`. `wait-step` is a long poll that blocks until the step's agent settles and prints its state, then the end of the worker's screen (its final answer) as plain text; for a command step it blocks until the command has finished and prints `succeeded` or `failed`. With several `--step` flags, `wait-step` returns as soon as the first of those steps settles and prints which one; only `wait-step` accepts more than one `--step`. Reporting `succeeded` with `report-step` closes the step's execution tab when `close_tabs` is enabled. `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker; inside a parallel group only the report of the group's last open step may rewind, and the target is the group or an earlier step. You normally never type these — but they are the same API, useful for debugging a live run.
+The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$LASSIE_RUN_ID`, which coordinator sessions carry. Passing `--title` to `select-workflow` updates the run's task title and re-derives its slug, recording both in the `workflow_selected` event, and renames the run's workspace (`herdr`) or Herdr Desktop space (`herdr-app`) to match; `select-workflow` prints the selected workflow's steps with their intents as plain text, marking each step of a parallel group with `(parallel group <id>)`. `wait-step` is a long poll that blocks until the step's agent settles and prints its state, then the end of the worker's screen (its final answer) as plain text; for a command step it blocks until the command has finished and prints `succeeded` or `failed`. With several `--step` flags, `wait-step` returns as soon as the first of those steps settles and prints which one; only `wait-step` accepts more than one `--step`. Reporting `succeeded` with `report-step` closes the step's execution tab under the `herdr` executor and, when the step's tab id was resolved and persisted, under `herdr-app` too, when `close_tabs` is enabled (`herdr-core` leaves finished terminals open; `herdr-app` command steps close their tab on exit code `0`). `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker; inside a parallel group only the report of the group's last open step may rewind, and the target is the group or an earlier step. `add-artifact` uploads files as [artifacts](glossary.md) of the step given by `--step` (which must have started) or, without `--step`, of the run, and prints the added artifacts as JSON; it works in any run state. You normally never type these — but they are the same API, useful for debugging a live run.
 
 ## Global flags and conventions
 

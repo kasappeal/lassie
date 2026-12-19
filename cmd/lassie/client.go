@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -75,6 +77,69 @@ func (c *apiClient) do(method, path string, body any, out any) (int, []byte, err
 		}
 	}
 	return response.StatusCode, raw, nil
+}
+
+// upload posts a multipart form: the fields, plus every file as a "file"
+// part. Files are streamed from disk, never read into memory as a whole.
+func (c *apiClient) upload(path string, fields map[string]string, files []string, out any) (int, []byte, error) {
+	for _, name := range files {
+		if _, err := os.Stat(name); err != nil {
+			return 0, nil, fmt.Errorf("attach file: %w", err)
+		}
+	}
+	reader, writer := io.Pipe()
+	form := multipart.NewWriter(writer)
+	go func() {
+		writer.CloseWithError(writeForm(form, fields, files))
+	}()
+
+	request, err := http.NewRequest(http.MethodPost, "http://lassie"+path, reader)
+	if err != nil {
+		reader.Close()
+		return 0, nil, err
+	}
+	request.Header.Set("Content-Type", form.FormDataContentType())
+	response, err := c.http.Do(request)
+	reader.Close()
+	if err != nil {
+		return 0, nil, fmt.Errorf("service did not answer on the socket: %w", err)
+	}
+	defer response.Body.Close()
+
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		return response.StatusCode, nil, err
+	}
+	if out != nil && response.StatusCode < 300 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return response.StatusCode, raw, fmt.Errorf("decode response: %w", err)
+		}
+	}
+	return response.StatusCode, raw, nil
+}
+
+func writeForm(form *multipart.Writer, fields map[string]string, files []string) error {
+	for key, value := range fields {
+		if err := form.WriteField(key, value); err != nil {
+			return err
+		}
+	}
+	for _, name := range files {
+		part, err := form.CreateFormFile("file", filepath.Base(name))
+		if err != nil {
+			return err
+		}
+		file, err := os.Open(name)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(part, file)
+		file.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return form.Close()
 }
 
 func io_ReadAll(reader interface{ Read([]byte) (int, error) }) ([]byte, error) {
@@ -170,8 +235,10 @@ func runWorkflowsCommand(paths runtimePaths, args []string) error {
 		return err
 	}
 
-	var names []string
-	status, raw, err := newAPIClient(paths.socket).do(http.MethodGet, "/v1/workflows", nil, &names)
+	var entries []struct {
+		Name string `json:"name"`
+	}
+	status, raw, err := newAPIClient(paths.socket).do(http.MethodGet, "/v1/workflows", nil, &entries)
 	if err != nil {
 		return err
 	}
@@ -181,8 +248,8 @@ func runWorkflowsCommand(paths runtimePaths, args []string) error {
 	if *asJSON {
 		return printRawJSON(raw)
 	}
-	for _, name := range names {
-		fmt.Println(name)
+	for _, entry := range entries {
+		fmt.Println(entry.Name)
 	}
 	return nil
 }
@@ -342,13 +409,15 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	flags.StringVar(workflowName, "w", "", "preselect this workflow: the run is still coordinated; the coordinator skips triage")
 	title := flags.String("title", "", "concise task title (defaults to a title derived from the task input)")
 	source := flags.String("source", "", "opaque run source stored with the run (defaults to the source of the run in $LASSIE_RUN_ID)")
+	var files stepList
+	flags.Var(&files, "file", "attach this file to the task as an artifact (repeatable)")
 	asJSON := flags.Bool("json", false, "print the raw API response")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	rest := flags.Args()
 	if len(rest) < 1 {
-		return fmt.Errorf("usage: lassie run [-w <workflow>] [--title <title>] [--source <source>] <task input...>")
+		return fmt.Errorf("usage: lassie run [-w <workflow>] [--title <title>] [--source <source>] [--file <path>...] <task input...>")
 	}
 	input := strings.Join(rest, " ")
 
@@ -390,7 +459,14 @@ func runRunCommand(paths runtimePaths, args []string) error {
 	}
 
 	var run runEntry
-	status, raw, err := newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs", body, &run)
+	var status int
+	var raw []byte
+	if len(files) > 0 {
+		// An upload may take longer than the default request timeout.
+		status, raw, err = newPollClient(paths.socket).upload("/v1/runs", body, files, &run)
+	} else {
+		status, raw, err = newAPIClient(paths.socket).do(http.MethodPost, "/v1/runs", body, &run)
+	}
 	if err != nil {
 		return err
 	}

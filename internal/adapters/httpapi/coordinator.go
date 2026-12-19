@@ -23,6 +23,7 @@ type RunCoordinatorAPI interface {
 	RequestUser(ctx context.Context, runID, question, stepID string) error
 	Answer(ctx context.Context, runID, answer string) error
 	Message(ctx context.Context, runID, message string) error
+	AddArtifacts(ctx context.Context, runID, stepID string, uploads []app.ArtifactUpload) ([]app.Artifact, error)
 }
 
 func (s *Server) coordinatorAvailable(w http.ResponseWriter, r *http.Request) bool {
@@ -255,15 +256,17 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 // requests are 400.
 func writeCoordinatorError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, app.ErrTaskRunNotFound), errors.Is(err, app.ErrWorkflowNotFound), errors.Is(err, app.ErrStepNotFound):
+	case errors.Is(err, app.ErrTaskRunNotFound), errors.Is(err, app.ErrWorkflowNotFound), errors.Is(err, app.ErrStepNotFound),
+		errors.Is(err, app.ErrArtifactNotFound):
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, app.ErrRunNotRunning), errors.Is(err, app.ErrRunNotWaiting),
 		errors.Is(err, app.ErrRunNotSettled),
 		errors.Is(err, app.ErrWorkflowAlreadySelected), errors.Is(err, app.ErrWorkflowNotAllowed),
-		errors.Is(err, app.ErrStepNotPending), errors.Is(err, app.ErrStepNotRunning):
+		errors.Is(err, app.ErrStepNotPending), errors.Is(err, app.ErrStepNotRunning),
+		errors.Is(err, app.ErrStepNotStarted):
 		writeError(w, http.StatusConflict, err)
 	case errors.Is(err, app.ErrWorkflowUndescribed), errors.Is(err, app.ErrWorkflowNotSelected),
-		errors.Is(err, app.ErrInvalidRewindTarget):
+		errors.Is(err, app.ErrInvalidRewindTarget), errors.Is(err, app.ErrNoArtifactFiles):
 		writeError(w, http.StatusBadRequest, err)
 	default:
 		writeError(w, http.StatusInternalServerError, err)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -331,6 +332,20 @@ func (e Executor) briefingFacts(ctx context.Context, run domain.TaskRun) (string
 			fmt.Fprintf(&text, "%s  intent: %s\n", indent, step.Prompt)
 		}
 	}
+	if len(briefing.Artifacts) > 0 {
+		text.WriteString("Artifacts (files kept by Lassie; read them at these paths, and pass the paths a worker needs in its briefing):\n")
+		for _, artifact := range briefing.Artifacts {
+			origin := "attached by the user to the task"
+			switch artifact.Origin {
+			case app.ArtifactOriginRun:
+				origin = "added for the run"
+			case app.ArtifactOriginStep:
+				origin = fmt.Sprintf("added for step %s, attempt %d", artifact.Step, artifact.Attempt)
+			}
+			fmt.Fprintf(&text, "- %s (%s, %s, %d bytes): %s\n", artifact.Name, origin, artifact.ContentType, artifact.Size,
+				filepath.Join(e.artifactsDir, run.ID, artifact.Path))
+		}
+	}
 	if len(briefing.Events) > 0 {
 		text.WriteString("Event history (most recent last):\n")
 		for _, event := range briefing.Events {
@@ -427,12 +442,13 @@ func stepAttemptsFor(run domain.TaskRun, stepID string) int {
 	return 0
 }
 
-// coordinateRun spawns the run's coordinator and supervises it: the
-// coordinator drives through Lassie's API while this goroutine watches its
-// session. A coordinator that dies or stops early is replaced, briefed from
-// the event history; past the budget the run waits for its user. There is no
-// per-turn timer: a coordinator turn spans the whole run, and the state
-// transitions themselves are the progress signal.
+// coordinateRun spawns or reattaches to the run's coordinator and supervises
+// it: the coordinator drives through Lassie's API while this goroutine watches
+// its session. A persisted coordinator from before a restart is observed, not
+// prompted again; a coordinator that dies or stops early is replaced, briefed
+// from the event history, up to max_deaths, then the run waits for its user.
+// There is no per-turn timer: a coordinator turn spans the whole run, and the
+// state transitions themselves are the progress signal.
 func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir string) (app.ExecutionOutcome, error) {
 	persona, maxDeaths, err := e.coordinatorFor(run)
 	if err != nil {
@@ -443,10 +459,17 @@ func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir 
 	if err != nil {
 		return app.ExecutionOutcome{}, err
 	}
+	baseAttempt := coordinatorAttempt(run.ID, session.agentName)
 
 	deaths := 0
 	for {
-		state, err := e.client.Prompt(ctx, session.agentName, e.coordinatorBriefing(ctx, run, persona, session.reused || deaths > 0), "done", "idle", "blocked", "unknown")
+		var state string
+		if session.reused {
+			state, err = e.observeCoordinator(ctx, session.agentName)
+			session.reused = false
+		} else {
+			state, err = e.client.Prompt(ctx, session.agentName, e.coordinatorBriefing(ctx, run, persona, deaths > 0), "done", "idle", "blocked", "unknown")
+		}
 		if err != nil {
 			deaths++
 			if deaths > maxDeaths {
@@ -454,7 +477,7 @@ func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir 
 					fmt.Sprintf("coordinator ended %d times in a row; last error: %v", deaths, err),
 					session.agentName, "manager"), nil
 			}
-			session, err = e.replaceCoordinator(ctx, run, deaths)
+			session, err = e.replaceCoordinator(ctx, run, baseAttempt+deaths)
 			if err != nil {
 				return app.ExecutionOutcome{}, err
 			}
@@ -471,7 +494,7 @@ func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir 
 			return app.ExecutionOutcome{}, fmt.Errorf("reload run %s: %w", run.ID, err)
 		}
 		switch current.Status {
-		case domain.RunSucceeded, domain.RunFailed:
+		case domain.RunSucceeded, domain.RunFailed, domain.RunCancelled:
 			return outcomeFromRun(current), nil
 		case domain.RunWaitingForUser:
 			return app.NeedsUserOutcome(
@@ -484,11 +507,37 @@ func (e Executor) coordinateRun(ctx context.Context, run domain.TaskRun, runDir 
 				fmt.Sprintf("the coordinator ended its turn %d times without settling the run", deaths),
 				session.agentName, "manager"), nil
 		}
-		session, err = e.replaceCoordinator(ctx, run, deaths)
+		session, err = e.replaceCoordinator(ctx, run, baseAttempt+deaths)
 		if err != nil {
 			return app.ExecutionOutcome{}, err
 		}
 	}
+}
+
+// observeCoordinator waits for the persisted coordinator's current turn to
+// end without submitting another prompt; a restart must never brief a live
+// coordinator twice.
+func (e Executor) observeCoordinator(ctx context.Context, agentName string) (string, error) {
+	return e.client.Wait(ctx, agentName, "done", "idle", "blocked", "unknown")
+}
+
+// coordinatorAttempt reads the replacement attempt suffix of a generated
+// coordinator name, so replacements after a restart never reuse a live name
+// or ledger event id.
+func coordinatorAttempt(runID, agentName string) int {
+	digits := strings.ReplaceAll(runID, "-", "")
+	if len(digits) > 20 {
+		digits = digits[:20]
+	}
+	prefix := "lassie-" + digits + "-a"
+	if !strings.HasPrefix(agentName, prefix) {
+		return 0
+	}
+	attempt, err := strconv.Atoi(strings.TrimPrefix(agentName, prefix))
+	if err != nil || attempt < 1 {
+		return 0
+	}
+	return attempt
 }
 
 // ensureCoordinatorPane places the coordinator in the run workspace's first
@@ -694,8 +743,9 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 }
 
 // replaceCoordinator spawns a fresh coordinator after the previous one died,
-// recording the replacement in the ledger before anything is sent.
-func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, deaths int) (sessionInfo, error) {
+// recording the replacement in the ledger before anything is sent. attempt
+// identifies the new coordinator session.
+func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, attempt int) (sessionInfo, error) {
 	// The run value dates from execution start; the dead coordinator may have
 	// selected a workflow and settled steps since. Work from the ledger's
 	// current run so the replacement does not roll that progress back.
@@ -710,7 +760,7 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	agentName := coordinatorAgentName(run.ID, deaths)
+	agentName := coordinatorAgentName(run.ID, attempt)
 	launchArgs, err := e.coordinatorLaunchArgs(run)
 	if err != nil {
 		return sessionInfo{}, err
@@ -721,12 +771,12 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 
 	run.Metadata["workspace_id"] = workspace.ID
 	run.Metadata["agent_name"] = agentName
-	payload, err := json.Marshal(CoordinatorReplacedEvent{Attempt: deaths, AgentName: agentName})
+	payload, err := json.Marshal(CoordinatorReplacedEvent{Attempt: attempt, AgentName: agentName})
 	if err != nil {
 		return sessionInfo{}, fmt.Errorf("encode coordinator replaced event: %w", err)
 	}
 	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
-		ID:        fmt.Sprintf("coordinator-replaced-%s-%d", run.ID, deaths),
+		ID:        fmt.Sprintf("coordinator-replaced-%s-%d", run.ID, attempt),
 		TaskRunID: run.ID,
 		Type:      "coordinator_replaced",
 		Data:      payload,

@@ -3,6 +3,8 @@ package domain
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 const (
@@ -14,10 +16,14 @@ const (
 )
 
 // Supported executors. "fake" runs the deterministic fake executor; "herdr"
-// drives real pi sessions through the Herdr CLI.
+// drives real pi sessions through the Herdr CLI; "herdr-core" drives real pi
+// sessions through the herdr-core `hc` CLI; "herdr-app" adds Herdr Desktop
+// spaces and tabs on top of herdr-core.
 const (
-	ExecutorFake  = "fake"
-	ExecutorHerdr = "herdr"
+	ExecutorFake      = "fake"
+	ExecutorHerdr     = "herdr"
+	ExecutorHerdrcore = "herdr-core"
+	ExecutorHerdrapp  = "herdr-app"
 )
 
 type Config struct {
@@ -133,9 +139,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("default executor is required")
 	}
 	switch c.Defaults.Executor {
-	case ExecutorFake, ExecutorHerdr:
+	case ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp:
 	default:
-		return fmt.Errorf("default executor must be %q or %q, got %q", ExecutorFake, ExecutorHerdr, c.Defaults.Executor)
+		return fmt.Errorf("default executor must be %q, %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, c.Defaults.Executor)
 	}
 	if c.Defaults.Thinking != "" && !piThinkingLevels[c.Defaults.Thinking] {
 		return fmt.Errorf("default thinking: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", c.Defaults.Thinking, DefaultHarness)
@@ -208,4 +214,72 @@ func (c Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+// ProjectFieldErrors collects validation violations for every project in
+// sorted name order. It does not include config-level defaults or coordinator
+// definition checks; those stay in Validate.
+func (c Config) ProjectFieldErrors() []FieldError {
+	names := make([]string, 0, len(c.Projects))
+	for name := range c.Projects {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var errs []FieldError
+	add := func(name, field, format string, args ...any) {
+		errs = append(errs, FieldError{
+			Field:   fmt.Sprintf("projects.%s.%s", name, field),
+			Message: fmt.Sprintf(format, args...),
+		})
+	}
+	for _, name := range names {
+		project := c.Projects[name]
+		if name == "" {
+			add(name, "name", "project name is required")
+		} else {
+			if strings.TrimSpace(name) != name {
+				add(name, "name", "project name must not have leading or trailing spaces")
+			}
+			if strings.Contains(name, "/") {
+				add(name, "name", "project name must not contain %q", "/")
+			}
+		}
+		if project.Path == "" {
+			add(name, "path", "project %q: path is required", name)
+		} else if !filepath.IsAbs(project.Path) {
+			add(name, "path", "project %q: path must be absolute, got %q", name, project.Path)
+		}
+		if project.Coordinator != "" {
+			if _, ok := c.Coordinators[project.Coordinator]; !ok {
+				add(name, "coordinator", "project %q: references unknown coordinator %q", name, project.Coordinator)
+			}
+		}
+		seen := make(map[string]bool, len(project.Workflows))
+		for index, workflow := range project.Workflows {
+			field := fmt.Sprintf("workflows[%d]", index)
+			if workflow == "" {
+				add(name, field, "project %q: workflow names in the allowlist must not be empty", name)
+				continue
+			}
+			if seen[workflow] {
+				add(name, field, "project %q: workflow %q appears twice in the allowlist", name, workflow)
+				continue
+			}
+			seen[workflow] = true
+		}
+		for _, script := range []struct {
+			field string
+			value string
+		}{
+			{"setup_script", project.SetupScript},
+			{"step_script", project.StepScript},
+			{"teardown_script", project.TeardownScript},
+		} {
+			if script.value != "" && !filepath.IsAbs(script.value) {
+				add(name, script.field, "project %q: %s must resolve to an absolute path, got %q", name, script.field, script.value)
+			}
+		}
+	}
+	return errs
 }

@@ -27,9 +27,10 @@ Service lifecycle:
   reload [--json]                reload config.yaml and workflow files
 
 Runs:
-  run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] <task input...>
+  run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] [--file <path>...] <task input...>
                                  submit a task: always coordinated; -w preselects
-                                 the workflow (the coordinator skips triage)
+                                 the workflow (the coordinator skips triage);
+                                 --file attaches a file to the task (repeatable)
   ps [--project <name>] [--status <status>] [--json]
                                  list runs, newest first
   status <run-id> [--json]       run header, steps, and metadata
@@ -45,7 +46,7 @@ Catalog:
   workflows [--json]             available workflows
 
 Coordinator control (driven by coordinator sessions, useful for debugging):
-  coordinator select-workflow|start-step|wait-step|report-step|request-user
+  coordinator select-workflow|start-step|wait-step|report-step|request-user|add-artifact
                                  [flags] — every subcommand takes --run <id>
 
 Configuration and workflows live under $XDG_CONFIG_HOME/lassie; state,

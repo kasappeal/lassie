@@ -520,7 +520,7 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 }
 
 func TestLoadAcceptsConfiguredExecutors(t *testing.T) {
-	for _, executor := range []string{domain.ExecutorFake, domain.ExecutorHerdr} {
+	for _, executor := range []string{domain.ExecutorFake, domain.ExecutorHerdr, domain.ExecutorHerdrcore} {
 		path := writeConfig(t, fmt.Sprintf("version: 1\ndefaults:\n  executor: %s\nprojects:\n  lassie:\n    path: /lassie\n", executor))
 
 		config, err := Load(path)

@@ -230,59 +230,148 @@ func TestRunSchedulerProcessQueued(t *testing.T) {
 
 func TestRunSchedulerReconcile(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
-	store := openTestStore(t, dir)
 
-	run := domain.TaskRun{
-		ID: "run-interrupted",
-		Task: domain.Task{
-			ID:        "task-interrupted",
-			Input:     "interrupted work",
+	t.Run("drafts a running run without a persisted coordinator session into waiting", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+
+		run := domain.TaskRun{
+			ID: "run-interrupted",
+			Task: domain.Task{
+				ID:        "task-interrupted",
+				Input:     "interrupted work",
+				CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
+			},
+			Project: "demo",
+			Workflow: domain.WorkflowSnapshot{
+				Version: 1,
+				Name:    "quick-fix",
+			},
+			Status:    domain.RunRunning,
 			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
-		},
-		Project: "demo",
-		Workflow: domain.WorkflowSnapshot{
-			Version: 1,
-			Name:    "quick-fix",
-		},
-		Status:    domain.RunRunning,
-		CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
-	}
-	if err := store.CreateTaskRun(ctx, run, domain.Event{
-		ID: "event-1", TaskRunID: run.ID, Type: "run_created",
-		Data: []byte(`{}`), CreatedAt: run.CreatedAt,
-	}); err != nil {
-		t.Fatalf("create interrupted run: %v", err)
-	}
+		}
+		if err := store.CreateTaskRun(ctx, run, domain.Event{
+			ID: "event-1", TaskRunID: run.ID, Type: "run_created",
+			Data: []byte(`{}`), CreatedAt: run.CreatedAt,
+		}); err != nil {
+			t.Fatalf("create interrupted run: %v", err)
+		}
 
-	scheduler := app.NewRunScheduler(store, &gateExecutor{}, schedulerConfig(2),
-		filepath.Join(dir, "worktrees"), endlessIDs("recovered"))
-	if err := scheduler.Reconcile(ctx); err != nil {
-		t.Fatalf("Reconcile() unexpected error: %v", err)
-	}
+		scheduler := app.NewRunScheduler(store, &gateExecutor{}, schedulerConfig(2),
+			filepath.Join(dir, "worktrees"), endlessIDs("recovered"))
+		if err := scheduler.Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile() unexpected error: %v", err)
+		}
 
-	stored, err := store.GetTaskRun(ctx, run.ID)
-	if err != nil {
-		t.Fatalf("GetTaskRun() unexpected error: %v", err)
-	}
-	if stored.Status != domain.RunWaitingForUser {
-		t.Errorf("run status = %q, want waiting_for_user", stored.Status)
-	}
+		stored, err := store.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun() unexpected error: %v", err)
+		}
+		if stored.Status != domain.RunWaitingForUser {
+			t.Errorf("run status = %q, want waiting_for_user", stored.Status)
+		}
 
-	events, err := store.TaskRunEvents(ctx, run.ID)
-	if err != nil {
-		t.Fatalf("TaskRunEvents() unexpected error: %v", err)
-	}
-	if events[len(events)-1].Type != "run_recovered" {
-		t.Errorf("last event = %q, want run_recovered", events[len(events)-1].Type)
-	}
-	var payload app.RunRecoveredEvent
-	if err := json.Unmarshal(events[len(events)-1].Data, &payload); err != nil {
-		t.Fatalf("decode recovered payload: %v", err)
-	}
-	if payload.Reason != "restart_interrupted" {
-		t.Errorf("recovery reason = %q, want restart_interrupted", payload.Reason)
-	}
+		events, err := store.TaskRunEvents(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("TaskRunEvents() unexpected error: %v", err)
+		}
+		if events[len(events)-1].Type != "run_recovered" {
+			t.Errorf("last event = %q, want run_recovered", events[len(events)-1].Type)
+		}
+		var payload app.RunRecoveredEvent
+		if err := json.Unmarshal(events[len(events)-1].Data, &payload); err != nil {
+			t.Fatalf("decode recovered payload: %v", err)
+		}
+		if payload.Reason != "restart_interrupted" {
+			t.Errorf("recovery reason = %q, want restart_interrupted", payload.Reason)
+		}
+	})
+
+	t.Run("reattaches a running run with a persisted coordinator session", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+
+		run := domain.TaskRun{
+			ID: "run-reattach",
+			Task: domain.Task{
+				ID:        "task-reattach",
+				Input:     "work still running",
+				CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
+			},
+			Project:  "demo",
+			Metadata: map[string]string{"agent_name": "lassie-runreattach"},
+			Workflow: domain.WorkflowSnapshot{
+				Version: 1,
+				Name:    "quick-fix",
+				Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Prompt: "Fix"}},
+			},
+			Status:    domain.RunRunning,
+			CreatedAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
+			Steps: []domain.StepRun{
+				{ID: "run-reattach-step", RunID: "run-reattach", StepID: "implement", Status: domain.StepRunning},
+			},
+		}
+		if err := store.CreateTaskRun(ctx, run, domain.Event{
+			ID: "event-1", TaskRunID: run.ID, Type: "run_created",
+			Data: []byte(`{}`), CreatedAt: run.CreatedAt,
+		}); err != nil {
+			t.Fatalf("create running run: %v", err)
+		}
+
+		executor := &gateExecutor{}
+		executor.gate(run.ID)
+		hooks := &fakeHookRunner{}
+		scheduler := app.NewRunScheduler(store, executor, schedulerConfig(2),
+			filepath.Join(dir, "worktrees"), endlessIDs("reconnected"))
+		scheduler.Hooks = hooks
+		if err := scheduler.Reconcile(ctx); err != nil {
+			t.Fatalf("Reconcile() unexpected error: %v", err)
+		}
+		waitUntil(t, "resumed executor called", func() bool {
+			return len(executor.recordedCalls()) == 1
+		})
+
+		stored, err := store.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun() unexpected error: %v", err)
+		}
+		if stored.Status != domain.RunRunning {
+			t.Errorf("run status = %q, want running while reattached", stored.Status)
+		}
+
+		executor.releaseAll()
+		scheduler.Wait()
+
+		stored, err = store.GetTaskRun(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("GetTaskRun() after settle: %v", err)
+		}
+		if stored.Status != domain.RunSucceeded {
+			t.Errorf("run status = %q, want succeeded", stored.Status)
+		}
+		if len(hooks.recorded()) != 0 {
+			t.Errorf("hook calls = %+v, want setup_script not re-run on reattach", hooks.recorded())
+		}
+		events, err := store.TaskRunEvents(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("TaskRunEvents() unexpected error: %v", err)
+		}
+		var types []string
+		for _, event := range events {
+			types = append(types, event.Type)
+		}
+		want := "run_created run_reconnected run_succeeded"
+		if strings.Join(types, " ") != want {
+			t.Errorf("event types = %v, want %q", types, want)
+		}
+		var payload app.RunReconnectedEvent
+		if err := json.Unmarshal(events[1].Data, &payload); err != nil {
+			t.Fatalf("decode reconnected payload: %v", err)
+		}
+		if payload.Reason != "restart_reattached" {
+			t.Errorf("reconnect reason = %q, want restart_reattached", payload.Reason)
+		}
+	})
 }
 
 type recordedHook struct {

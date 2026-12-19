@@ -142,7 +142,11 @@ func resolvePromptFiles(dir string, steps []domain.WorkflowStep) error {
 		if step.PromptFile == "" {
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join(dir, step.PromptFile))
+		path, err := domain.PromptFilePath(dir, step.PromptFile)
+		if err != nil {
+			return fmt.Errorf("read prompt for step %q: %w", step.ID, err)
+		}
+		content, err := os.ReadFile(path)
 		if err != nil {
 			return fmt.Errorf("read prompt for step %q: %w", step.ID, err)
 		}

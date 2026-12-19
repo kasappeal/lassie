@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +20,8 @@ type RunCreatedEvent struct {
 	Workflow   string `json:"workflow"`
 	Worktree   bool   `json:"worktree"`
 	BaseCommit string `json:"base_commit,omitempty"`
+	// Artifacts are the task artifacts attached at submission.
+	Artifacts []Artifact `json:"artifacts,omitempty"`
 }
 
 type RunSubmitter struct {
@@ -27,6 +31,7 @@ type RunSubmitter struct {
 	projects     domain.Config
 	config       *ConfigSource
 	worktreesDir string
+	artifactsDir string
 	newID        func() string
 }
 
@@ -66,6 +71,13 @@ func (s RunSubmitter) WithConfigSource(config *ConfigSource) RunSubmitter {
 	return s
 }
 
+// WithArtifactsDir returns a copy of the submitter that stores task artifacts
+// under dir/<run-id>/.
+func (s RunSubmitter) WithArtifactsDir(dir string) RunSubmitter {
+	s.artifactsDir = dir
+	return s
+}
+
 func (s RunSubmitter) currentConfig() domain.Config {
 	if s.config != nil {
 		return s.config.Current()
@@ -98,6 +110,11 @@ type SubmitRequest struct {
 	Input    string
 	// Source is stored with the run as is; empty means no source.
 	Source string
+	// Artifacts are files attached to the task.
+	Artifacts []ArtifactUpload
+	// ArtifactsFrom names a run whose task artifacts are copied to the new
+	// run, as when a failed run is submitted again.
+	ArtifactsFrom string
 }
 
 // Submit resolves the workflow, prepares the execution environment declared by
@@ -164,6 +181,17 @@ func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submiss
 		}
 	}
 
+	// Opened before the worktree exists, so an unknown run fails cleanly.
+	uploads := req.Artifacts
+	if req.ArtifactsFrom != "" {
+		copies, closeAll, err := s.taskArtifactsOf(ctx, req.ArtifactsFrom)
+		if err != nil {
+			return Submission{}, err
+		}
+		defer closeAll()
+		uploads = append(copies, uploads...)
+	}
+
 	runID := s.newID()
 	worktree, worktreeInfo, err := s.prepareWorktree(ctx, configured, runID)
 	if err != nil {
@@ -185,6 +213,11 @@ func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submiss
 	var baseCommit string
 	if worktree {
 		baseCommit = worktreeInfo.CommitSHA
+	}
+
+	artifacts, err := s.storeTaskArtifacts(runID, uploads)
+	if err != nil {
+		return Submission{}, err
 	}
 
 	createdAt := time.Now().UTC()
@@ -218,6 +251,7 @@ func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submiss
 		Workflow:   snapshot.Name,
 		Worktree:   worktree,
 		BaseCommit: baseCommit,
+		Artifacts:  artifacts,
 	})
 	if err != nil {
 		return Submission{}, fmt.Errorf("encode run created event: %w", err)
@@ -231,9 +265,57 @@ func (s RunSubmitter) SubmitRun(ctx context.Context, req SubmitRequest) (Submiss
 	}
 
 	if err := s.repos.CreateTaskRun(ctx, run, event); err != nil {
+		if len(artifacts) > 0 {
+			os.RemoveAll(filepath.Join(s.artifactsDir, run.ID))
+		}
 		return Submission{}, fmt.Errorf("store run: %w", err)
 	}
 	return Submission{Run: run, Warnings: warnings}, nil
+}
+
+// storeTaskArtifacts stores the task artifacts of a new run.
+func (s RunSubmitter) storeTaskArtifacts(runID string, uploads []ArtifactUpload) ([]Artifact, error) {
+	if len(uploads) == 0 {
+		return nil, nil
+	}
+	if s.artifactsDir == "" {
+		return nil, fmt.Errorf("artifacts are not enabled")
+	}
+	template := Artifact{Origin: ArtifactOriginTask}
+	return storeArtifacts(filepath.Join(s.artifactsDir, runID), filepath.Join("files", "task"), template, uploads, s.newID)
+}
+
+// taskArtifactsOf opens the visible task artifacts of a run as uploads. The
+// caller must call the returned function to close the files.
+func (s RunSubmitter) taskArtifactsOf(ctx context.Context, runID string) ([]ArtifactUpload, func(), error) {
+	source, err := s.repos.GetTaskRun(ctx, runID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("copy artifacts from run %q: %w", runID, err)
+	}
+	events, err := s.repos.TaskRunEvents(ctx, source.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read events of run %q: %w", runID, err)
+	}
+	var uploads []ArtifactUpload
+	var files []*os.File
+	closeAll := func() {
+		for _, file := range files {
+			file.Close()
+		}
+	}
+	for _, artifact := range RunArtifacts(source, events) {
+		if artifact.Origin != ArtifactOriginTask {
+			continue
+		}
+		file, err := os.Open(filepath.Join(s.artifactsDir, source.ID, artifact.Path))
+		if err != nil {
+			closeAll()
+			return nil, nil, fmt.Errorf("copy artifact %q from run %q: %w", artifact.Name, runID, err)
+		}
+		files = append(files, file)
+		uploads = append(uploads, ArtifactUpload{Name: artifact.Name, Content: file})
+	}
+	return uploads, closeAll, nil
 }
 
 // prepareWorktree applies the project's worktree mode. It reports whether the

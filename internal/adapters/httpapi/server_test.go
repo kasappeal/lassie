@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -74,8 +75,8 @@ func TestServerRoutes(t *testing.T) {
 			wantBody:   `[{"name":"lassie","path":"/home/kas/Projects/Lassie","worktree":"auto"}]`,
 		},
 		{
-			name: "workflows list available names", method: http.MethodGet, path: "/v1/workflows",
-			wantStatus: http.StatusOK, wantBody: `["quick-fix","review"]`,
+			name: "workflows list catalog entries", method: http.MethodGet, path: "/v1/workflows",
+			wantStatus: http.StatusOK, wantBody: `"name":"quick-fix"`,
 		},
 		{
 			name: "submit creates a run", method: http.MethodPost, path: "/v1/runs",
@@ -105,6 +106,13 @@ func TestServerRoutes(t *testing.T) {
 			}
 
 			server := httpapi.New(submitter, runs, workflows, projects, nil, nil)
+			if test.path == "/v1/workflows" {
+				entries := map[string]app.WorkflowFileEntry{}
+				for _, name := range workflows.names {
+					entries[name] = app.WorkflowFileEntry{Name: name, Valid: true, Diagnostics: []string{}, AllowingProjects: []string{}}
+				}
+				server.SetWorkflowEditor(app.NewWorkflowEditor(&fakeWorkflowStore{entries: entries}, app.NewConfigSource(projects), &fakeReloader{}))
+			}
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(test.method, test.path, bytes.NewReader([]byte(test.body)))
 			server.Handler().ServeHTTP(recorder, request)
@@ -679,6 +687,87 @@ func TestServerRoutes(t *testing.T) {
 			t.Errorf("expected #desktop-notif-btn, #theme-toggle-btn, and #keybindings-btn inside #settings-dropdown before #new-run-btn")
 		}
 
+		t.Run("p and Shift+P roll the project filter with wrap-around", func(t *testing.T) {
+			for _, want := range []string{
+				"function rollProjectFilter(direction)",
+				`if (e.key === "p") {`,
+				`if (e.key === "P") {`,
+				"rollProjectFilter(1);",
+				"rollProjectFilter(-1);",
+				`<span class="kb-desc">Roll the project filter to the next / previous project</span>`,
+				`<span class="kb-keys"><kbd>p</kbd><kbd>Shift+P</kbd></span>`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("expected %q in ui.html", want)
+				}
+			}
+
+			fnSource, err := extractJSFunction(body, "rollProjectFilter")
+			if err != nil {
+				t.Fatalf("extract rollProjectFilter: %v", err)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := fnSource + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const state = { projectFilter: "", lastBoardSig: "sig" };
+const saved = [];
+let renderCalls = 0;
+function saveStoredProjectFilter(value) { saved.push(value); }
+function renderAll() { renderCalls++; }
+
+const document = { getElementById() { return null; } };
+
+function runRoll(values, startIndex, direction) {
+  let value = values[startIndex];
+  const select = {
+    options: values.map(v => ({ value: v })),
+    get selectedIndex() { return this.options.findIndex(o => o.value === value); },
+    get value() { return value; },
+    set value(v) { value = v; }
+  };
+  document.getElementById = (id) => id === "project-filter" ? select : null;
+  const savedBefore = saved.length;
+  const rendersBefore = renderCalls;
+  rollProjectFilter(direction);
+  return { select, savedDelta: saved.slice(savedBefore), renderDelta: renderCalls - rendersBefore };
+}
+
+// next from final project wraps to All projects
+let r = runRoll(["", "alpha", "beta"], 2, 1);
+assert(r.select.value === "", "next from final project should wrap to All projects, got " + JSON.stringify(r.select.value));
+assert(state.projectFilter === "" && state.lastBoardSig === "", "roll should update state.projectFilter and clear lastBoardSig");
+assert(JSON.stringify(r.savedDelta) === JSON.stringify([""]) && r.renderDelta === 1, "roll should persist and re-render");
+
+// previous from All projects wraps to last project
+r = runRoll(["", "alpha", "beta"], 0, -1);
+assert(r.select.value === "beta", "previous from All projects should wrap to last project, got " + JSON.stringify(r.select.value));
+assert(state.projectFilter === "beta", "state.projectFilter should be updated to beta, got " + JSON.stringify(state.projectFilter));
+
+// normal next/previous
+r = runRoll(["", "alpha", "beta"], 1, 1);
+assert(r.select.value === "beta", "next from alpha should select beta");
+r = runRoll(["", "alpha", "beta"], 2, -1);
+assert(r.select.value === "alpha", "previous from beta should select alpha");
+
+// a zero-project list has only All projects, so both directions are no-ops
+r = runRoll([""], 0, 1);
+assert(r.select.value === "" && r.savedDelta.length === 0 && r.renderDelta === 0,
+  "single-option roll should be a no-op");
+r = runRoll([""], 0, -1);
+assert(r.select.value === "" && r.savedDelta.length === 0 && r.renderDelta === 0,
+  "single-option roll backward should be a no-op");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("project roll JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
 		t.Run("board CSS lets the 5 columns fill the width and scroll when narrow", func(t *testing.T) {
 			cssRule := func(selector string) string {
 				start := strings.Index(body, selector)
@@ -726,6 +815,7 @@ func TestServerRoutes(t *testing.T) {
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -807,6 +897,7 @@ assert(failedCancelledCol.includes("kcard s-cancelled") && failedCancelledCol.in
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -895,6 +986,7 @@ assertFlat(boardEl.innerHTML, "toggle off, multiple projects");
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -1005,6 +1097,7 @@ for (const chunk of laneChunks) {
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -1098,6 +1191,7 @@ assert(boardEl.classList.contains("lanes"), "lanes class should return when togg
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -1303,6 +1397,7 @@ assert(gotMessagedOnly && gotMessagedOnly.id === "e1" && gotMessagedOnly.type ==
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 			} {
 				src, err := extractJSFunction(body, fnName)
@@ -1719,6 +1814,11 @@ assert(messageSubmitCount === 2 && disabledMessageCmdEnter.defaultPrevented, "di
 				"renderSelectedStepDetailHTML",
 				"findLatestNeedsUserEvent",
 				"formatEventDataBadges",
+				"formatBytes",
+				"artifactGroupLabel",
+				"groupArtifacts",
+				"artifactURL",
+				"renderArtifactsHTML",
 				"renderDrawer",
 			} {
 				src, err := extractJSFunction(body, fnName)
@@ -2651,6 +2751,11 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
 				"toggleSelectedStep",
 				"findLatestNeedsUserEvent",
 				"formatEventDataBadges",
+				"formatBytes",
+				"artifactGroupLabel",
+				"groupArtifacts",
+				"artifactURL",
+				"renderArtifactsHTML",
 				"renderDrawer",
 			} {
 				src, err := extractJSFunction(body, fnName)
@@ -3372,6 +3477,7 @@ assert(swimBtn.getAttribute("aria-pressed") === "false", "second click should im
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"isTypingElement",
 				"isSettingsMenuOpen",
@@ -5436,7 +5542,7 @@ func TestUIServesBrandMark(t *testing.T) {
 		}
 	})
 
-	t.Run("ui links the favicon and the brand to the root", func(t *testing.T) {
+	t.Run("ui links the favicon and the brand to the board", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 
@@ -5446,7 +5552,7 @@ func TestUIServesBrandMark(t *testing.T) {
 		body := recorder.Body.String()
 		for _, want := range []string{
 			`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
-			`<a class="brand" href="/">`,
+			`<a class="brand" href="#/">`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body is missing %q", want)
@@ -5645,11 +5751,22 @@ type fakeSubmitter struct {
 	err        error
 	lastTitle  string
 	lastSource string
+	lastInput  string
+	// lastArtifacts maps each uploaded file name to its content.
+	lastArtifacts     map[string]string
+	lastArtifactsFrom string
 }
 
 func (f *fakeSubmitter) SubmitRun(ctx context.Context, req app.SubmitRequest) (app.Submission, error) {
 	f.lastTitle = req.Title
 	f.lastSource = req.Source
+	f.lastInput = req.Input
+	f.lastArtifactsFrom = req.ArtifactsFrom
+	f.lastArtifacts = map[string]string{}
+	for _, upload := range req.Artifacts {
+		content, _ := io.ReadAll(upload.Content)
+		f.lastArtifacts[upload.Name] = string(content)
+	}
 	return app.Submission{Run: f.run}, f.err
 }
 
@@ -5703,8 +5820,10 @@ func (f *fakeWorkflows) List() ([]string, error) {
 type fakeReloader struct {
 	outcome app.ReloadOutcome
 	err     error
+	calls   int
 }
 
 func (f *fakeReloader) Reload(ctx context.Context) (app.ReloadOutcome, error) {
+	f.calls++
 	return f.outcome, f.err
 }

@@ -16,6 +16,8 @@ import (
 	config "github.com/kasappeal/lassie/internal/adapters/config"
 	fakeexecutor "github.com/kasappeal/lassie/internal/adapters/executor/fake"
 	herdrexecutor "github.com/kasappeal/lassie/internal/adapters/executor/herdr"
+	herdrappexecutor "github.com/kasappeal/lassie/internal/adapters/executor/herdrapp"
+	herdrcoreexecutor "github.com/kasappeal/lassie/internal/adapters/executor/herdrcore"
 	"github.com/kasappeal/lassie/internal/adapters/git"
 	"github.com/kasappeal/lassie/internal/adapters/httpapi"
 	"github.com/kasappeal/lassie/internal/adapters/persistence/sqlite"
@@ -25,14 +27,20 @@ import (
 )
 
 // chooseExecutor selects the run executor declared by the configuration.
-// "herdr" drives real pi sessions; anything else validated by the config
-// loader means the deterministic fake executor.
+// "herdr", "herdr-core", and "herdr-app" drive real pi sessions; anything else
+// validated by the config loader means the deterministic fake executor.
 func chooseExecutor(configSource *app.ConfigSource, store *sqlite.Store, workflows app.WorkflowSource, artifactsDir, configDir, socket, binaryPath string) app.RunExecutor {
 	projects := configSource.Current()
-	if projects.Defaults.Executor == domain.ExecutorHerdr {
+	switch projects.Defaults.Executor {
+	case domain.ExecutorHerdr:
 		return herdrexecutor.NewExecutor(herdrexecutor.NewClient(), store, artifactsDir, projects, workflows, configDir, socket, binaryPath).WithConfigSource(configSource)
+	case domain.ExecutorHerdrcore:
+		return herdrcoreexecutor.NewExecutor(herdrcoreexecutor.NewClient(), store, artifactsDir, projects, workflows, configDir, socket, binaryPath).WithConfigSource(configSource)
+	case domain.ExecutorHerdrapp:
+		return herdrappexecutor.NewExecutor(store, artifactsDir, projects, workflows, configDir, socket, binaryPath).WithConfigSource(configSource)
+	default:
+		return fakeexecutor.New(artifactsDir)
 	}
-	return fakeexecutor.New(artifactsDir)
 }
 
 // serviceHandle is one wired, listening Lassie service. It owns everything
@@ -116,7 +124,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	commander, _ := executor.(app.StepCommandRunner)
 	messenger, _ := executor.(app.AgentMessenger)
 	watcher, _ := executor.(app.StepWatcher)
-	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil).WithConfigSource(configSource)
+	submitter := app.NewRunSubmitter(store, gitClient, workflows, loaded, paths.worktrees, nil).WithConfigSource(configSource).WithArtifactsDir(paths.artifacts)
 	scheduler := app.NewRunScheduler(store, executor, loaded, paths.worktrees, nil)
 	scheduler.SetConfigSource(configSource)
 	scheduler.Hooks = app.ExecLifecycleHookRunner{}
@@ -155,11 +163,17 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	}
 
 	reloader := app.NewConfigReloader(paths.configPath, config.Load, configSource, workflows, scheduler)
+	workflowEditor := app.NewWorkflowEditor(workflows, configSource, reloader)
+	projectStore := config.NewConfigStore(paths.configPath)
+	projectEditor := app.NewProjectEditor(projectStore, configSource, reloader, workflows, store)
 
 	api := httpapi.New(submitter, store, workflows, loaded, scheduler, coordinatorService)
 	api.SetConfigSource(configSource)
 	api.SetReloader(reloader)
+	api.SetWorkflowEditor(workflowEditor)
+	api.SetProjectEditor(projectEditor)
 	api.SetEventFeed(store)
+	api.SetArtifactsDir(paths.artifacts)
 	uiServer := &http.Server{Handler: api.Handler()}
 	serveErr := make(chan error, 2)
 	go func() {

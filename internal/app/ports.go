@@ -11,6 +11,9 @@ import (
 var ErrTaskRunNotFound = errors.New("task run not found")
 var ErrTaskInputRequired = errors.New("task input is required")
 var ErrProjectNotFound = errors.New("project not found")
+var ErrProjectExists = errors.New("project already exists")
+var ErrProjectNameInvalid = errors.New("project name is invalid")
+var ErrProjectStale = errors.New("was modified since it was read")
 var ErrNotAGitRepository = errors.New("not a git repository")
 var ErrRunNotClaimed = errors.New("run not claimed")
 var ErrWorkflowNotFound = errors.New("workflow not found")
@@ -20,6 +23,11 @@ var ErrRunNotWaiting = errors.New("run is not waiting for user")
 var ErrWorkflowAlreadySelected = errors.New("workflow already selected")
 var ErrWorkflowNotAllowed = errors.New("workflow is not in the project allowlist")
 var ErrWorkflowUndescribed = errors.New("workflow has no description")
+var ErrWorkflowExists = errors.New("workflow already exists")
+var ErrWorkflowStale = errors.New("was modified since it was read")
+var ErrWorkflowAllowlisted = errors.New("is allowlisted by projects")
+var ErrWorkflowNameInvalid = errors.New("workflow name is invalid")
+var ErrReloadNotEnabled = errors.New("config reload is not enabled")
 var ErrStepNotFound = errors.New("step not found")
 var ErrWorkflowNotSelected = errors.New("run has no workflow selected yet")
 var ErrStepNotPending = errors.New("step is not pending")
@@ -67,6 +75,106 @@ type Git interface {
 type WorkflowSource interface {
 	Resolve(name string) (domain.WorkflowSnapshot, error)
 	List() ([]string, error)
+}
+
+// WorkflowStore is the file-truth workflow catalog and editor port.
+type WorkflowStore interface {
+	Catalog() ([]WorkflowFileEntry, error)
+	Get(name string) (WorkflowFileEntry, error)
+	Create(candidate WorkflowCandidate) (WorkflowFileEntry, error)
+	Update(candidate WorkflowCandidate, revision string) (WorkflowFileEntry, error)
+	Delete(name string) error
+}
+
+// WorkflowCandidate is a workflow definition proposed for create or update.
+type WorkflowCandidate struct {
+	Name        string
+	Description string
+	Steps       []domain.WorkflowStep
+}
+
+// WorkflowFileEntry describes one workflow file as found on disk.
+type WorkflowFileEntry struct {
+	Name             string
+	Description      string
+	Path             string
+	Revision         string
+	Modified         string
+	Valid            bool
+	Diagnostics      []string
+	AllowingProjects []string
+	Steps            []domain.WorkflowStep
+}
+
+// WorkflowDetail is a workflow file plus derived catalog information.
+type WorkflowDetail struct {
+	WorkflowFileEntry
+	StepSummary string
+}
+
+// ProjectStore is the file-truth project catalog and editor port.
+type ProjectStore interface {
+	Catalog() ([]ProjectFileEntry, error)
+	Get(name string) (ProjectFileEntry, error)
+	Create(candidate ProjectCandidate) (ProjectFileEntry, error)
+	Update(candidate ProjectCandidate, revision string) (ProjectFileEntry, error)
+	Delete(name, revision string) error
+}
+
+// ProjectCandidate is a project definition proposed for create or update.
+type ProjectCandidate struct {
+	Name           string
+	Path           string
+	Worktree       *bool
+	Coordinator    string
+	Workflows      []string
+	SetupScript    string
+	StepScript     string
+	TeardownScript string
+}
+
+// ProjectScripts are the raw script values as written in config.yaml; empty
+// means the project inherits the corresponding default.
+type ProjectScripts struct {
+	SetupScript    string
+	StepScript     string
+	TeardownScript string
+}
+
+// ProjectFileEntry describes one project mapping as found in config.yaml.
+type ProjectFileEntry struct {
+	Name         string
+	Path         string
+	WorktreeMode string
+	Coordinator  string
+	Workflows    []string
+	Scripts      ProjectScripts
+	Valid        bool
+	Diagnostics  []string
+	Revision     string
+	Modified     string
+	ConfigPath   string
+	ActiveRuns   int
+}
+
+// ActiveRunCounter counts a project's active runs (queued, running, or waiting
+// for user input).
+type ActiveRunCounter interface {
+	CountActiveRunsByProject(ctx context.Context, project string) (int, error)
+}
+
+// ValidationError reports field-level workflow validation failures.
+type ValidationError struct {
+	Fields []domain.FieldError
+}
+
+func (e *ValidationError) Error() string {
+	return "workflow validation failed"
+}
+
+// Reloader validates and applies configuration and workflow files on disk.
+type Reloader interface {
+	Reload(ctx context.Context) (ReloadOutcome, error)
 }
 
 // RunExecutor settles one task run. Execute blocks the caller's goroutine

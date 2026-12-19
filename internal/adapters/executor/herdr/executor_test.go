@@ -2,6 +2,7 @@ package herdr_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -200,6 +201,34 @@ func TestExecutorAlwaysCoordinates(t *testing.T) {
 			t.Errorf("briefing = %.300q, want no catalog for a preselected workflow", briefing)
 		}
 	})
+
+	t.Run("lists the run's artifacts with absolute paths", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		data, _ := json.Marshal(app.ArtifactAddedEvent{Artifacts: []app.Artifact{
+			{ID: "a1", Origin: app.ArtifactOriginTask, Name: "bug.png", Path: "files/task/bug.png", Size: 3, ContentType: "image/png"},
+		}})
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "event-artifact", TaskRunID: run.ID, Type: "artifact_added", Data: data}); err != nil {
+			t.Fatalf("save artifact event: %v", err)
+		}
+		runner := &fakeRunner{responses: append(append([]response{}, coordinatorSessionCanned...), promptResponse("done"))}
+		runner.onCall = func(index int, args []string) {
+			if index == 4 && len(args) > 1 && args[1] == "prompt" {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "did the thing")
+			}
+		}
+		artifacts := filepath.Join(t.TempDir(), "artifacts")
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, artifacts, coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+
+		if _, err := executor.Execute(ctx, run, "/project"); err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		briefing := runner.calls[4].args[3]
+		want := "- bug.png (attached by the user to the task, image/png, 3 bytes): " + filepath.Join(artifacts, run.ID, "files/task/bug.png")
+		if !strings.Contains(briefing, "Artifacts (") || !strings.Contains(briefing, want) {
+			t.Errorf("briefing = %q, want the artifact line %q", briefing, want)
+		}
+	})
 }
 
 func TestExecutorCoordinateRun(t *testing.T) {
@@ -383,6 +412,75 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("events = %v, want coordinator_replaced", eventNames(events))
+		}
+	})
+
+	t.Run("observes the persisted coordinator without prompting it again", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.Metadata["agent_name"] = "lassie-existing"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "save", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save run: %v", err)
+		}
+		runner := &fakeRunner{responses: []response{promptResponse("done")}}
+		runner.onCall = func(index int, args []string) {
+			if index == 0 {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "resumed")
+			}
+		}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		if _, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project"); err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		if len(runner.calls) != 1 {
+			t.Fatalf("calls = %v, want only one wait on the persisted coordinator", len(runner.calls))
+		}
+		if !containsAll(runner.calls[0].args, []string{"agent", "wait", "lassie-existing", "--until", "done"}) {
+			t.Errorf("call = %v, want wait on the persisted coordinator", runner.calls[0].args)
+		}
+	})
+
+	t.Run("continues the replacement attempt sequence after a restart", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newCoordinatorRun(t, store)
+		run.Metadata["agent_name"] = "lassie-run1-a1"
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "save", TaskRunID: run.ID, Type: "noop"}); err != nil {
+			t.Fatalf("save run: %v", err)
+		}
+		responses := append([]response{promptResponse("done")}, replacementCanned...)
+		responses = append(responses, promptResponse("done"))
+		runner := &fakeRunner{responses: responses}
+		runner.onCall = func(index int, args []string) {
+			if index == 6 && len(args) > 1 && args[1] == "prompt" {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "replacement finished")
+			}
+		}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		outcome, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project")
+		if err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		if len(outcome.Steps) != 1 || outcome.Steps[0].Summary != "replacement finished" {
+			t.Errorf("outcome = %+v, want the replacement's settled step", outcome)
+		}
+		if !containsAll(runner.calls[5].args, []string{"agent", "start", "lassie-run1-a2"}) {
+			t.Errorf("replacement spawn = %v, want the next attempt name", runner.calls[5].args)
+		}
+		if !strings.Contains(runner.calls[6].args[3], "## Handoff") {
+			t.Errorf("replacement briefing = %.300q, want handoff note", runner.calls[6].args[3])
+		}
+		if got := mustRun(t, store, "run-1"); got.Metadata["agent_name"] != "lassie-run1-a2" {
+			t.Errorf("agent_name = %q, want lassie-run1-a2", got.Metadata["agent_name"])
 		}
 	})
 
