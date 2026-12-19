@@ -44,8 +44,18 @@ type Client struct {
 }
 
 // Status is the program's OSC 7501 root record as hc nests it in a terminal.
+// hc run --bg shortens it to the bare state word, so decoding accepts both.
 type Status struct {
 	State string `json:"state"`
+}
+
+func (s *Status) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		return json.Unmarshal(trimmed, &s.State)
+	}
+	type plain Status
+	return json.Unmarshal(trimmed, (*plain)(s))
 }
 
 // Terminal is one herdr-core terminal record as hc reports it. herdr-core has
@@ -264,11 +274,12 @@ func decodeResult[T any](raw string) (T, error) {
 	if env.Error != nil {
 		return zero, env.Error
 	}
-	if len(env.Result) == 0 {
-		return zero, fmt.Errorf("hc response has no result")
+	payload := env.Result
+	if len(payload) == 0 {
+		payload = json.RawMessage(raw)
 	}
 	var result T
-	if err := json.Unmarshal(env.Result, &result); err != nil {
+	if err := json.Unmarshal(payload, &result); err != nil {
 		return zero, fmt.Errorf("decode hc result: %w", err)
 	}
 	return result, nil

@@ -155,6 +155,10 @@ func settleRunForTest(t *testing.T, store *sqlite.Store, run domain.TaskRun, sta
 	}
 }
 
+func runResponse(name string) response {
+	return response{output: `{"address":"t1","name":"` + name + `","state":"live","status":"idle","turn":0,"exit_code":0,"reason":"","cwd":"/project","agent":"pi"}`}
+}
+
 func terminalResponse(name string, reported bool) response {
 	reportedText := "false"
 	if reported {
@@ -164,19 +168,19 @@ func terminalResponse(name string, reported bool) response {
 	if reported {
 		status = `{"state":"idle"}`
 	}
-	return response{output: `{"id":"x","result":{"address":"t1","name":"` + name + `","state":"live","status":` + status + `,"reported":` + reportedText + `}}`}
+	return response{output: `{"address":"t1","name":"` + name + `","state":"live","status":` + status + `,"reported":` + reportedText + `}`}
 }
 
 func waitStatus(status string) response {
-	return response{output: `{"id":"x","result":{"ended":true,"reason":"status","status":"` + status + `","turn":1}}`}
+	return response{output: `{"ended":true,"reason":"status","status":"` + status + `","turn":1}`}
 }
 
 func waitExit(code int) response {
-	return response{output: fmt.Sprintf(`{"id":"x","result":{"ended":true,"reason":"exit","exit_code":%d,"turn":1}}`, code)}
+	return response{output: fmt.Sprintf(`{"ended":true,"reason":"exit","exit_code":%d,"turn":1}`, code)}
 }
 
 func sendWaitResponse(wait string) response {
-	return response{output: `{"id":"x","result":{"turn":1,"started":true,"status":"working","wait":` + wait + `}}`}
+	return response{output: `{"turn":1,"started":true,"status":"working","wait":` + wait + `}`}
 }
 
 func eventNames(events []domain.Event) []string {
@@ -204,7 +208,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1", true),
+			runResponse("lassie-run1"),
 			terminalResponse("lassie-run1", true),
 			sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
 		}}
@@ -271,7 +275,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1", true),
+			runResponse("lassie-run1"),
 			terminalResponse("lassie-run1", true),
 			sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
 		}}
@@ -302,8 +306,8 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		projects.Projects["demo"] = project
 
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1", true),
-			{output: `{"id":"x","result":{"turn":1,"started":true,"status":"working"}}`},
+			runResponse("lassie-run1"),
+			{output: `{"turn":1,"started":true,"status":"working"}`},
 			terminalResponse("lassie-run1", true),
 			sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
 		}}
@@ -355,7 +359,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		store := newStore(t)
 		newCoordinatorRun(t, store)
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1", true),
+			runResponse("lassie-run1"),
 			terminalResponse("lassie-run1", true),
 			sendWaitResponse(`{"ended":true,"reason":"status","status":"blocked"}`),
 		}}
@@ -373,10 +377,10 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1", true),
+			runResponse("lassie-run1"),
 			terminalResponse("lassie-run1", true),
 			sendWaitResponse(`{"ended":true,"reason":"exit","exit_code":1,"turn":1}`),
-			terminalResponse("lassie-run1-a1", true),
+			runResponse("lassie-run1-a1"),
 			terminalResponse("lassie-run1-a1", true),
 			sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
 		}}
@@ -416,10 +420,10 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		store := newStore(t)
 		newCoordinatorRun(t, store)
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1", true),
+			runResponse("lassie-run1"),
 			terminalResponse("lassie-run1", true),
 			{err: errors.New("hc send: blocked: target is blocked")},
-			terminalResponse("lassie-run1-a1", true),
+			runResponse("lassie-run1-a1"),
 			terminalResponse("lassie-run1-a1", true),
 			{err: errors.New("hc send: finished: target finished")},
 		}}
@@ -500,7 +504,7 @@ func TestStartStepAgent(t *testing.T) {
 			{ID: "implement", Type: domain.StepTypeAgent, Model: "demo/model", Thinking: "high"},
 		}}
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-implement", true),
+			runResponse("lassie-run1-implement"),
 			terminalResponse("lassie-run1-implement", true),
 		}}
 		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
@@ -527,7 +531,7 @@ func TestStartStepAgent(t *testing.T) {
 		run := newCoordinatorRun(t, store)
 		run.Steps = []domain.StepRun{{ID: "step-1", RunID: run.ID, StepID: "implement", Status: domain.StepRunning, Attempts: 2}}
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-implement-a2", true),
+			runResponse("lassie-run1-implement-a2"),
 			terminalResponse("lassie-run1-implement-a2", true),
 		}}
 		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
@@ -551,8 +555,8 @@ func TestStartStepAgent(t *testing.T) {
 		project.StepScript = "/project/.lassie/step.sh"
 		projects.Projects["demo"] = project
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-implement", true),
-			{output: `{"id":"x","result":{"turn":1,"started":true,"status":"working"}}`},
+			runResponse("lassie-run1-implement"),
+			{output: `{"turn":1,"started":true,"status":"working"}`},
 			terminalResponse("lassie-run1-implement", true),
 		}}
 		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), projects, testCatalog(), "", "sock", "lassie")
@@ -595,7 +599,7 @@ func TestStartStepAgent(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-implement", true),
+			runResponse("lassie-run1-implement"),
 			terminalResponse("lassie-run1-implement", false),
 			terminalResponse("lassie-run1-implement", true),
 		}}
@@ -617,7 +621,7 @@ func TestStartStepAgent(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-implement", true),
+			runResponse("lassie-run1-implement"),
 			{err: errors.New("hc get lassie-run1-implement: spawn_failed: terminal could not start")},
 		}}
 		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
@@ -634,7 +638,7 @@ func TestStartStepAgent(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-implement", false),
+			runResponse("lassie-run1-implement"),
 		}}
 		runner.responses = append(runner.responses, response{output: terminalResponse("lassie-run1-implement", false).output})
 		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
@@ -672,8 +676,8 @@ func TestRunStepCommand(t *testing.T) {
 		run.Task.Input = "fix it"
 		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "echo {{ task.input }}"}
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-check", true),
-			{output: `{"id":"x","result":{"ended":false,"reason":"timeout"}}`},
+			runResponse("lassie-run1-check"),
+			{output: `{"ended":false,"reason":"timeout"}`},
 			waitExit(3),
 			{output: "FAIL\tpkg/a\nok\tpkg/b\nmake failed"},
 		}}
@@ -719,7 +723,7 @@ func TestRunStepCommand(t *testing.T) {
 		projects.Projects["demo"] = project
 		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "make check"}
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-check", true),
+			runResponse("lassie-run1-check"),
 			waitExit(0),
 			{output: "ok"},
 		}}
@@ -742,8 +746,8 @@ func TestRunStepCommand(t *testing.T) {
 		run := newCoordinatorRun(t, store)
 		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "sleep 10"}
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-check", true),
-			{output: `{"id":"x","result":{"ended":true,"reason":"exit","exit_code":null,"signal":9,"turn":1}}`},
+			runResponse("lassie-run1-check"),
+			{output: `{"ended":true,"reason":"exit","exit_code":null,"signal":9,"turn":1}`},
 			{output: "terminated"},
 		}}
 		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), nil, "", "sock", "lassie")
@@ -761,7 +765,7 @@ func TestRunStepCommand(t *testing.T) {
 		run := newCoordinatorRun(t, store)
 		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "true"}
 		runner := &fakeRunner{responses: []response{
-			terminalResponse("lassie-run1-check", true),
+			runResponse("lassie-run1-check"),
 			waitExit(0),
 			{output: ""},
 		}}
@@ -782,7 +786,7 @@ func TestDeliverWaitStepAndOutput(t *testing.T) {
 	t.Run("Deliver sends without waiting or forcing", func(t *testing.T) {
 		store := newStore(t)
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"x","result":{"turn":2,"started":true,"status":"working"}}`},
+			{output: `{"turn":2,"started":true,"status":"working"}`},
 		}}
 		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), nil, "", "sock", "lassie")
 		if err := executor.Deliver(ctx, "lassie-agent", "The user answered: B"); err != nil {
@@ -799,7 +803,7 @@ func TestDeliverWaitStepAndOutput(t *testing.T) {
 		run := newCoordinatorRun(t, store)
 		run.Metadata["agent_name.implement"] = "lassie-step"
 		runner := &fakeRunner{responses: []response{
-			{output: `{"id":"x","result":{"ended":false,"reason":"timeout"}}`},
+			{output: `{"ended":false,"reason":"timeout"}`},
 			waitStatus("done"),
 		}}
 		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), nil, "", "sock", "lassie")

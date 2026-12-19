@@ -38,7 +38,7 @@ func (r *fakeRunner) Output(ctx context.Context, args ...string) (string, error)
 func TestRunTerminal(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{responses: []response{{
-		output: `{"id":"cli:run","result":{"address":"t7","name":"lassie-run1","labels":{"lassie-run":"run-1"},"cwd":"/worktree","state":"live","status":{"state":"idle"},"reported":true,"turn":0,"exit_code":0,"reason":""}}`,
+		output: `{"address":"t7","name":"lassie-run1","cwd":"/worktree","state":"live","status":"idle","turn":0,"exit_code":0,"reason":"","agent":"pi"}`,
 	}}}
 
 	terminal, err := herdrcore.NewClient(runner).RunTerminal(ctx, "lassie-run1", "/worktree", "run-1",
@@ -47,11 +47,11 @@ func TestRunTerminal(t *testing.T) {
 		t.Fatalf("RunTerminal() unexpected error: %v", err)
 	}
 	if terminal.Address != "t7" || terminal.Name != "lassie-run1" || terminal.Cwd != "/worktree" ||
-		terminal.State != "live" || terminal.Status == nil || terminal.Status.State != "idle" || !terminal.Reported || terminal.Reason != "" {
-		t.Errorf("terminal = %+v, want the run record", terminal)
+		terminal.State != "live" || terminal.Status == nil || terminal.Status.State != "idle" || terminal.Reason != "" {
+		t.Errorf("terminal = %+v, want the short run record", terminal)
 	}
-	if terminal.Labels["lassie-run"] != "run-1" {
-		t.Errorf("labels = %v, want the run label", terminal.Labels)
+	if terminal.Labels != nil || terminal.Reported {
+		t.Errorf("terminal = %+v, want no labels or reported in the short run record", terminal)
 	}
 	wantArgs := []string{
 		"run", "--bg", "--name", "lassie-run1", "--cwd", "/worktree",
@@ -64,7 +64,7 @@ func TestRunTerminal(t *testing.T) {
 
 	// With no argv the terminal starts a plain shell: no `--` separator.
 	runner.responses = append(runner.responses, response{
-		output: `{"id":"cli:run","result":{"name":"shell","state":"live"}}`,
+		output: `{"address":"t8","name":"shell","state":"live","status":"working","agent":"bash"}`,
 	})
 	if _, err := herdrcore.NewClient(runner).RunTerminal(ctx, "shell", "/project", "run-1", nil); err != nil {
 		t.Fatalf("RunTerminal(shell) unexpected error: %v", err)
@@ -78,7 +78,7 @@ func TestRunTerminal(t *testing.T) {
 func TestGet(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{responses: []response{{
-		output: `{"id":"cli:get","result":{"address":"t7","name":"lassie-run1","state":"live","status":{"state":"idle"},"reported":true,"turn":2,"exit_code":0}}`,
+		output: `{"address":"t7","name":"lassie-run1","state":"live","status":{"state":"idle"},"reported":true,"turn":2,"exit_code":0}`,
 	}}}
 
 	terminal, err := herdrcore.NewClient(runner).Get(ctx, "lassie-run1")
@@ -96,7 +96,7 @@ func TestGet(t *testing.T) {
 func TestSend(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{responses: []response{{
-		output: `{"id":"cli:send","result":{"turn":3,"started":true,"status":"working","wait":{"ended":false,"reason":"timeout"}}}`,
+		output: `{"turn":3,"started":true,"status":"working","wait":{"ended":false,"reason":"timeout"}}`,
 	}}}
 
 	result, err := herdrcore.NewClient(runner).Send(ctx, "lassie-run1", "Fix the bug")
@@ -114,9 +114,9 @@ func TestSend(t *testing.T) {
 func TestSendWait(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{responses: []response{
-		{output: `{"id":"cli:send","result":{"turn":3,"started":true,"status":"working","wait":{"ended":false,"reason":"timeout","turn":3}}}`},
-		{output: `{"id":"cli:wait","result":{"ended":false,"reason":"timeout","turn":3}}`},
-		{output: `{"id":"cli:wait","result":{"ended":true,"reason":"status","status":"done","turn":3}}`},
+		{output: `{"turn":3,"started":true,"status":"working","wait":{"ended":false,"reason":"timeout","turn":3}}`},
+		{output: `{"ended":false,"reason":"timeout","turn":3}`},
+		{output: `{"ended":true,"reason":"status","status":"done","turn":3}`},
 	}}
 
 	wait, err := herdrcore.NewClient(runner).SendWait(ctx, "lassie-run1", "Fix the bug", 60*time.Second)
@@ -157,10 +157,10 @@ type timeoutRunner struct {
 func (r *timeoutRunner) Output(ctx context.Context, args ...string) (string, error) {
 	switch args[0] {
 	case "send":
-		return `{"id":"cli:send","result":{"turn":1,"started":true,"wait":{"ended":false,"reason":"timeout"}}}`, nil
+		return `{"turn":1,"started":true,"wait":{"ended":false,"reason":"timeout"}}`, nil
 	case "wait":
 		r.cancel()
-		return `{"id":"cli:wait","result":{"ended":false,"reason":"timeout"}}`, nil
+		return `{"ended":false,"reason":"timeout"}`, nil
 	default:
 		return "", fmt.Errorf("unexpected hc call: %v", args)
 	}
@@ -169,7 +169,7 @@ func (r *timeoutRunner) Output(ctx context.Context, args ...string) (string, err
 func TestWait(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{responses: []response{{
-		output: `{"id":"cli:wait","result":{"ended":true,"reason":"exit","exit_code":3,"turn":1}}`,
+		output: `{"ended":true,"reason":"exit","exit_code":3,"turn":1}`,
 	}}}
 
 	wait, err := herdrcore.NewClient(runner).Wait(ctx, "lassie-run1", 15*time.Second)
@@ -296,4 +296,19 @@ func TestErrorKindsSurface(t *testing.T) {
 			t.Fatalf("error = %v, want the JSON error object surfaced", err)
 		}
 	})
+}
+
+func TestEnvelopeResultStillDecodes(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{responses: []response{{
+		output: `{"id":"cli:get","result":{"address":"t7","name":"lassie-run1","state":"live","status":{"state":"idle"},"reported":true,"turn":2,"exit_code":0}}`,
+	}}}
+
+	terminal, err := herdrcore.NewClient(runner).Get(ctx, "lassie-run1")
+	if err != nil {
+		t.Fatalf("Get() unexpected error for envelope response: %v", err)
+	}
+	if terminal.Name != "lassie-run1" || !terminal.Reported || terminal.Status == nil || terminal.Status.State != "idle" {
+		t.Errorf("terminal = %+v, want the enveloped get record", terminal)
+	}
 }
