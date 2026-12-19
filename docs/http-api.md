@@ -199,6 +199,7 @@ Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/
 
 - `/` — focus the search input.
 - `n` — open the new-run modal (`Ctrl+Enter` / `Cmd+Enter` submits).
+- `p` / `Shift+P` — roll the project filter to the next or previous project (alphabetical order, "All projects" first; wraps at both ends; applies the filter immediately and persists it in `localStorage`).
 - `j` / `ArrowDown`, `k` / `ArrowUp` — move card focus down or up within the current column, clamped at the top and bottom edges (starts at row 0 of the first non-empty column when no card is focused).
 - `h` / `ArrowLeft`, `l` / `ArrowRight` — move card focus to the previous or next non-empty column (skipping empty columns), clamping the target row to `min(currentRow, targetCol.length - 1)` and clamping at the first and last non-empty columns.
 - `d` — open the delete-run confirmation modal (`YES` / `NO`) for the focused settled card, or for the open run-detail modal when its run is settled (`succeeded`, `failed`, or `cancelled`); when the open run-detail modal's run is active (`queued`, `running`, or `waiting_for_user`), `d` opens the cancel-run confirmation modal instead. Inside the modal, `y` confirms deletion and `n` or `Escape` cancels and restores focus (to the drawer delete button when the run-detail modal remains open, otherwise to the focused card).

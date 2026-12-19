@@ -1580,6 +1580,10 @@ main {
           <span class="kb-keys"><kbd>n</kbd></span>
         </div>
         <div class="kb-row">
+          <span class="kb-desc">Roll the project filter to the next / previous project</span>
+          <span class="kb-keys"><kbd>p</kbd><kbd>Shift+P</kbd></span>
+        </div>
+        <div class="kb-row">
           <span class="kb-desc">Open focused run details</span>
           <span class="kb-keys"><kbd>Space</kbd><kbd>Enter</kbd></span>
         </div>
@@ -3593,6 +3597,18 @@ main {
     }
   });
 
+  function rollProjectFilter(direction) {
+    const filterEl = document.getElementById("project-filter");
+    if (!filterEl || !filterEl.options || filterEl.options.length <= 1) return;
+    const options = Array.from(filterEl.options);
+    const nextIndex = (filterEl.selectedIndex + direction + options.length) % options.length;
+    filterEl.value = options[nextIndex].value;
+    state.projectFilter = filterEl.value;
+    saveStoredProjectFilter(state.projectFilter);
+    state.lastBoardSig = "";
+    renderAll();
+  }
+
   document.getElementById("project-filter").addEventListener("change", (e) => {
     state.projectFilter = e.target.value;
     saveStoredProjectFilter(state.projectFilter);
@@ -4196,6 +4212,16 @@ main {
     if (e.key === "n") {
       e.preventDefault();
       openNewRunModal();
+      return;
+    }
+    if (e.key === "p") {
+      e.preventDefault();
+      rollProjectFilter(1);
+      return;
+    }
+    if (e.key === "P") {
+      e.preventDefault();
+      rollProjectFilter(-1);
       return;
     }
     if (e.key === "j" || e.key === "ArrowDown") {

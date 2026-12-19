@@ -679,6 +679,87 @@ func TestServerRoutes(t *testing.T) {
 			t.Errorf("expected #desktop-notif-btn, #theme-toggle-btn, and #keybindings-btn inside #settings-dropdown before #new-run-btn")
 		}
 
+		t.Run("p and Shift+P roll the project filter with wrap-around", func(t *testing.T) {
+			for _, want := range []string{
+				"function rollProjectFilter(direction)",
+				`if (e.key === "p") {`,
+				`if (e.key === "P") {`,
+				"rollProjectFilter(1);",
+				"rollProjectFilter(-1);",
+				`<span class="kb-desc">Roll the project filter to the next / previous project</span>`,
+				`<span class="kb-keys"><kbd>p</kbd><kbd>Shift+P</kbd></span>`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("expected %q in ui.html", want)
+				}
+			}
+
+			fnSource, err := extractJSFunction(body, "rollProjectFilter")
+			if err != nil {
+				t.Fatalf("extract rollProjectFilter: %v", err)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := fnSource + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const state = { projectFilter: "", lastBoardSig: "sig" };
+const saved = [];
+let renderCalls = 0;
+function saveStoredProjectFilter(value) { saved.push(value); }
+function renderAll() { renderCalls++; }
+
+const document = { getElementById() { return null; } };
+
+function runRoll(values, startIndex, direction) {
+  let value = values[startIndex];
+  const select = {
+    options: values.map(v => ({ value: v })),
+    get selectedIndex() { return this.options.findIndex(o => o.value === value); },
+    get value() { return value; },
+    set value(v) { value = v; }
+  };
+  document.getElementById = (id) => id === "project-filter" ? select : null;
+  const savedBefore = saved.length;
+  const rendersBefore = renderCalls;
+  rollProjectFilter(direction);
+  return { select, savedDelta: saved.slice(savedBefore), renderDelta: renderCalls - rendersBefore };
+}
+
+// next from final project wraps to All projects
+let r = runRoll(["", "alpha", "beta"], 2, 1);
+assert(r.select.value === "", "next from final project should wrap to All projects, got " + JSON.stringify(r.select.value));
+assert(state.projectFilter === "" && state.lastBoardSig === "", "roll should update state.projectFilter and clear lastBoardSig");
+assert(JSON.stringify(r.savedDelta) === JSON.stringify([""]) && r.renderDelta === 1, "roll should persist and re-render");
+
+// previous from All projects wraps to last project
+r = runRoll(["", "alpha", "beta"], 0, -1);
+assert(r.select.value === "beta", "previous from All projects should wrap to last project, got " + JSON.stringify(r.select.value));
+assert(state.projectFilter === "beta", "state.projectFilter should be updated to beta, got " + JSON.stringify(state.projectFilter));
+
+// normal next/previous
+r = runRoll(["", "alpha", "beta"], 1, 1);
+assert(r.select.value === "beta", "next from alpha should select beta");
+r = runRoll(["", "alpha", "beta"], 2, -1);
+assert(r.select.value === "alpha", "previous from beta should select alpha");
+
+// a zero-project list has only All projects, so both directions are no-ops
+r = runRoll([""], 0, 1);
+assert(r.select.value === "" && r.savedDelta.length === 0 && r.renderDelta === 0,
+  "single-option roll should be a no-op");
+r = runRoll([""], 0, -1);
+assert(r.select.value === "" && r.savedDelta.length === 0 && r.renderDelta === 0,
+  "single-option roll backward should be a no-op");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("project roll JS check failed: %v\n%s", err, string(out))
+			}
+		})
+
 		t.Run("board CSS lets the 5 columns fill the width and scroll when narrow", func(t *testing.T) {
 			cssRule := func(selector string) string {
 				start := strings.Index(body, selector)
