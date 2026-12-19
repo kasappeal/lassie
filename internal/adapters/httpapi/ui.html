@@ -4561,6 +4561,22 @@ main {
     return payload;
   }
 
+  async function refreshWorkflowRevision(editor) {
+    try {
+      const res = await fetch(`/v1/workflows/${encodeURIComponent(editor.name)}`, { headers: { "Accept": "application/json" } });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => ({}));
+      if (!data.revision) return false;
+      editor.revision = data.revision;
+      editor.modified = data.modified || editor.modified;
+      editor.diagnostics = Array.isArray(data.diagnostics) ? data.diagnostics.slice() : editor.diagnostics;
+      editor.allowing_projects = Array.isArray(data.allowing_projects) ? data.allowing_projects.slice() : editor.allowing_projects;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function saveWorkflowEditor() {
     const editor = state.workflowEditor;
     if (!editor || editor.saving) return;
@@ -4588,6 +4604,18 @@ main {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 409 && !editor.isNew) {
+          const refreshed = await refreshWorkflowRevision(editor);
+          editor.saving = false;
+          editor.serverErrors = [];
+          editor.saveError = data.error || `Save failed (${res.status})`;
+          if (refreshed) {
+            editor.saveError += " — reloaded the latest revision; review and save again.";
+          }
+          renderWorkflowDetailBody();
+          showToast(editor.saveError);
+          return;
+        }
         editor.saving = false;
         if (res.status === 400 && Array.isArray(data.fields)) {
           editor.serverErrors = data.fields.map(item => ({ field: item.field, message: item.message }));

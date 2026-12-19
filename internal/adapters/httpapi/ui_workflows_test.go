@@ -132,3 +132,43 @@ assert(routeHash({ kind: "board" }) === "#/", "board route hash");
 		t.Fatalf("workflow hash route JS check failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestUIWorkflowStaleSaveRefreshesRevision(t *testing.T) {
+	body := uiBody(t)
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH; skipping JS execution check")
+	}
+	fnSource, err := extractJSFunction(body, "refreshWorkflowRevision")
+	if err != nil {
+		t.Fatalf("extract refreshWorkflowRevision: %v", err)
+	}
+	script := fnSource + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+let requested = "";
+global.fetch = async (url) => {
+  requested = url;
+  return {
+    ok: true,
+    async json() {
+      return { revision: "fresh-rev", modified: "2026-10-30T12:00:00Z", diagnostics: ["d"], allowing_projects: ["project"] };
+    }
+  };
+};
+(async () => {
+  const editor = { name: "quick fix", revision: "stale-rev", modified: "old", diagnostics: [], allowing_projects: [] };
+  const ok = await refreshWorkflowRevision(editor);
+  assert(ok === true, "refreshWorkflowRevision should succeed");
+  assert(requested === "/v1/workflows/quick%20fix", "unexpected request url " + requested);
+  assert(editor.revision === "fresh-rev", "revision not refreshed: " + editor.revision);
+  assert(editor.modified === "2026-10-30T12:00:00Z", "modified not refreshed");
+  assert(editor.diagnostics[0] === "d", "diagnostics not refreshed");
+  assert(editor.allowing_projects[0] === "project", "allowing_projects not refreshed");
+})().catch(err => { console.error(err); process.exit(1); });
+`
+	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("workflow revision refresh JS check failed: %v\n%s", err, string(out))
+	}
+}
