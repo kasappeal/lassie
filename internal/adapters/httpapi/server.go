@@ -330,14 +330,29 @@ type updateWorkflowRequest struct {
 	Steps       []workflowStepRequest `json:"steps"`
 }
 
+const maxWorkflowRequestBodyBytes = 1 << 20
+
+func decodeWorkflowBody(w http.ResponseWriter, r *http.Request, out any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxWorkflowRequestBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(out); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeMessage(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return false
+		}
+		writeMessage(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleCreateWorkflow(w http.ResponseWriter, r *http.Request) {
 	if s.workflowEditor == nil {
 		writeMessage(w, http.StatusServiceUnavailable, "workflow editing is not enabled")
 		return
 	}
 	var request createWorkflowRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		writeMessage(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeWorkflowBody(w, r, &request) {
 		return
 	}
 	candidate, fieldErrs := workflowCandidateFromRequest(request.Name, request.Description, request.Steps)
@@ -359,8 +374,7 @@ func (s *Server) handleUpdateWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request updateWorkflowRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		writeMessage(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeWorkflowBody(w, r, &request) {
 		return
 	}
 	if len(request.Name) > 0 {

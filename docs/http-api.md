@@ -223,13 +223,13 @@ Create a workflow from `{name, description, steps}` (step objects use the same s
 
 The candidate is validated with the same rules as `lassie reload` before anything is written: workflow validation rules, readable `prompt_file` paths confined to the workflow directory, and a non-empty `description` when the workflow name is allowlisted by any project (returned as a field error on `description`). Files are written atomically (temp file + rename), then the same reload as [`POST /v1/reload`](#post-v1reload) runs.
 
-`201` with the detail shape · `400` invalid name, malformed JSON, or validation failure with the field payload below · `409` a workflow with that name already exists · `503` workflow editing is not wired (`workflow editing is not enabled`) or no reloader is wired (`config reload is not enabled`). If the post-write reload rejects the new state (for example a concurrent disk edit), the response is `500` stating that the file was written but reload rejected it; the file stays on disk and the previously active configuration remains unchanged until a later successful reload.
+`201` with the detail shape · `400` invalid name, malformed JSON, or validation failure with the field payload below · `409` a workflow with that name already exists · `413` request body exceeds 1 MiB · `503` workflow editing is not wired (`workflow editing is not enabled`) or no reloader is wired (`config reload is not enabled`). If the post-write reload rejects the new state (for example a concurrent disk edit), the response is `500` stating that the file was written but reload rejected it; the file stays on disk and the previously active configuration remains unchanged until a later successful reload.
 
 ### `PUT /v1/workflows/{name}`
 
 Update a workflow from `{revision, description, steps}`. The body must not contain `name` (the path is the workflow name; rename attempts return `400` plain `{"error": ...}`), and `revision` is required (`400` if missing). Validation and atomic write/reload follow the same pipeline as `POST`.
 
-`200` with the detail shape · `400` malformed JSON, missing revision, `name` present, or validation failure with the field payload · `404` unknown workflow · `409` stale revision: `{"error": "workflow \"<name>\" was modified since it was read"}` with the file left byte-identical · `503` when unwired.
+`200` with the detail shape · `400` malformed JSON, missing revision, `name` present, or validation failure with the field payload · `404` unknown workflow · `409` stale revision: `{"error": "workflow \"<name>\" was modified since it was read"}` with the file left byte-identical · `413` request body exceeds 1 MiB · `503` when unwired.
 
 ### `DELETE /v1/workflows/{name}`
 

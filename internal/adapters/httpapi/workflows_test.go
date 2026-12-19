@@ -326,6 +326,48 @@ func TestWorkflowMutationValidationEndpoints(t *testing.T) {
 	}
 }
 
+func TestWorkflowEndpointsRejectOversizedBodies(t *testing.T) {
+	big := strings.Repeat("a", 1<<20+1)
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{
+			name:   "create",
+			method: http.MethodPost,
+			path:   "/v1/workflows",
+			body:   `{"name":"big","description":"` + big + `","steps":[{"id":"a","type":"agent","prompt":"A"}]}`,
+		},
+		{
+			name:   "update",
+			method: http.MethodPut,
+			path:   "/v1/workflows/quick-fix",
+			body:   `{"revision":"rev-1","description":"` + big + `","steps":[{"id":"a","type":"agent","prompt":"A"}]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeWorkflowStore{entries: map[string]app.WorkflowFileEntry{
+				"quick-fix": {Name: "quick-fix", Revision: "rev-1", Valid: true, Diagnostics: []string{}},
+			}}
+			reloader := &fakeReloader{}
+			server, _ := newWorkflowServer(store, domain.Config{}, reloader)
+			recorder := httptest.NewRecorder()
+			server.Handler().ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+			if recorder.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status = %d, want 413 (body %s)", recorder.Code, recorder.Body.String())
+			}
+			if !jsonContains(recorder.Body.String(), "request body too large") {
+				t.Errorf("body = %s, want request body too large", recorder.Body.String())
+			}
+			if store.createCalls != 0 || store.updateCalls != 0 || len(store.writes) != 0 || reloader.calls != 0 {
+				t.Errorf("oversized request touched store/reloader: create=%d update=%d writes=%v reload=%d", store.createCalls, store.updateCalls, store.writes, reloader.calls)
+			}
+		})
+	}
+}
+
 func TestWorkflowCreateUpdateDeleteEndpoints(t *testing.T) {
 	t.Run("create writes and reloads", func(t *testing.T) {
 		store := &fakeWorkflowStore{}
