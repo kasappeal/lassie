@@ -287,6 +287,7 @@ func freshCoordinatorResponses(runDir, handle, wsID, repoID string) []response {
 	return []response{
 		workspaceMiss(),
 		repoAdd(wsID, repoID),
+		okResponse(),
 		terminalCreate(handle),
 		okResponse(),
 		waitSatisfied(),
@@ -360,15 +361,15 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			t.Errorf("metadata = %v, want the Orca workspace and repo ids", got.Metadata)
 		}
 
-		if len(runner.calls) != 10 {
-			t.Fatalf("orca calls = %d, want workspace, terminal, launch, briefing, baseline, waits and activity read", len(runner.calls))
+		if len(runner.calls) != 11 {
+			t.Fatalf("orca calls = %d, want workspace, name, terminal, launch, briefing, baseline, waits and activity read", len(runner.calls))
 		}
-		launch := flagValue(runner.calls[3].args, "--text")
+		launch := flagValue(runner.calls[4].args, "--text")
 		wantLaunch := `LASSIE_BIN='lassie' LASSIE_RUN_ID='run-1' LASSIE_SOCKET='sock' 'pi'`
 		if launch != wantLaunch {
 			t.Errorf("coordinator launch = %q, want %q", launch, wantLaunch)
 		}
-		briefing := flagValue(runner.calls[6].args, "--text")
+		briefing := flagValue(runner.calls[7].args, "--text")
 		if !strings.Contains(briefing, "## Protocol") {
 			t.Errorf("briefing = %.120q, want the coordinator protocol", briefing)
 		}
@@ -378,10 +379,10 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		if !strings.Contains(briefing, "none selected yet") {
 			t.Errorf("briefing must state that triage still chooses the workflow")
 		}
-		if got := strings.Join(runner.calls[7].args, " "); got != "terminal read --terminal term_c1 --json" {
+		if got := strings.Join(runner.calls[8].args, " "); got != "terminal read --terminal term_c1 --json" {
 			t.Errorf("baseline read = %q, want an un-cursored stream read", got)
 		}
-		if got := strings.Join(runner.calls[9].args, " "); got != "terminal read --terminal term_c1 --cursor 1 --json" {
+		if got := strings.Join(runner.calls[10].args, " "); got != "terminal read --terminal term_c1 --cursor 1 --json" {
 			t.Errorf("activity read = %q, want a cursor read", got)
 		}
 	})
@@ -1001,14 +1002,19 @@ func TestRenameRunWorkspace(t *testing.T) {
 	run := newExecutorRun(t, store, map[string]string{"workspace_id": "repo-1::/project"})
 	run.Task.Title = "Fix validation"
 
-	runner := &fakeRunner{}
+	runner := &fakeRunner{responses: []response{okResponse()}}
 	executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), executorProjects(), nil, "", "sock", "lassie")
 
 	if err := executor.RenameRunWorkspace(ctx, run); err != nil {
 		t.Fatalf("RenameRunWorkspace() unexpected error: %v", err)
 	}
-	if len(runner.calls) != 0 {
-		t.Errorf("calls = %+v, want a no-op with no Orca calls", runner.calls)
+	if len(runner.calls) != 1 {
+		t.Fatalf("calls = %+v, want one worktree set", runner.calls)
+	}
+	got := strings.Join(runner.calls[0].args, " ")
+	want := "worktree set --worktree path:" + runner.calls[0].args[3][len("path:"):] + " --display-name 🐶 Fix validation --json"
+	if got != want {
+		t.Errorf("args = %q, want %q", got, want)
 	}
 }
 

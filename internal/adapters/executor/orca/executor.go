@@ -626,13 +626,38 @@ func (e Executor) runWorkspace(ctx context.Context, run domain.TaskRun, runDir s
 	if err != nil {
 		return Workspace{}, false, fmt.Errorf("find the workspace of run %q: %w", run.ID, err)
 	}
+	if created {
+		// Best-effort: an unnamed workspace still works, it just shows the
+		// run directory name.
+		_ = e.client.SetWorkspaceName(ctx, runDir, runWorkspaceLabel(run))
+	}
 	return workspace, created, nil
 }
 
-// RenameRunWorkspace is a best-effort no-op: Orca has no workspace-rename
-// verb, so the workspace gets its name at creation only.
+// runTitle resolves the human-readable title of a run: the explicit or
+// coordinator-refined task title, then the title derived from the task input,
+// and finally the run ID.
+func runTitle(run domain.TaskRun) string {
+	if title := strings.TrimSpace(run.Task.Title); title != "" {
+		return title
+	}
+	if title := strings.TrimSpace(domain.DeriveTaskTitle(run.Task.Input)); title != "" {
+		return title
+	}
+	return run.ID
+}
+
+// runWorkspaceLabel is the Orca display name of one run: the dog and the
+// run's human-readable title.
+func runWorkspaceLabel(run domain.TaskRun) string {
+	return "🐶 " + runTitle(run)
+}
+
+// RenameRunWorkspace sets the Orca display name of the run's workspace to the
+// refined title. Orca's project name in the sidebar is the directory name and
+// cannot be changed; only the workspace display name is.
 func (e Executor) RenameRunWorkspace(ctx context.Context, run domain.TaskRun) error {
-	return nil
+	return e.client.SetWorkspaceName(ctx, e.stepRunDir(run), runWorkspaceLabel(run))
 }
 
 // CloseRunWorkspace closes the run's terminals and hides its Orca folder

@@ -162,6 +162,15 @@ func (c Client) showWorkspace(ctx context.Context, runner CommandRunner, path st
 	return workspace, nil
 }
 
+// SetWorkspaceName sets the display name of the folder workspace at path.
+func (c Client) SetWorkspaceName(ctx context.Context, path, name string) error {
+	if _, err := c.runnerOrDefault().Output(ctx, "worktree", "set",
+		"--worktree", "path:"+path, "--display-name", name, "--json"); err != nil {
+		return fmt.Errorf("name workspace %q: %w", path, err)
+	}
+	return nil
+}
+
 // CreateTerminal opens a terminal in the folder workspace at worktreePath
 // and returns its handle.
 func (c Client) CreateTerminal(ctx context.Context, worktreePath, title string) (string, error) {
