@@ -47,7 +47,7 @@ The task input is all remaining words, joined with spaces. Submission creates th
 
 Behavior by invocation:
 
-- **Triage** (no `-w`): no workflow at submission; the coordinator spawns in its execution terminal (a Herdr tab under `herdr`, a named terminal under `herdrcore`), is briefed, and triages among the project's allowlist while `lassie run` returns immediately. Step into the session any time with `lassie attach <run-id> [--takeover]`.
+- **Triage** (no `-w`): no workflow at submission; the coordinator spawns in its execution terminal (a Herdr tab under `herdr`, a named terminal under `herdrcore`), is briefed, and triages among the project's allowlist while `lassie run` returns immediately. Step into the session any time: under `herdr` use `lassie attach <run-id> [--takeover]`; under `herdrcore`, attach the named terminal directly with `hc attach <agent_name>` (the run's `agent_name` metadata).
 - **Source**: `--source` is stored with the run as is. Without `--source`, when `$LASSIE_RUN_ID` is set (inside a coordinator session), the new run inherits the source of that run, so follow-up work the coordinator starts reports to the same place; if that run cannot be read, `lassie run` fails instead of dropping the source. `--source ""` submits with no source and skips inheritance.
 - **Preselected** (`-w`): the workflow is fixed by the user at submission; the coordinator still spawns and drives every step, but skips triage — `select-workflow` is rejected because a workflow is already selected. A workflow outside the project allowlist may be preselected, with a warning in the submission response.
 
@@ -73,9 +73,8 @@ The append-only event history — the complete chronological truth: every transi
 
 ### `lassie attach <run-id> [--takeover]`
 
-Connects your terminal to the run's coordinator session — the latest coordinator, handoff replacements included (step workers are not attach targets).
-
-- Under the `herdr` executor, `--takeover` moves the session out of Herdr's window into this terminal; under `herdrcore`, attach the named terminal directly with `hc attach`.
+- Under the `herdr` executor, `lassie attach` connects your terminal to the run's coordinator session — the latest coordinator, handoff replacements included (step workers are not attach targets); `--takeover` moves the session out of Herdr's window into this terminal.
+- Under `herdrcore`, `lassie attach` does not apply: attach the named terminal directly with `hc attach <agent_name>` (the run's persisted `agent_name` metadata).
 - Fails cleanly when the run has no attachable session yet.
 
 ### `lassie answer <run-id> <reply...>`

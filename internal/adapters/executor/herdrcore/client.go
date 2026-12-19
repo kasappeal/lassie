@@ -43,6 +43,11 @@ type Client struct {
 	runner CommandRunner
 }
 
+// Status is the program's OSC 7501 root record as hc nests it in a terminal.
+type Status struct {
+	State string `json:"state"`
+}
+
 // Terminal is one herdr-core terminal record as hc reports it. herdr-core has
 // a flat namespace: the terminal name is also the session identifier.
 type Terminal struct {
@@ -51,7 +56,7 @@ type Terminal struct {
 	Labels   map[string]string `json:"labels"`
 	Cwd      string            `json:"cwd"`
 	State    string            `json:"state"`
-	Status   string            `json:"status"`
+	Status   *Status           `json:"status"`
 	Reported bool              `json:"reported"`
 	Turn     int               `json:"turn"`
 	ExitCode int               `json:"exit_code"`
@@ -66,7 +71,7 @@ type WaitResult struct {
 	Reason   string `json:"reason"`
 	Status   string `json:"status"`
 	ExitCode int    `json:"exit_code"`
-	Signal   any    `json:"signal"`
+	Signal   *int   `json:"signal"`
 	Turn     int    `json:"turn"`
 	Message  string `json:"message"`
 }
