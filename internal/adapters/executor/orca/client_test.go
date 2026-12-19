@@ -378,3 +378,49 @@ func flagValue(args []string, flag string) string {
 	}
 	return ""
 }
+
+func TestFailureDetail(t *testing.T) {
+	cases := []struct {
+		name, stderr, stdout, want string
+	}{
+		{"stderr wins", "boom", `{"ok":false,"error":{"code":"timeout","message":"timeout"}}`, "boom"},
+		{"json timeout on stdout", "", `{"ok":false,"error":{"code":"timeout","message":"timeout"}}`, "timeout"},
+		{"json code and message", "", `{"ok":false,"error":{"code":"invalid_argument","message":"Missing value for --terminal"}}`, "invalid_argument: Missing value for --terminal"},
+		{"plain stdout", "", "something broke\n", "something broke"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := failureDetail([]byte(tc.stderr), []byte(tc.stdout)); got != tc.want {
+				t.Errorf("failureDetail() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWaitIdleMapsJSONTimeoutToUnsatisfiedWait(t *testing.T) {
+	// Orca reports a wait timeout as {"error":{"code":"timeout"}} on stdout
+	// with an empty stderr; it must not count as a failed wait.
+	runner := &fakeRunner{responses: []response{{
+		err: &cliError{
+			args:   []string{"terminal", "wait", "--terminal", "term_abc", "--for", "tui-idle", "--timeout-ms", "1000", "--json"},
+			detail: failureDetail(nil, []byte(`{"ok":false,"error":{"code":"timeout","message":"timeout"}}`)),
+		},
+	}}}
+	result, err := NewClient(runner).WaitIdle(context.Background(), "term_abc", time.Second)
+	if err != nil {
+		t.Fatalf("WaitIdle() unexpected error on timeout: %v", err)
+	}
+	if result.Satisfied || !result.TimedOut {
+		t.Errorf("result = %+v, want unsatisfied timed out", result)
+	}
+}
+
+func TestIsTerminalGoneSeesJSONSelectorError(t *testing.T) {
+	err := &cliError{
+		args:   []string{"terminal", "read", "--terminal", "term_abc", "--json"},
+		detail: failureDetail(nil, []byte(`{"ok":false,"error":{"code":"selector_not_found","message":"selector_not_found"}}`)),
+	}
+	if !isTerminalGone(err) {
+		t.Errorf("isTerminalGone(%q) = false, want true", err)
+	}
+}
