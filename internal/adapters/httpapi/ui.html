@@ -4057,6 +4057,15 @@ main {
     editor.serverErrors = [];
   }
 
+  function workflowHarnessParamsText(params) {
+    return Array.isArray(params) ? params.join("\n") : "";
+  }
+
+  function workflowHarnessParamsFromText(text) {
+    const lines = String(text || "").split("\n").map(line => line.trim()).filter(line => line !== "");
+    return lines.length ? lines : null;
+  }
+
   function cloneWorkflowStep(step) {
     const src = step || {};
     const type = src.type || "agent";
@@ -4071,7 +4080,7 @@ main {
       id: src.id || "",
       type,
       harness: src.harness || "",
-      // Not editable here; kept as loaded so a save does not drop it.
+      // Edited as text in the agent panel; an unedited [] is preserved as loaded.
       harness_params: Array.isArray(src.harness_params) ? src.harness_params.slice() : null,
       model: src.model || "",
       thinking: src.thinking || "",
@@ -4563,6 +4572,12 @@ main {
           <label for="wf-step-thinking">Thinking</label>
           <select id="wf-step-thinking" data-workflow-field="thinking">${thinkingOptions}</select>
           ${workflowFieldErrorHTML(field("thinking"))}
+        </div>
+        <div class="workflow-field">
+          <label for="wf-step-harness-params">Harness params</label>
+          <textarea id="wf-step-harness-params" data-workflow-field="harness_params" rows="3" placeholder="--flag&#10;value" autocomplete="off" spellcheck="false">${escapeHTML(workflowHarnessParamsText(step.harness_params))}</textarea>
+          <div class="hint">One launch argument per line, added after Lassie's own flags. Empty inherits defaults.harness_params unless the step sets its own harness.</div>
+          ${workflowFieldErrorHTML(field("harness_params"))}
         </div>
         ${maxAttemptsField}
       `;
@@ -5341,6 +5356,8 @@ main {
     if (field === "max_attempts") {
       const raw = target.value;
       step.max_attempts = raw === "" ? 0 : Number(raw);
+    } else if (field === "harness_params") {
+      step.harness_params = workflowHarnessParamsFromText(target.value);
     } else {
       step[field] = target.value;
     }
