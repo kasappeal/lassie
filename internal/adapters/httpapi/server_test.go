@@ -3243,7 +3243,38 @@ assert(loadStoredSwimLanesPref() === true, "stored 'on' should load as true");
 				fnSources = append(fnSources, src)
 			}
 
-			script := strings.Join(fnSources, "\n") + `
+			listenerMarker := `document.getElementById("swim-lanes-btn").addEventListener("click", `
+			listenerIdx := strings.Index(body, listenerMarker)
+			if listenerIdx < 0 {
+				t.Fatalf("swim lanes click listener not found")
+			}
+			listenerRest := body[listenerIdx+len(listenerMarker):]
+			arrowStart := strings.Index(listenerRest, "() => {")
+			if arrowStart < 0 {
+				t.Fatalf("swim lanes click listener arrow function not found")
+			}
+			braceStart := arrowStart + strings.Index(listenerRest[arrowStart:], "{")
+			depth := 0
+			listenerCallback := ""
+			for i := braceStart; i < len(listenerRest); i++ {
+				switch listenerRest[i] {
+				case '{':
+					depth++
+				case '}':
+					depth--
+					if depth == 0 {
+						listenerCallback = listenerRest[arrowStart : i+1]
+					}
+				}
+				if listenerCallback != "" {
+					break
+				}
+			}
+			if listenerCallback == "" {
+				t.Fatalf("swim lanes click listener closing brace not found")
+			}
+
+			script := strings.Join(fnSources, "\n") + "\nconst swimLanesClick = " + listenerCallback + ";\n" + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
 
 function makeEl(id, hidden = false) {
@@ -3272,7 +3303,11 @@ const elements = {
 const document = {
   getElementById(id) { return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null; }
 };
-const state = { swimLanes: false };
+const state = { swimLanes: false, lastBoardSig: "" };
+const savedSwimPrefs = [];
+let renderAllCalls = 0;
+function saveStoredSwimLanesPref(enabled) { savedSwimPrefs.push(enabled); }
+function renderAll() { renderAllCalls++; }
 
 const ids = getEnabledSettingsItems().map(el => el.id);
 assert(JSON.stringify(ids) === JSON.stringify(["desktop-notif-btn", "swim-lanes-btn", "theme-toggle-btn", "keybindings-btn"]),
@@ -3286,6 +3321,26 @@ state.swimLanes = true;
 updateSwimLanesButton();
 assert(swimBtn.getAttribute("aria-pressed") === "true", "on swim lanes should set aria-pressed=true");
 assert(swimText.textContent === "On", "on swim lanes should show On, got " + swimText.textContent);
+
+// Clicking the menu item while the settings menu stays open must refresh the item immediately.
+state.swimLanes = false;
+state.lastBoardSig = "sig";
+updateSwimLanesButton();
+assert(swimText.textContent === "Off" && swimBtn.getAttribute("aria-pressed") === "false",
+  "expected menu item reset to Off/false before click test");
+swimLanesClick();
+assert(state.swimLanes === true, "click should turn swim lanes on");
+assert(savedSwimPrefs.length === 1 && savedSwimPrefs[0] === true, "click should persist on");
+assert(state.lastBoardSig === "", "click should reset board sig");
+assert(renderAllCalls === 1, "click should render board");
+assert(swimText.textContent === "On", "click should immediately update menu text to On while menu stays open, got " + swimText.textContent);
+assert(swimBtn.getAttribute("aria-pressed") === "true", "click should immediately update aria-pressed=true while menu stays open, got " + swimBtn.getAttribute("aria-pressed"));
+swimLanesClick();
+assert(state.swimLanes === false, "second click should turn swim lanes off");
+assert(savedSwimPrefs.length === 2 && savedSwimPrefs[1] === false, "second click should persist off");
+assert(renderAllCalls === 2, "second click should render board");
+assert(swimText.textContent === "Off", "second click should immediately update menu text to Off, got " + swimText.textContent);
+assert(swimBtn.getAttribute("aria-pressed") === "false", "second click should immediately update aria-pressed=false, got " + swimBtn.getAttribute("aria-pressed"));
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
