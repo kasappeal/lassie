@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -48,6 +49,7 @@ type Server struct {
 	runs           RunReader
 	workflows      app.WorkflowSource
 	workflowEditor *app.WorkflowEditor
+	projectEditor  *app.ProjectEditor
 	projects       domain.Config
 	config         *app.ConfigSource
 	starter        RunStarter
@@ -83,6 +85,10 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("GET /v1/health", server.handleHealth)
 	mux.HandleFunc("POST /v1/reload", server.handleReload)
 	mux.HandleFunc("GET /v1/projects", server.handleProjects)
+	mux.HandleFunc("GET /v1/projects/{name}", server.handleGetProject)
+	mux.HandleFunc("POST /v1/projects", server.handleCreateProject)
+	mux.HandleFunc("PUT /v1/projects/{name}", server.handleUpdateProject)
+	mux.HandleFunc("DELETE /v1/projects/{name}", server.handleDeleteProject)
 	mux.HandleFunc("GET /v1/workflows", server.handleWorkflows)
 	mux.HandleFunc("GET /v1/workflows/{name}", server.handleGetWorkflow)
 	mux.HandleFunc("POST /v1/workflows", server.handleCreateWorkflow)
@@ -122,6 +128,11 @@ func (s *Server) SetReloader(reloader Reloader) {
 // SetWorkflowEditor enables the workflow catalog and editing endpoints.
 func (s *Server) SetWorkflowEditor(editor *app.WorkflowEditor) {
 	s.workflowEditor = editor
+}
+
+// SetProjectEditor enables the project catalog and editing endpoints.
+func (s *Server) SetProjectEditor(editor *app.ProjectEditor) {
+	s.projectEditor = editor
 }
 
 func (s *Server) currentConfig() domain.Config {
@@ -192,7 +203,77 @@ type projectResponse struct {
 	Worktree string `json:"worktree"`
 }
 
+type projectCatalogResponse struct {
+	Name        string   `json:"name"`
+	Path        string   `json:"path"`
+	Worktree    string   `json:"worktree"`
+	Coordinator string   `json:"coordinator"`
+	Allowlist   []string `json:"allowlist"`
+	Valid       bool     `json:"valid"`
+	Diagnostics []string `json:"diagnostics"`
+	ActiveRuns  int      `json:"active_runs"`
+	Revision    string   `json:"revision"`
+	ConfigPath  string   `json:"config_path"`
+}
+
+type projectInheritedDefaultsResponse struct {
+	SetupScript    string `json:"setup_script"`
+	StepScript     string `json:"step_script"`
+	TeardownScript string `json:"teardown_script"`
+	Coordinator    string `json:"coordinator"`
+	Worktree       string `json:"worktree"`
+}
+
+type projectAllowlistDetailResponse struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type projectDetailResponse struct {
+	Name              string                           `json:"name"`
+	Path              string                           `json:"path"`
+	Worktree          string                           `json:"worktree"`
+	Coordinator       string                           `json:"coordinator"`
+	Allowlist         []string                         `json:"allowlist"`
+	SetupScript       string                           `json:"setup_script"`
+	StepScript        string                           `json:"step_script"`
+	TeardownScript    string                           `json:"teardown_script"`
+	InheritedDefaults projectInheritedDefaultsResponse `json:"inherited_defaults"`
+	AllowlistDetails  []projectAllowlistDetailResponse `json:"allowlist_details"`
+	Valid             bool                             `json:"valid"`
+	Diagnostics       []string                         `json:"diagnostics"`
+	ActiveRuns        int                              `json:"active_runs"`
+	Revision          string                           `json:"revision"`
+	Modified          string                           `json:"modified"`
+	ConfigPath        string                           `json:"config_path"`
+}
+
 func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
+	if s.projectEditor != nil {
+		details, err := s.projectEditor.Catalog(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		projects := make([]projectCatalogResponse, 0, len(details))
+		for _, detail := range details {
+			projects = append(projects, projectCatalogResponse{
+				Name:        detail.Name,
+				Path:        detail.Path,
+				Worktree:    detail.WorktreeMode,
+				Coordinator: detail.Coordinator,
+				Allowlist:   nonNilStrings(detail.Workflows),
+				Valid:       detail.Valid,
+				Diagnostics: nonNilStrings(detail.Diagnostics),
+				ActiveRuns:  detail.ActiveRuns,
+				Revision:    detail.Revision,
+				ConfigPath:  detail.ConfigPath,
+			})
+		}
+		writeJSON(w, http.StatusOK, projects)
+		return
+	}
+
 	cfg := s.currentConfig()
 	names := make([]string, 0, len(cfg.Projects))
 	for name := range cfg.Projects {
@@ -210,6 +291,239 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, projects)
+}
+
+func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
+	if s.projectEditor == nil {
+		writeMessage(w, http.StatusServiceUnavailable, "project editing is not enabled")
+		return
+	}
+	detail, err := s.projectEditor.Get(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, projectDetailResponseFrom(detail))
+}
+
+type projectRequest struct {
+	Name           *string  `json:"name"`
+	Revision       string   `json:"revision"`
+	Path           string   `json:"path"`
+	Worktree       string   `json:"worktree"`
+	Coordinator    string   `json:"coordinator"`
+	Allowlist      []string `json:"allowlist"`
+	SetupScript    string   `json:"setup_script"`
+	StepScript     string   `json:"step_script"`
+	TeardownScript string   `json:"teardown_script"`
+}
+
+const maxProjectRequestBodyBytes = 1 << 20
+
+func decodeProjectBody(w http.ResponseWriter, r *http.Request, out any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxProjectRequestBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(out); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeMessage(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return false
+		}
+		writeMessage(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func projectCandidateFromRequest(name string, request projectRequest) (app.ProjectCandidate, []domain.FieldError) {
+	candidate := app.ProjectCandidate{
+		Name:           name,
+		Path:           request.Path,
+		Coordinator:    request.Coordinator,
+		Workflows:      request.Allowlist,
+		SetupScript:    request.SetupScript,
+		StepScript:     request.StepScript,
+		TeardownScript: request.TeardownScript,
+	}
+	var errs []domain.FieldError
+	switch request.Worktree {
+	case "", "auto":
+		candidate.Worktree = nil
+	case "always":
+		value := true
+		candidate.Worktree = &value
+	case "never":
+		value := false
+		candidate.Worktree = &value
+	default:
+		errs = append(errs, domain.FieldError{
+			Field:   fmt.Sprintf("projects.%s.worktree", name),
+			Message: fmt.Sprintf("worktree must be auto, always, or never, got %q", request.Worktree),
+		})
+	}
+	return candidate, errs
+}
+
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	if s.projectEditor == nil {
+		writeMessage(w, http.StatusServiceUnavailable, "project editing is not enabled")
+		return
+	}
+	var request projectRequest
+	if !decodeProjectBody(w, r, &request) {
+		return
+	}
+	name := ""
+	if request.Name != nil {
+		name = *request.Name
+	}
+	candidate, fieldErrs := projectCandidateFromRequest(name, request)
+	if len(fieldErrs) > 0 {
+		writeProjectError(w, &app.ValidationError{Fields: fieldErrs})
+		return
+	}
+	detail, err := s.projectEditor.Create(r.Context(), candidate)
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, projectDetailResponseFrom(detail))
+}
+
+func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	if s.projectEditor == nil {
+		writeMessage(w, http.StatusServiceUnavailable, "project editing is not enabled")
+		return
+	}
+	var request projectRequest
+	if !decodeProjectBody(w, r, &request) {
+		return
+	}
+	name := r.PathValue("name")
+	if request.Name != nil && *request.Name != name {
+		writeMessage(w, http.StatusBadRequest, "project name cannot be changed on update")
+		return
+	}
+	if request.Revision == "" {
+		writeMessage(w, http.StatusBadRequest, "revision is required")
+		return
+	}
+	candidate, fieldErrs := projectCandidateFromRequest(name, request)
+	if len(fieldErrs) > 0 {
+		writeProjectError(w, &app.ValidationError{Fields: fieldErrs})
+		return
+	}
+	detail, err := s.projectEditor.Update(r.Context(), candidate, request.Revision)
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, projectDetailResponseFrom(detail))
+}
+
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	if s.projectEditor == nil {
+		writeMessage(w, http.StatusServiceUnavailable, "project editing is not enabled")
+		return
+	}
+	revision, ok := projectDeleteRevision(w, r)
+	if !ok {
+		return
+	}
+	if err := s.projectEditor.Delete(r.Context(), r.PathValue("name"), revision); err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func projectDeleteRevision(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if revision := r.URL.Query().Get("revision"); revision != "" {
+		return revision, true
+	}
+	if r.Body == nil {
+		writeMessage(w, http.StatusBadRequest, "revision is required")
+		return "", false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxProjectRequestBodyBytes)
+	var body struct {
+		Revision string `json:"revision"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if errors.Is(err, io.EOF) {
+			writeMessage(w, http.StatusBadRequest, "revision is required")
+			return "", false
+		}
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeMessage(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return "", false
+		}
+		writeMessage(w, http.StatusBadRequest, "invalid JSON body")
+		return "", false
+	}
+	if body.Revision == "" {
+		writeMessage(w, http.StatusBadRequest, "revision is required")
+		return "", false
+	}
+	return body.Revision, true
+}
+
+func projectDetailResponseFrom(detail app.ProjectDetail) projectDetailResponse {
+	allowlistDetails := make([]projectAllowlistDetailResponse, 0, len(detail.AllowlistDetails))
+	for _, item := range detail.AllowlistDetails {
+		allowlistDetails = append(allowlistDetails, projectAllowlistDetailResponse{Name: item.Name, Description: item.Description})
+	}
+	return projectDetailResponse{
+		Name:           detail.Name,
+		Path:           detail.Path,
+		Worktree:       detail.WorktreeMode,
+		Coordinator:    detail.Coordinator,
+		Allowlist:      nonNilStrings(detail.Workflows),
+		SetupScript:    detail.Scripts.SetupScript,
+		StepScript:     detail.Scripts.StepScript,
+		TeardownScript: detail.Scripts.TeardownScript,
+		InheritedDefaults: projectInheritedDefaultsResponse{
+			SetupScript:    detail.InheritedDefaults.SetupScript,
+			StepScript:     detail.InheritedDefaults.StepScript,
+			TeardownScript: detail.InheritedDefaults.TeardownScript,
+			Coordinator:    detail.InheritedDefaults.Coordinator,
+			Worktree:       detail.InheritedDefaults.WorktreeMode,
+		},
+		AllowlistDetails: allowlistDetails,
+		Valid:            detail.Valid,
+		Diagnostics:      nonNilStrings(detail.Diagnostics),
+		ActiveRuns:       detail.ActiveRuns,
+		Revision:         detail.Revision,
+		Modified:         detail.Modified,
+		ConfigPath:       detail.ConfigPath,
+	}
+}
+
+func writeProjectError(w http.ResponseWriter, err error) {
+	var validationErr *app.ValidationError
+	if errors.As(err, &validationErr) {
+		fields := make([]workflowFieldError, 0, len(validationErr.Fields))
+		for _, field := range validationErr.Fields {
+			fields = append(fields, workflowFieldError{Field: field.Field, Message: field.Message})
+		}
+		writeJSON(w, http.StatusBadRequest, workflowValidationErrorResponse{
+			Error:  "project validation failed",
+			Fields: fields,
+		})
+		return
+	}
+	switch {
+	case errors.Is(err, app.ErrProjectNameInvalid):
+		writeError(w, http.StatusBadRequest, err)
+	case errors.Is(err, app.ErrProjectNotFound):
+		writeError(w, http.StatusNotFound, err)
+	case errors.Is(err, app.ErrProjectExists), errors.Is(err, app.ErrProjectStale):
+		writeError(w, http.StatusConflict, err)
+	case errors.Is(err, app.ErrReloadNotEnabled):
+		writeMessage(w, http.StatusServiceUnavailable, "config reload is not enabled")
+	default:
+		writeError(w, http.StatusInternalServerError, err)
+	}
 }
 
 type workflowCatalogResponse struct {

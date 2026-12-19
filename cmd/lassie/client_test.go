@@ -1148,3 +1148,39 @@ func TestRunReloadCommand(t *testing.T) {
 		}
 	})
 }
+
+func TestClientDecodesExtendedProjectsList(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{
+			"name": "alpha",
+			"path": "/projects/alpha",
+			"worktree": "always",
+			"coordinator": "lead",
+			"allowlist": ["quick-fix"],
+			"valid": true,
+			"diagnostics": [],
+			"active_runs": 2,
+			"revision": "rev-1",
+			"config_path": "/home/kas/.config/lassie/config.yaml"
+		}]`))
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	projects, err := newAPIClient(socket).listProjects()
+	if err != nil {
+		t.Fatalf("listProjects() error: %v", err)
+	}
+	if len(projects) != 1 {
+		t.Fatalf("projects = %+v, want one entry", projects)
+	}
+	if projects[0].Name != "alpha" || projects[0].Path != "/projects/alpha" || projects[0].Worktree != "always" {
+		t.Errorf("decoded project = %+v", projects[0])
+	}
+}
