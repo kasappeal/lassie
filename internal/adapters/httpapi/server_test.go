@@ -703,6 +703,14 @@ func TestServerRoutes(t *testing.T) {
 			if !strings.Contains(boardRule, "overflow-x: auto;") {
 				t.Errorf("#board-view rule missing %q: %s", "overflow-x: auto;", boardRule)
 			}
+			lanesRule := cssRule("#board-view.lanes {")
+			if !strings.Contains(lanesRule, "overflow-y: auto;") {
+				t.Errorf("#board-view.lanes rule missing %q: %s", "overflow-y: auto;", lanesRule)
+			}
+			laneColsRule := cssRule(".lane-cols {")
+			if !strings.Contains(laneColsRule, "repeat(5, minmax(265px, 1fr));") {
+				t.Errorf(".lane-cols rule missing %q: %s", "repeat(5, minmax(265px, 1fr));", laneColsRule)
+			}
 		})
 
 		t.Run("renderBoardView orders the 5 columns and groups failed and cancelled runs together", func(t *testing.T) {

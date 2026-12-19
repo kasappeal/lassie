@@ -521,6 +521,33 @@ main {
   border: 1.5px dashed var(--border);
   border-radius: 8px;
 }
+#board-view.lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+.lane-cols-head {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(265px, 1fr));
+  gap: 12px;
+}
+.lane {
+  background: color-mix(in srgb, var(--surface-2) 90%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.lane-cols {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(265px, 1fr));
+  gap: 12px;
+  padding: 10px;
+}
+.lane-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
 
 /* Run Card */
 .kcard {
