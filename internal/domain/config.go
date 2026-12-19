@@ -18,12 +18,14 @@ const (
 // Supported executors. "fake" runs the deterministic fake executor; "herdr"
 // drives real pi sessions through the Herdr CLI; "herdr-core" drives real pi
 // sessions through the herdr-core `hc` CLI; "herdr-app" adds Herdr Desktop
-// spaces and tabs on top of herdr-core.
+// spaces and tabs on top of herdr-core; "orca" drives terminal sessions through
+// the Orca CLI.
 const (
 	ExecutorFake      = "fake"
 	ExecutorHerdr     = "herdr"
 	ExecutorHerdrcore = "herdr-core"
 	ExecutorHerdrapp  = "herdr-app"
+	ExecutorOrca      = "orca"
 )
 
 type Config struct {
@@ -134,9 +136,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("default executor is required")
 	}
 	switch c.Defaults.Executor {
-	case ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp:
+	case ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca:
 	default:
-		return fmt.Errorf("default executor must be %q, %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, c.Defaults.Executor)
+		return fmt.Errorf("default executor must be %q, %q, %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca, c.Defaults.Executor)
 	}
 	if c.Defaults.Thinking != "" && !piThinkingLevels[c.Defaults.Thinking] {
 		return fmt.Errorf("default thinking: unsupported thinking level %q (harness %s accepts off, minimal, low, medium, high, xhigh, max)", c.Defaults.Thinking, DefaultHarness)

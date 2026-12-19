@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kasappeal/lassie/internal/adapters/executor/herdr"
+	"github.com/kasappeal/lassie/internal/domain"
 )
 
 // apiClient talks to the service over its Unix socket with a plain HTTP
@@ -662,6 +663,9 @@ func runAttachCommand(paths runtimePaths, args []string) error {
 	run, err := fetchRun(paths, rest[0])
 	if err != nil {
 		return err
+	}
+	if run.Metadata["executor"] == domain.ExecutorOrca {
+		return fmt.Errorf("attach is not supported for orca runs — open the run's workspace in Orca")
 	}
 	agentName := run.Metadata["agent_name"]
 	if agentName == "" {

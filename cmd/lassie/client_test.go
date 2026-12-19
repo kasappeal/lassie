@@ -1275,3 +1275,57 @@ func TestClientDecodesExtendedProjectsList(t *testing.T) {
 		t.Errorf("decoded project = %+v", projects[0])
 	}
 }
+
+func TestAttachRejectsOrcaRun(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+
+	runs := &fakeRuns{runs: map[string]domain.TaskRun{
+		"run-orca": {
+			ID:      "run-orca",
+			Project: "lassie",
+			Status:  domain.RunWaitingForUser,
+			Metadata: map[string]string{
+				"executor":   "orca",
+				"agent_name": "term_coord",
+			},
+		},
+	}}
+	projects := domain.Config{
+		Version: 1,
+		Projects: map[string]domain.Project{
+			"lassie": {Name: "lassie", Path: "/project"},
+		},
+	}
+	api := httpapi.New(&fakeSubmitter{}, runs, &fakeWorkflows{}, projects, nil, nil)
+	go api.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		api.Shutdown(shutdownCtx)
+	})
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+
+	binDir := t.TempDir()
+	marker := filepath.Join(binDir, "herdr-called")
+	script := fmt.Sprintf("#!/bin/sh\necho called > %q\n", marker)
+	if err := os.WriteFile(filepath.Join(binDir, "herdr"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake herdr: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err = runAttachCommand(runtimePaths{socket: socket}, []string{"run-orca"})
+	if err == nil {
+		t.Fatal("runAttachCommand() error = nil, want the unsupported-executor error")
+	}
+	const want = "attach is not supported for orca runs — open the run's workspace in Orca"
+	if err.Error() != want {
+		t.Errorf("error = %q, want %q", err.Error(), want)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Errorf("herdr was spawned for an orca run (marker stat err = %v)", statErr)
+	}
+}

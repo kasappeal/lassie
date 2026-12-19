@@ -109,7 +109,7 @@ Stop a `queued`, `running`, or `waiting_for_user` run. Records `run_cancelled`, 
 
 ### `DELETE /v1/runs/{id}`
 
-Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and execution container when the executor has one — its Herdr workspace under `herdr`, or its Herdr Desktop space under `herdr-app` (`herdr-core` has neither) — after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so [event stream](#get-v1eventsstream) clients learn about the deletion even after reconnecting. Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
+Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and execution container when the executor has one — its Herdr workspace under `herdr`, its Herdr Desktop space under `herdr-app`, or under `orca` its terminals are closed and the workspace is hidden (`herdr-core` has none) — after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so [event stream](#get-v1eventsstream) clients learn about the deletion even after reconnecting. Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
 
 ## Coordinator contract
 
