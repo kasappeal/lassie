@@ -10,135 +10,172 @@ import (
 	"time"
 )
 
-func TestFindOrCreateWorkspace(t *testing.T) {
+func TestShowWorkspace(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("returns an existing workspace without creating one", func(t *testing.T) {
+	t.Run("reads the worktree, its repo, and whether Orca still names it", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
-			{output: `{"ok":true,"result":{"worktree":{"id":"repo-1::/worktrees/run-1","repoId":"repo-1","path":"/worktrees/run-1"}}}`},
+			{output: `{"ok":true,"result":{"worktree":{"id":"repo-1::/worktrees/run-1","repoId":"repo-1","path":"/worktrees/run-1","displayNameMode":"automatic"}}}`},
 		}}
 
-		workspace, created, err := NewClient(runner).FindOrCreateWorkspace(ctx, "/worktrees/run-1")
+		workspace, err := NewClient(runner).ShowWorkspace(ctx, "/worktrees/run-1")
 		if err != nil {
-			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
+			t.Fatalf("ShowWorkspace() unexpected error: %v", err)
 		}
-		if created {
-			t.Error("created = true, want false for a workspace found by path")
+		want := Workspace{ID: "repo-1::/worktrees/run-1", RepoID: "repo-1", AutoNamed: true}
+		if workspace != want {
+			t.Errorf("workspace = %+v, want %+v", workspace, want)
 		}
-		if workspace.ID != "repo-1::/worktrees/run-1" || workspace.RepoID != "repo-1" {
-			t.Errorf("workspace = %+v, want repo-1::/worktrees/run-1 with repo-1", workspace)
-		}
-		if len(runner.calls) != 1 || strings.Join(runner.calls[0].args, " ") != "worktree show --worktree path:/worktrees/run-1 --json" {
-			t.Errorf("calls = %+v, want only worktree show", runner.calls)
+		if got := strings.Join(runner.calls[0].args, " "); got != "worktree show --worktree path:/worktrees/run-1 --json" {
+			t.Errorf("show args = %q", got)
 		}
 	})
 
-	t.Run("creates a folder workspace when the path is unknown", func(t *testing.T) {
+	t.Run("a named worktree is not auto-named", func(t *testing.T) {
 		runner := &fakeRunner{responses: []response{
-			{err: errors.New("selector_not_found: no workspace at path")},
-			{output: `{"ok":true,"result":{"repo":{"id":"repo-2"},"worktree":{"id":"repo-2::/project","repoId":"repo-2"}}}`},
+			{output: `{"ok":true,"result":{"worktree":{"id":"repo-1::/w","repoId":"repo-1","displayNameMode":"fixed"}}}`},
 		}}
-
-		workspace, created, err := NewClient(runner).FindOrCreateWorkspace(ctx, "/project")
+		workspace, err := NewClient(runner).ShowWorkspace(ctx, "/w")
 		if err != nil {
-			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
+			t.Fatalf("ShowWorkspace() unexpected error: %v", err)
 		}
-		if !created {
-			t.Error("created = false, want true for a fresh folder workspace")
-		}
-		if workspace.ID != "repo-2::/project" || workspace.RepoID != "repo-2" {
-			t.Errorf("workspace = %+v, want repo-2::/project with repo-2", workspace)
-		}
-		if len(runner.calls) != 2 {
-			t.Fatalf("calls = %d, want show then repo add", len(runner.calls))
-		}
-		wantArgs := []string{"repo", "add", "--path", "/project", "--kind", "folder", "--json"}
-		if got := runner.calls[1].args; strings.Join(got, " ") != strings.Join(wantArgs, " ") {
-			t.Errorf("repo add args = %v, want %v", got, wantArgs)
+		if workspace.AutoNamed {
+			t.Error("AutoNamed = true, want false for a fixed display name")
 		}
 	})
 
-	t.Run("re-shows after a repo add error for an already-registered path", func(t *testing.T) {
-		runner := &fakeRunner{responses: []response{
-			{err: errors.New("selector_not_found")},
-			{err: errors.New("already_registered: path is already a repo")},
-			{output: `{"ok":true,"result":{"worktree":{"id":"repo-3::/project","repoId":"repo-3"}}}`},
-		}}
-
-		workspace, created, err := NewClient(runner).FindOrCreateWorkspace(ctx, "/project")
-		if err != nil {
-			t.Fatalf("FindOrCreateWorkspace() unexpected error: %v", err)
-		}
-		if created {
-			t.Error("created = true, want false when the re-show finds an already-registered workspace")
-		}
-		if workspace.ID != "repo-3::/project" {
-			t.Errorf("workspace = %+v, want repo-3::/project", workspace)
-		}
-		if len(runner.calls) != 3 {
-			t.Fatalf("calls = %d, want show, repo add, re-show", len(runner.calls))
-		}
-		if got := strings.Join(runner.calls[2].args, " "); got != "worktree show --worktree path:/project --json" {
-			t.Errorf("re-show args = %q", got)
+	t.Run("fails for an unknown path", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{err: errors.New("selector_not_found")}}}
+		if _, err := NewClient(runner).ShowWorkspace(ctx, "/nowhere"); err == nil {
+			t.Fatal("ShowWorkspace() error = nil, want the show error")
 		}
 	})
 }
 
+func TestAddRepo(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("registers a git repo", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{
+			{output: `{"ok":true,"result":{"repo":{"id":"repo-1","kind":"git"}}}`},
+		}}
+		repoID, err := NewClient(runner).AddRepo(ctx, "/project")
+		if err != nil {
+			t.Fatalf("AddRepo() unexpected error: %v", err)
+		}
+		if repoID != "repo-1" {
+			t.Errorf("repo id = %q, want repo-1", repoID)
+		}
+		if got := strings.Join(runner.calls[0].args, " "); got != "repo add --path /project --json" {
+			t.Errorf("add args = %q", got)
+		}
+	})
+
+	t.Run("falls back to a folder for a path that is not a git repo", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{
+			{err: errors.New("Not a valid git repository: /project")},
+			{output: `{"ok":true,"result":{"repo":{"id":"repo-2","kind":"folder"}}}`},
+		}}
+		repoID, err := NewClient(runner).AddRepo(ctx, "/project")
+		if err != nil {
+			t.Fatalf("AddRepo() unexpected error: %v", err)
+		}
+		if repoID != "repo-2" {
+			t.Errorf("repo id = %q, want repo-2", repoID)
+		}
+		if got := strings.Join(runner.calls[1].args, " "); got != "repo add --path /project --kind folder --json" {
+			t.Errorf("folder add args = %q", got)
+		}
+	})
+
+	t.Run("reports the git error when both fail", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{
+			{err: errors.New("git boom")},
+			{err: errors.New("folder boom")},
+		}}
+		_, err := NewClient(runner).AddRepo(ctx, "/project")
+		if err == nil || !strings.Contains(err.Error(), "git boom") {
+			t.Fatalf("AddRepo() error = %v, want the git error", err)
+		}
+	})
+}
+
+func TestShowExternalWorktrees(t *testing.T) {
+	runner := &fakeRunner{responses: []response{{output: `{"ok":true,"result":{}}`}}}
+	if err := NewClient(runner).ShowExternalWorktrees(context.Background(), "repo-1"); err != nil {
+		t.Fatalf("ShowExternalWorktrees() unexpected error: %v", err)
+	}
+	want := "repo set --repo id:repo-1 --external-worktree-visibility show --json"
+	if got := strings.Join(runner.calls[0].args, " "); got != want {
+		t.Errorf("set args = %q, want %q", got, want)
+	}
+}
+
 func TestBinaryResolution(t *testing.T) {
-	primary, secondary := "orca", "orca-ide"
+	names := []string{"orca", "orca-ide"}
 	if runtime.GOOS == "linux" {
-		primary, secondary = "orca-ide", "orca"
+		names = []string{"orca-ide"}
 	}
 
-	t.Run("prefers "+primary, func(t *testing.T) {
+	t.Run("finds "+names[0], func(t *testing.T) {
 		var asked []string
 		path, err := resolveBinary(func(name string) (string, error) {
 			asked = append(asked, name)
-			if name == primary {
-				return "/usr/local/bin/" + primary, nil
+			if name == names[0] {
+				return "/usr/local/bin/" + name, nil
 			}
 			return "", errors.New("not found")
 		})
 		if err != nil {
 			t.Fatalf("resolveBinary() unexpected error: %v", err)
 		}
-		if path != "/usr/local/bin/"+primary {
-			t.Errorf("path = %q, want /usr/local/bin/%s", path, primary)
+		if path != "/usr/local/bin/"+names[0] {
+			t.Errorf("path = %q, want /usr/local/bin/%s", path, names[0])
 		}
-		if strings.Join(asked, " ") != primary {
-			t.Errorf("asked = %v, want %s only", asked, primary)
+		if strings.Join(asked, " ") != names[0] {
+			t.Errorf("asked = %v, want %s only", asked, names[0])
 		}
 	})
 
-	t.Run("falls back to "+secondary, func(t *testing.T) {
-		var asked []string
-		path, err := resolveBinary(func(name string) (string, error) {
-			asked = append(asked, name)
-			if name == secondary {
-				return "/usr/bin/" + secondary, nil
+	t.Run("never runs the screen reader on Linux", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("orca is Orca's CLI outside Linux")
+		}
+		_, err := resolveBinary(func(name string) (string, error) {
+			if name == "orca" {
+				return "/usr/bin/orca", nil
 			}
 			return "", errors.New("not found")
 		})
-		if err != nil {
-			t.Fatalf("resolveBinary() unexpected error: %v", err)
-		}
-		if path != "/usr/bin/"+secondary {
-			t.Errorf("path = %q, want /usr/bin/%s", path, secondary)
-		}
-		if strings.Join(asked, " ") != primary+" "+secondary {
-			t.Errorf("asked = %v, want %s then %s", asked, primary, secondary)
+		if err == nil {
+			t.Fatal("resolveBinary() error = nil, want orca-ide not found")
 		}
 	})
 
-	t.Run("fails clearly when neither binary is on PATH", func(t *testing.T) {
+	t.Run("falls back to orca-ide outside Linux", func(t *testing.T) {
+		if runtime.GOOS == "linux" {
+			t.Skip("Linux only looks for orca-ide")
+		}
+		path, err := resolveBinary(func(name string) (string, error) {
+			if name == "orca-ide" {
+				return "/usr/bin/orca-ide", nil
+			}
+			return "", errors.New("not found")
+		})
+		if err != nil || path != "/usr/bin/orca-ide" {
+			t.Errorf("resolveBinary() = %q, %v, want /usr/bin/orca-ide", path, err)
+		}
+	})
+
+	t.Run("fails clearly when the binary is not on PATH", func(t *testing.T) {
 		_, err := resolveBinary(func(name string) (string, error) {
 			return "", errors.New("not found")
 		})
 		if err == nil {
 			t.Fatal("resolveBinary() error = nil, want a not-found error")
 		}
-		if !strings.Contains(err.Error(), "orca") || !strings.Contains(err.Error(), "orca-ide") {
-			t.Errorf("error = %q, want both binary names", err)
+		if !strings.Contains(err.Error(), "orca-ide") {
+			t.Errorf("error = %q, want the binary name", err)
 		}
 	})
 }
@@ -323,19 +360,6 @@ func TestCloseTerminal(t *testing.T) {
 	}
 	if got := strings.Join(runner.calls[1].args, " "); got != "terminal close --worktree path:/worktrees/run-1 --all --json" {
 		t.Errorf("bulk close args = %q", got)
-	}
-}
-
-func TestHideRepo(t *testing.T) {
-	ctx := context.Background()
-	runner := &fakeRunner{responses: []response{{output: `{"ok":true,"result":{}}`}}}
-
-	if err := NewClient(runner).HideRepo(ctx, "repo-1"); err != nil {
-		t.Fatalf("HideRepo() unexpected error: %v", err)
-	}
-	want := "repo hide --repo id:repo-1 --json"
-	if got := strings.Join(runner.calls[0].args, " "); got != want {
-		t.Errorf("hide args = %q, want %q", got, want)
 	}
 }
 
