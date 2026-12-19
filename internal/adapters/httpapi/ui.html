@@ -1356,6 +1356,102 @@ main {
   color: var(--waiting-text);
   font-weight: 600;
 }
+/* Artifacts: the new-run attachment area and the drawer's artifact list. */
+.attach-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#new-run-dialog.dragging .attach-zone {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.attach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.attach-list:empty { display: none; }
+.attach-chip { padding-right: 2px; }
+.attach-chip button {
+  background: none;
+  border: none;
+  color: var(--muted);
+  padding: 0 4px;
+  cursor: pointer;
+  font-size: 11px;
+}
+.attach-chip button:hover { color: var(--text); }
+.artifact-group + .artifact-group { margin-top: 10px; }
+.artifact-group-title {
+  font-size: 12px;
+  color: var(--faint);
+  margin-bottom: 4px;
+}
+.artifact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.artifact-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.artifact-thumb, .artifact-icon {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-3);
+  color: var(--faint);
+  font-size: 10px;
+  font-family: var(--mono);
+  text-transform: uppercase;
+}
+.artifact-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.artifact-text { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.artifact-name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-meta { font-size: 11.5px; color: var(--faint); }
+.artifact-download {
+  flex: 0 0 auto;
+  color: var(--muted);
+  text-decoration: none;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.artifact-download:hover { background: var(--surface-3); color: var(--text); }
 </style>
 </head>
 <body>
@@ -1480,7 +1576,7 @@ main {
 </div>
 
 <div id="new-run-modal" class="modal-backdrop" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div id="new-run-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-head">
       <span id="modal-title">New Run</span>
       <button type="button" id="modal-close-btn" class="ghost">✕</button>
@@ -1504,6 +1600,13 @@ main {
           <div class="composer-wrap">
             <div id="new-run-input-highlight" class="composer-highlight" aria-hidden="true"></div>
             <textarea id="new-run-input" class="composer-input" rows="2" aria-label="Task prompt" placeholder="Describe the problem or feature to implement…" required></textarea>
+          </div>
+        </div>
+        <div class="field">
+          <div id="new-run-attach" class="attach-zone">
+            <span>Drop or paste files to attach them to the task, or <button type="button" id="new-run-browse-btn" class="link-btn">browse</button></span>
+            <input type="file" id="new-run-file-input" multiple hidden>
+            <div id="new-run-file-list" class="attach-list" aria-label="Attached files"></div>
           </div>
         </div>
       </div>
@@ -1826,6 +1929,7 @@ main {
     openDetailsKeys: new Set(),
     selectedStepByRun: {},
     newRunSubmitting: false,
+    newRunFiles: [],
     answerSubmitting: false,
     messageSubmitting: false,
     rerunSubmitting: false
@@ -2507,6 +2611,92 @@ main {
       `<div class="step-progress-fill" style="width:${pct}%"></div></div>`;
   }
 
+  function formatBytes(n) {
+    const size = Number(n) || 0;
+    if (size < 1024) return `${size} B`;
+    const units = ["KB", "MB", "GB", "TB"];
+    let value = size / 1024;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+  }
+
+  function artifactsBadgeHTML(artifacts) {
+    const count = (artifacts || []).length;
+    if (!count) return "";
+    const paperclipSVG = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`;
+    const label = `${count} artifact${count === 1 ? "" : "s"}`;
+    return `<span class="chip artifacts-chip" title="${label}" aria-label="${label}">${paperclipSVG}${count}</span>`;
+  }
+
+  function artifactGroupLabel(artifact) {
+    if (artifact.origin === "task") return "Attached to the task";
+    if (artifact.origin === "run") return "Run";
+    return `Step ${artifact.step} · attempt ${artifact.attempt}`;
+  }
+
+  // groupArtifacts keeps the API order and groups artifacts by origin (and
+  // step attempt), each group placed where its first artifact appears.
+  function groupArtifacts(artifacts) {
+    const groups = [];
+    const byLabel = {};
+    (artifacts || []).forEach(artifact => {
+      const label = artifactGroupLabel(artifact);
+      if (!byLabel[label]) {
+        byLabel[label] = { label, items: [] };
+        groups.push(byLabel[label]);
+      }
+      byLabel[label].items.push(artifact);
+    });
+    return groups;
+  }
+
+  function artifactURL(runId, artifact, download) {
+    return `/v1/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifact.id)}${download ? "?download=1" : ""}`;
+  }
+
+  function renderArtifactsHTML(run) {
+    const artifacts = run.artifacts || [];
+    if (!artifacts.length) return "";
+    const groupsHTML = groupArtifacts(artifacts).map(group => {
+      const itemsHTML = group.items.map(artifact => {
+        const url = artifactURL(run.id, artifact, false);
+        const name = String(artifact.name || "");
+        const isImage = String(artifact.content_type || "").startsWith("image/");
+        const ext = name.includes(".") ? name.split(".").pop().slice(0, 4) : "file";
+        const preview = isImage
+          ? `<a class="artifact-thumb" href="${escapeHTML(url)}" target="_blank" rel="noopener" tabindex="-1"><img src="${escapeHTML(url)}" alt="" loading="lazy"></a>`
+          : `<span class="artifact-icon" aria-hidden="true">${escapeHTML(ext)}</span>`;
+        return `
+          <li class="artifact-item">
+            ${preview}
+            <span class="artifact-text">
+              <a class="artifact-name" href="${escapeHTML(url)}" target="_blank" rel="noopener" title="Open ${escapeHTML(name)}">${escapeHTML(name)}</a>
+              <span class="artifact-meta">${escapeHTML(formatBytes(artifact.size))} · ${escapeHTML(String(artifact.content_type || "").split(";")[0])}</span>
+            </span>
+            <a class="artifact-download" href="${escapeHTML(artifactURL(run.id, artifact, true))}" download="${escapeHTML(name)}" aria-label="Download ${escapeHTML(name)}" title="Download">↓</a>
+          </li>`;
+      }).join("");
+      return `
+        <div class="artifact-group">
+          <div class="artifact-group-title">${escapeHTML(group.label)}</div>
+          <ul class="artifact-list">${itemsHTML}</ul>
+        </div>`;
+    }).join("");
+    return `
+      <section id="drawer-artifacts">
+        <div class="section-title">
+          <span>Artifacts</span>
+          <span class="chip">${artifacts.length} file${artifacts.length === 1 ? "" : "s"}</span>
+        </div>
+        ${groupsHTML}
+      </section>
+    `;
+  }
+
   function renderRunCardHTML(run) {
     const isSel = state.selectedRunId === run.id;
     const taskTitle = displayTaskTitle(run.task);
@@ -2517,6 +2707,7 @@ main {
         <div class="card-badges">
           <span class="chip">${escapeHTML(run.project)}</span>
           ${workflowBadgeHTML(run.workflow)}
+          ${artifactsBadgeHTML(run.artifacts)}
         </div>
         <div class="card-foot">
           ${renderStepProgressHTML(run.steps)}
@@ -3007,10 +3198,14 @@ main {
 
     // 1c. Failed-run re-run prompt form
     let failedHTML = "";
+    const taskArtifactCount = (run.artifacts || []).filter(a => a.origin === "task").length;
     if (run.status === "failed") {
+      const copyNote = taskArtifactCount
+        ? ` Its ${taskArtifactCount} attached file${taskArtifactCount === 1 ? " is" : "s are"} copied to the new run.`
+        : "";
       failedHTML = `
         <section class="waiting-section">
-          <div class="waiting-reason">This run failed. Edit the prompt and re-run it as a new run.</div>
+          <div class="waiting-reason">This run failed. Edit the prompt and re-run it as a new run.${copyNote}</div>
           <form id="failed-rerun-form" class="waiting-form">
             <div class="composer-wrap">
               <div id="failed-rerun-input-highlight" class="composer-highlight" aria-hidden="true"></div>
@@ -3084,9 +3279,10 @@ main {
     `;
 
     const composerHTML = waitingHTML + failedHTML + runningHTML;
+    const artifactsHTML = renderArtifactsHTML(run);
     bodyEl.innerHTML = run.status === "waiting_for_user"
-      ? topBadgesHTML + composerHTML + infoHTML + pipelineHTML + ledgerHTML
-      : topBadgesHTML + infoHTML + pipelineHTML + composerHTML + ledgerHTML;
+      ? topBadgesHTML + composerHTML + infoHTML + pipelineHTML + artifactsHTML + ledgerHTML
+      : topBadgesHTML + infoHTML + pipelineHTML + artifactsHTML + composerHTML + ledgerHTML;
     bodyEl.scrollTop = prevScroll;
 
     // Detect visual overflow on clamped task prompt and bind Show all toggle
@@ -3320,6 +3516,7 @@ main {
         try {
           const payload = { project: run.project, input };
           if (run.workflow) payload.workflow = run.workflow;
+          if (taskArtifactCount) payload.artifacts_from = run.id;
           const res = await fetch("/v1/runs", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -3922,6 +4119,65 @@ main {
     modalEl.hidden = true;
   }
 
+  function setNewRunDragging(on) {
+    document.getElementById("new-run-dialog").classList.toggle("dragging", on);
+  }
+
+  // Task attachments: files dropped on the modal, pasted into the prompt, or
+  // picked with the browse button. They are kept when the modal closes, like
+  // the prompt, and cleared after a successful submission.
+  const newRunFileListEl = document.getElementById("new-run-file-list");
+  const newRunFileInputEl = document.getElementById("new-run-file-input");
+  function renderNewRunFiles() {
+    newRunFileListEl.innerHTML = state.newRunFiles.map((file, index) => `
+      <span class="chip attach-chip" title="${escapeHTML(file.name)}">
+        ${escapeHTML(file.name)} · ${escapeHTML(formatBytes(file.size))}
+        <button type="button" data-remove-file="${index}" aria-label="Remove ${escapeHTML(file.name)}" title="Remove">✕</button>
+      </span>`).join("");
+  }
+  function addNewRunFiles(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    state.newRunFiles = state.newRunFiles.concat(list);
+    renderNewRunFiles();
+  }
+  newRunFileListEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-remove-file]");
+    if (!btn) return;
+    state.newRunFiles.splice(Number(btn.dataset.removeFile), 1);
+    renderNewRunFiles();
+  });
+  document.getElementById("new-run-browse-btn").addEventListener("click", () => newRunFileInputEl.click());
+  newRunFileInputEl.addEventListener("change", () => {
+    addNewRunFiles(newRunFileInputEl.files);
+    newRunFileInputEl.value = "";
+  });
+  const hasDraggedFiles = (e) => Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files"));
+  let newRunDragDepth = 0;
+  modalEl.addEventListener("dragenter", (e) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    newRunDragDepth++;
+    setNewRunDragging(true);
+  });
+  modalEl.addEventListener("dragover", (e) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  modalEl.addEventListener("dragleave", (e) => {
+    if (!hasDraggedFiles(e)) return;
+    newRunDragDepth = Math.max(0, newRunDragDepth - 1);
+    if (newRunDragDepth === 0) setNewRunDragging(false);
+  });
+  modalEl.addEventListener("drop", (e) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    newRunDragDepth = 0;
+    setNewRunDragging(false);
+    addNewRunFiles(e.dataTransfer.files);
+  });
+
   document.getElementById("new-run-btn").addEventListener("click", openNewRunModal);
   document.getElementById("modal-close-btn").addEventListener("click", closeNewRunModal);
   document.getElementById("modal-cancel-btn").addEventListener("click", closeNewRunModal);
@@ -3991,6 +4247,12 @@ main {
     }
   });
   newRunInputEl.addEventListener("keydown", handleNewRunInputKeydown);
+  newRunInputEl.addEventListener("paste", (e) => {
+    const files = e.clipboardData ? Array.from(e.clipboardData.files || []) : [];
+    if (!files.length) return;
+    e.preventDefault();
+    addNewRunFiles(files);
+  });
   document.getElementById("new-run-project").addEventListener("change", syncNewRunComposer);
 
   document.getElementById("new-run-form").addEventListener("submit", async (e) => {
@@ -4006,12 +4268,23 @@ main {
     syncNewRunComposer();
     submitBtn.textContent = "Submitting…";
     try {
-      const payload = { project, workflow, input };
-      const res = await fetch("/v1/runs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
+      let request;
+      if (state.newRunFiles.length) {
+        const form = new FormData();
+        form.append("project", project);
+        form.append("workflow", workflow);
+        form.append("input", input);
+        state.newRunFiles.forEach(file => form.append("file", file, file.name));
+        request = { method: "POST", body: form };
+      } else {
+        const payload = { project, workflow, input };
+        request = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        };
+      }
+      const res = await fetch("/v1/runs", request);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         errEl.textContent = data.error || `Submission failed (status ${res.status})`;
@@ -4019,6 +4292,8 @@ main {
         return;
       }
       newRunInputEl.value = "";
+      state.newRunFiles = [];
+      renderNewRunFiles();
       closeNewRunModal();
       showToast(`Submitted run ${shortID(data.id)}`);
       await pollAll();
