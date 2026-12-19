@@ -20,6 +20,11 @@ var ErrRunNotWaiting = errors.New("run is not waiting for user")
 var ErrWorkflowAlreadySelected = errors.New("workflow already selected")
 var ErrWorkflowNotAllowed = errors.New("workflow is not in the project allowlist")
 var ErrWorkflowUndescribed = errors.New("workflow has no description")
+var ErrWorkflowExists = errors.New("workflow already exists")
+var ErrWorkflowStale = errors.New("was modified since it was read")
+var ErrWorkflowAllowlisted = errors.New("is allowlisted by projects")
+var ErrWorkflowNameInvalid = errors.New("workflow name is invalid")
+var ErrReloadNotEnabled = errors.New("config reload is not enabled")
 var ErrStepNotFound = errors.New("step not found")
 var ErrWorkflowNotSelected = errors.New("run has no workflow selected yet")
 var ErrStepNotPending = errors.New("step is not pending")
@@ -67,6 +72,55 @@ type Git interface {
 type WorkflowSource interface {
 	Resolve(name string) (domain.WorkflowSnapshot, error)
 	List() ([]string, error)
+}
+
+// WorkflowStore is the file-truth workflow catalog and editor port.
+type WorkflowStore interface {
+	Catalog() ([]WorkflowFileEntry, error)
+	Get(name string) (WorkflowFileEntry, error)
+	Create(candidate WorkflowCandidate) (WorkflowFileEntry, error)
+	Update(candidate WorkflowCandidate, revision string) (WorkflowFileEntry, error)
+	Delete(name string) error
+}
+
+// WorkflowCandidate is a workflow definition proposed for create or update.
+type WorkflowCandidate struct {
+	Name        string
+	Description string
+	Steps       []domain.WorkflowStep
+}
+
+// WorkflowFileEntry describes one workflow file as found on disk.
+type WorkflowFileEntry struct {
+	Name             string
+	Description      string
+	Path             string
+	Revision         string
+	Modified         string
+	Valid            bool
+	Diagnostics      []string
+	AllowingProjects []string
+	Steps            []domain.WorkflowStep
+}
+
+// WorkflowDetail is a workflow file plus derived catalog information.
+type WorkflowDetail struct {
+	WorkflowFileEntry
+	StepSummary string
+}
+
+// ValidationError reports field-level workflow validation failures.
+type ValidationError struct {
+	Fields []domain.FieldError
+}
+
+func (e *ValidationError) Error() string {
+	return "workflow validation failed"
+}
+
+// Reloader validates and applies configuration and workflow files on disk.
+type Reloader interface {
+	Reload(ctx context.Context) (ReloadOutcome, error)
 }
 
 // RunExecutor settles one task run. Execute blocks the caller's goroutine

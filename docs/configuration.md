@@ -153,7 +153,7 @@ steps:
 | `type` | all | `agent` (worker judgment), `command` (deterministic shell step), or `parallel` (a [parallel group](#parallel-groups)) |
 | `max_attempts` | agent, command | optional retry ceiling when rewinding to this step (integer `>= 1`, default `1`); reaching it trips the `max_retries` circuit breaker into `waiting_for_user` |
 | `prompt` | agent | inline prompt template (exactly one of `prompt` / `prompt_file`) |
-| `prompt_file` | agent | relative path to a template file next to the workflow file |
+| `prompt_file` | agent | relative path to a template file inside the workflow file's directory (absolute paths and paths escaping that directory are rejected) |
 | `harness` | agent | optional; only `pi` (or empty) today |
 | `model` | agent | model pattern for this step's session, e.g. `provider/id` |
 | `thinking` | agent | thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |

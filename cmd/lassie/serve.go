@@ -155,10 +155,12 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	}
 
 	reloader := app.NewConfigReloader(paths.configPath, config.Load, configSource, workflows, scheduler)
+	workflowEditor := app.NewWorkflowEditor(workflows, configSource, reloader)
 
 	api := httpapi.New(submitter, store, workflows, loaded, scheduler, coordinatorService)
 	api.SetConfigSource(configSource)
 	api.SetReloader(reloader)
+	api.SetWorkflowEditor(workflowEditor)
 	api.SetEventFeed(store)
 	uiServer := &http.Server{Handler: api.Handler()}
 	serveErr := make(chan error, 2)

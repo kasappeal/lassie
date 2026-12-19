@@ -30,6 +30,10 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Workflow** — a named, versioned plan (`workflows/<name>.yaml`): ordered steps, each with an intent. Described for triage by its `description`.
 
+**Workflow revision** — the lowercase hex SHA-256 hash of a workflow file's raw bytes, returned by workflow reads and echoed on update. It is an opaque optimistic-concurrency token: an update whose revision does not match the file on disk is rejected with `409` and leaves the file untouched. `modified` (file mtime) is display-only and never used for conflict detection.
+
+**Allowing project** — every registered project whose [allowlist](#allowlist) (`projects.<name>.workflows`) contains the workflow's name. Allowlisted workflows must exist with a non-empty `description` and readable step `prompt_file`s; deletion is blocked while any project allows the workflow.
+
 **Step** — one unit of a workflow. `agent` steps are done by a coding agent (judged by the coordinator); `command` steps are deterministic shell commands run by Lassie itself in a visible terminal, settled by their exit code; `approval` steps are declared but not yet executed.
 
 **Parallel group** — a `type: parallel` step that holds two or more agent or command steps (its **children**) meant to run at the same time. The group succeeds when all its children succeed; it has no prompt or summary of its own, and each child keeps its own `max_attempts`. A failed child fails the group only once all its siblings have settled.
@@ -90,4 +94,4 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **`close_tabs`** — whether a step's execution tab is closed automatically once the step succeeds (defaults to `true`). Coordinator-level setting, inheriting from `defaults.coordinator`. Cleanup is best-effort: the coordinator's own tab and any failed or waiting step tabs stay open for inspection.
 
-**Allowlist** — the workflows a project's coordinator may triage among (`projects.<name>.workflows`). Preselected `-w` runs may use any registered workflow, with a warning when outside the list.
+**Allowlist** — the workflows a project's coordinator may triage among (`projects.<name>.workflows`). Preselected `-w` runs may use any registered workflow, with a warning when outside the list. Projects whose allowlist contains a workflow are its **allowing projects**.

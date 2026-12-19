@@ -74,8 +74,8 @@ func TestServerRoutes(t *testing.T) {
 			wantBody:   `[{"name":"lassie","path":"/home/kas/Projects/Lassie","worktree":"auto"}]`,
 		},
 		{
-			name: "workflows list available names", method: http.MethodGet, path: "/v1/workflows",
-			wantStatus: http.StatusOK, wantBody: `["quick-fix","review"]`,
+			name: "workflows list catalog entries", method: http.MethodGet, path: "/v1/workflows",
+			wantStatus: http.StatusOK, wantBody: `"name":"quick-fix"`,
 		},
 		{
 			name: "submit creates a run", method: http.MethodPost, path: "/v1/runs",
@@ -105,6 +105,13 @@ func TestServerRoutes(t *testing.T) {
 			}
 
 			server := httpapi.New(submitter, runs, workflows, projects, nil, nil)
+			if test.path == "/v1/workflows" {
+				entries := map[string]app.WorkflowFileEntry{}
+				for _, name := range workflows.names {
+					entries[name] = app.WorkflowFileEntry{Name: name, Valid: true, Diagnostics: []string{}, AllowingProjects: []string{}}
+				}
+				server.SetWorkflowEditor(app.NewWorkflowEditor(&fakeWorkflowStore{entries: entries}, app.NewConfigSource(projects), &fakeReloader{}))
+			}
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(test.method, test.path, bytes.NewReader([]byte(test.body)))
 			server.Handler().ServeHTTP(recorder, request)
@@ -5517,7 +5524,7 @@ func TestUIServesBrandMark(t *testing.T) {
 		}
 	})
 
-	t.Run("ui links the favicon and the brand to the root", func(t *testing.T) {
+	t.Run("ui links the favicon and the brand to the board", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 
@@ -5527,7 +5534,7 @@ func TestUIServesBrandMark(t *testing.T) {
 		body := recorder.Body.String()
 		for _, want := range []string{
 			`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
-			`<a class="brand" href="/">`,
+			`<a class="brand" href="#/">`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET / body is missing %q", want)
@@ -5784,8 +5791,10 @@ func (f *fakeWorkflows) List() ([]string, error) {
 type fakeReloader struct {
 	outcome app.ReloadOutcome
 	err     error
+	calls   int
 }
 
 func (f *fakeReloader) Reload(ctx context.Context) (app.ReloadOutcome, error) {
+	f.calls++
 	return f.outcome, f.err
 }
