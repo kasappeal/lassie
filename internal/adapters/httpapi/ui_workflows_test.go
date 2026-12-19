@@ -172,3 +172,66 @@ global.fetch = async (url) => {
 		t.Fatalf("workflow revision refresh JS check failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestUIWorkflowStepDuplicateRouting(t *testing.T) {
+	body := uiBody(t)
+	for _, want := range []string{
+		`data-workflow-action="duplicate-workflow">Duplicate as new</button>`,
+		`data-workflow-action="duplicate-step" data-path="${escapeHTML(path)}" title="Duplicate step">Duplicate</button>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET / body is missing %q", want)
+		}
+	}
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH; skipping JS execution check")
+	}
+	var fnSources []string
+	for _, fnName := range []string{"cloneWorkflowStep", "collectStepIDs", "getStepAtPath", "duplicateWorkflowStep", "markWorkflowDirty", "handleWorkflowAction"} {
+		src, err := extractJSFunction(body, fnName)
+		if err != nil {
+			t.Fatalf("extract %s: %v", fnName, err)
+		}
+		fnSources = append(fnSources, src)
+	}
+	script := strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+const state = {
+  workflowEditor: {
+    steps: [
+      { id: "review", type: "agent", harness: "herdr", model: "gpt", thinking: "high", prompt: "Review {{ task.input }}", prompt_file: "", title: "", message: "", run: "", max_attempts: 2, steps: [] },
+      { id: "review-copy", type: "command", harness: "", model: "", thinking: "", prompt: "", prompt_file: "", title: "", message: "", run: "echo hi", max_attempts: 1, steps: [] }
+    ],
+    selectedStepPath: "0",
+    dirty: false,
+    serverErrors: ["old"]
+  }
+};
+let workflowDuplicated = false;
+function duplicateCurrentWorkflow() { workflowDuplicated = true; }
+function renderWorkflowDetailBody() {}
+handleWorkflowAction("duplicate-workflow", { dataset: {} });
+assert(workflowDuplicated === true, "duplicate-workflow must dispatch to duplicateCurrentWorkflow");
+assert(state.workflowEditor.steps.length === 2, "duplicate-workflow must not duplicate a step");
+workflowDuplicated = false;
+handleWorkflowAction("duplicate-step", { dataset: { path: "0" } });
+assert(workflowDuplicated === false, "duplicate-step must not open the whole-workflow duplicate modal");
+assert(state.workflowEditor.steps.length === 3, "duplicate-step must insert one copied step");
+const original = state.workflowEditor.steps[0];
+const copy = state.workflowEditor.steps[1];
+assert(copy !== original, "duplicated step must be a copy");
+assert(copy.id === "review-copy-2", "duplicated step id must be adjusted past existing ids: " + copy.id);
+for (const field of ["type", "harness", "model", "thinking", "prompt", "prompt_file", "title", "message", "run", "max_attempts"]) {
+  assert(copy[field] === original[field], "duplicated step field " + field + " does not match original");
+}
+assert(state.workflowEditor.selectedStepPath === "1", "duplicated step must be selected");
+assert(state.workflowEditor.dirty === true, "duplication must mark editor dirty");
+assert(state.workflowEditor.serverErrors.length === 0, "duplication must clear stale server errors");
+`
+	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("workflow step duplicate routing JS check failed: %v\n%s", err, string(out))
+	}
+}

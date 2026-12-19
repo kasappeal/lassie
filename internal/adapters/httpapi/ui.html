@@ -4097,7 +4097,7 @@ main {
         <button type="button" class="ghost" data-workflow-action="move-up" data-path="${escapeHTML(path)}" title="Move up" aria-label="Move step up"${upDisabled}>↑</button>
         <button type="button" class="ghost" data-workflow-action="move-down" data-path="${escapeHTML(path)}" title="Move down" aria-label="Move step down"${downDisabled}>↓</button>
         <button type="button" class="ghost" data-workflow-action="insert-after" data-path="${escapeHTML(path)}" title="Insert a step below">+ Insert</button>
-        <button type="button" class="ghost" data-workflow-action="duplicate" data-path="${escapeHTML(path)}" title="Duplicate step">Duplicate</button>
+        <button type="button" class="ghost" data-workflow-action="duplicate-step" data-path="${escapeHTML(path)}" title="Duplicate step">Duplicate</button>
         <button type="button" class="ghost danger" data-workflow-action="delete-step" data-path="${escapeHTML(path)}" title="Delete step">Delete</button>
         ${!isChild && isParallel ? `<button type="button" class="ghost" data-workflow-action="add-child" data-path="${escapeHTML(path)}" title="Add a parallel child step">+ Child</button>` : ""}
       </div>
@@ -4275,7 +4275,7 @@ main {
           </div>
           <div class="workflow-detail-actions">
             <span class="wf-apply-note">Changes apply to new runs only.</span>
-            <button type="button" data-workflow-action="duplicate">Duplicate as new</button>
+            <button type="button" data-workflow-action="duplicate-workflow">Duplicate as new</button>
             ${deleteButton}
             <button type="button" class="primary" data-workflow-action="save"${editor.saving ? " disabled" : ""}>${editor.saving ? "Saving…" : "Save"}</button>
           </div>
@@ -4755,7 +4755,7 @@ main {
       confirmDeleteCurrentWorkflow();
       return;
     }
-    if (action === "duplicate") {
+    if (action === "duplicate-workflow") {
       duplicateCurrentWorkflow();
       return;
     }
@@ -4788,7 +4788,7 @@ main {
       renderWorkflowDetailBody();
       return;
     }
-    if (action === "duplicate") {
+    if (action === "duplicate-step") {
       const found = getStepAtPath(editor.steps, path);
       if (!found) return;
       const used = new Set();
