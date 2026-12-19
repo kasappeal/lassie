@@ -993,6 +993,63 @@ func (f *fakeClientReloader) Reload(ctx context.Context) (app.ReloadOutcome, err
 	return f.outcome, f.err
 }
 
+func TestRunWorkflowsCommand(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lassie.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen on socket: %v", err)
+	}
+	const catalog = `[{"name":"quick-fix","description":"Fix a bug","valid":true},{"name":"review","description":"Review a change","valid":true}]`
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/workflows" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(catalog))
+	})}
+	go server.Serve(listener)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		server.Shutdown(shutdownCtx)
+	})
+	waitUntil(func() bool { return socketResponsive(socket) }, 2*time.Second)
+	paths := runtimePaths{socket: socket}
+
+	t.Run("prints workflow names from catalog objects", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := runWorkflowsCommand(paths, nil); err != nil {
+				t.Fatalf("runWorkflowsCommand() unexpected error: %v", err)
+			}
+		})
+		want := "quick-fix\nreview\n"
+		if output != want {
+			t.Errorf("stdout = %q, want %q", output, want)
+		}
+	})
+
+	t.Run("prints raw catalog JSON with --json", func(t *testing.T) {
+		output := captureStdout(t, func() {
+			if err := runWorkflowsCommand(paths, []string{"--json"}); err != nil {
+				t.Fatalf("runWorkflowsCommand(--json) unexpected error: %v", err)
+			}
+		})
+		if output != catalog+"\n" {
+			t.Errorf("stdout = %q, want raw catalog JSON", output)
+		}
+		var decoded []struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal([]byte(output), &decoded); err != nil {
+			t.Fatalf("decode --json output: %v", err)
+		}
+		if len(decoded) != 2 || decoded[0].Name != "quick-fix" || decoded[1].Name != "review" {
+			t.Errorf("decoded --json = %+v", decoded)
+		}
+	})
+}
+
 func TestRunReloadCommand(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "lassie.sock")
 	listener, err := net.Listen("unix", socket)
