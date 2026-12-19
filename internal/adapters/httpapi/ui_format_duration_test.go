@@ -16,7 +16,7 @@ func TestUIFormatDuration(t *testing.T) {
 	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{}, nil, nil)
 	recorder := httptest.NewRecorder()
 	api.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
-	body := recorder.Body.String()
+	body := uiSource(t)
 
 	source, err := extractJSFunction(body, "formatDuration")
 	if err != nil {

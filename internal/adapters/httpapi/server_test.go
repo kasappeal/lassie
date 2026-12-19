@@ -500,7 +500,7 @@ func TestServerRoutes(t *testing.T) {
 		if got := recorder.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
 			t.Errorf("GET / Content-Type = %q, want %q", got, "text/html; charset=utf-8")
 		}
-		body := recorder.Body.String()
+		body := uiSource(t)
 		for _, want := range []string{
 			"<!doctype html>",
 			"<title>Lassie</title>",
@@ -698,7 +698,7 @@ func TestServerRoutes(t *testing.T) {
 				`<span class="kb-keys"><kbd>p</kbd><kbd>Shift+P</kbd></span>`,
 			} {
 				if !strings.Contains(body, want) {
-					t.Errorf("expected %q in ui.html", want)
+					t.Errorf("expected %q in the UI source", want)
 				}
 			}
 
@@ -1509,11 +1509,11 @@ assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
 			// succeeded steps.
 			progressStart := strings.Index(body, ".step-progress {")
 			if progressStart < 0 {
-				t.Fatalf("expected .step-progress CSS rule in ui.html")
+				t.Fatalf("expected .step-progress CSS rule in the UI source")
 			}
 			progressEnd := strings.Index(body[progressStart:], "}")
 			if progressEnd < 0 {
-				t.Fatalf("expected closing brace for .step-progress CSS rule in ui.html")
+				t.Fatalf("expected closing brace for .step-progress CSS rule in the UI source")
 			}
 			progressCSS := body[progressStart : progressStart+progressEnd]
 			if !strings.Contains(progressCSS, "flex: 1 1 auto;") {
@@ -1522,7 +1522,7 @@ assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
 
 			for _, gone := range []string{".step-dots", "syncStepDotsFade", "stepScrolls"} {
 				if strings.Contains(body, gone) {
-					t.Errorf("expected the step-dots markup and scroll machinery to be removed from ui.html (found %q)", gone)
+					t.Errorf("expected the step-dots markup and scroll machinery to be removed from the UI source (found %q)", gone)
 				}
 			}
 
@@ -1539,7 +1539,7 @@ assert(!cardHTML.includes("chip slug") && !cardHTML.includes("redesign-card"),
 				`style="width:`,
 			} {
 				if !strings.Contains(progressSrc, want) {
-					t.Errorf("expected renderStepProgressHTML to emit %q in ui.html", want)
+					t.Errorf("expected renderStepProgressHTML to emit %q in the UI source", want)
 				}
 			}
 		})
@@ -1754,15 +1754,15 @@ assert(messageSubmitCount === 2 && disabledMessageCmdEnter.defaultPrevented, "di
 
 		t.Run("renderComposerMarkdownHTML, autoGrowComposer, and composer disabled-state sync cover all markdown tags, XSS escaping, 1:1 text preservation, and draft persistence", func(t *testing.T) {
 			if !strings.Contains(body, "scrollbar-gutter: stable;") {
-				t.Errorf("expected .composer-input, .composer-highlight to declare scrollbar-gutter: stable; in ui.html")
+				t.Errorf("expected .composer-input, .composer-highlight to declare scrollbar-gutter: stable; in the UI source")
 			}
 			composerRuleStart := strings.Index(body, ".composer-input,")
 			if composerRuleStart < 0 {
-				t.Fatalf("expected .composer-input, .composer-highlight CSS rule in ui.html")
+				t.Fatalf("expected .composer-input, .composer-highlight CSS rule in the UI source")
 			}
 			composerRuleEnd := strings.Index(body[composerRuleStart:], "}")
 			if composerRuleEnd < 0 {
-				t.Fatalf("expected closed .composer-input, .composer-highlight CSS rule in ui.html")
+				t.Fatalf("expected closed .composer-input, .composer-highlight CSS rule in the UI source")
 			}
 			composerRule := body[composerRuleStart : composerRuleStart+composerRuleEnd]
 			if strings.Contains(composerRule, "height: max(120px, 40vh);") || strings.Contains(composerRule, "min-height: max(120px, 40vh);") {
@@ -2656,11 +2656,11 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
 			}
 			cancelBtnIdx := strings.Index(body, `id="drawer-cancel-btn"`)
 			if cancelBtnIdx < 0 {
-				t.Fatalf("expected #drawer-cancel-btn in ui.html")
+				t.Fatalf("expected #drawer-cancel-btn in the UI source")
 			}
 			cancelBtnEndRel := strings.Index(body[cancelBtnIdx:], "</button>")
 			if cancelBtnEndRel < 0 {
-				t.Fatalf("expected closing </button> for #drawer-cancel-btn in ui.html")
+				t.Fatalf("expected closing </button> for #drawer-cancel-btn in the UI source")
 			}
 			cancelBtnSlice := body[cancelBtnIdx : cancelBtnIdx+cancelBtnEndRel+len("</button>")]
 			if !strings.Contains(cancelBtnSlice, "<svg") || !strings.Contains(cancelBtnSlice, `r="6.5"`) || !strings.Contains(cancelBtnSlice, `M5.5 5.5l5 5M10.5 5.5l-5 5`) {
@@ -2679,11 +2679,11 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
 			}
 			deleteBtnIdx := strings.Index(body, `id="drawer-delete-btn"`)
 			if deleteBtnIdx < 0 {
-				t.Fatalf("expected #drawer-delete-btn in ui.html")
+				t.Fatalf("expected #drawer-delete-btn in the UI source")
 			}
 			deleteBtnEndRel := strings.Index(body[deleteBtnIdx:], "</button>")
 			if deleteBtnEndRel < 0 {
-				t.Fatalf("expected closing </button> for #drawer-delete-btn in ui.html")
+				t.Fatalf("expected closing </button> for #drawer-delete-btn in the UI source")
 			}
 			deleteBtnSlice := body[deleteBtnIdx : deleteBtnIdx+deleteBtnEndRel+len("</button>")]
 			if !strings.Contains(deleteBtnSlice, "<svg") {
@@ -2707,7 +2707,7 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
 				"white-space: pre-wrap;",
 			} {
 				if !strings.Contains(body, cssWant) {
-					t.Errorf("expected CSS rule %q in ui.html", cssWant)
+					t.Errorf("expected CSS rule %q in the UI source", cssWant)
 				}
 			}
 			for _, cssUnwanted := range []string{
@@ -2717,7 +2717,7 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
 				"Run Details",
 			} {
 				if strings.Contains(body, cssUnwanted) {
-					t.Errorf("expected %q to be removed from ui.html", cssUnwanted)
+					t.Errorf("expected %q to be removed from the UI source", cssUnwanted)
 				}
 			}
 
@@ -3025,11 +3025,12 @@ assert(recoveredBodyHTML.includes("id=\"waiting-send-btn\""),
 		})
 
 		t.Run("theme toggle defaults to dark, persists in localStorage, and updates data-theme and color-scheme meta", func(t *testing.T) {
-			headEnd := strings.Index(body, "</head>")
-			styleStart := strings.Index(body, "<style>")
-			earlyScriptIdx := strings.Index(body, `localStorage.getItem("lassie.theme")`)
-			if headEnd < 0 || styleStart < 0 || earlyScriptIdx < 0 || earlyScriptIdx > styleStart || earlyScriptIdx > headEnd {
-				t.Errorf("expected early theme initialization script in <head> before <style>")
+			indexHTML := uiFile(t, "index.html")
+			headEnd := strings.Index(indexHTML, "</head>")
+			styleLinkIdx := strings.Index(indexHTML, `<link rel="stylesheet" href="/ui/styles.css">`)
+			earlyScriptIdx := strings.Index(indexHTML, `localStorage.getItem("lassie.theme")`)
+			if headEnd < 0 || styleLinkIdx < 0 || earlyScriptIdx < 0 || earlyScriptIdx > styleLinkIdx || earlyScriptIdx > headEnd {
+				t.Errorf(`expected early theme initialization script in <head> before <link rel="stylesheet" href="/ui/styles.css">`)
 			}
 
 			nodePath, err := exec.LookPath("node")
@@ -3261,7 +3262,7 @@ assert(document.activeElement === settingsBtn, "Escape should return focus to se
 		t.Run("swim lanes preference persists in localStorage and defaults to off", func(t *testing.T) {
 			const swimKeyDecl = `const SWIM_LANES_STORAGE_KEY = "lassie.swimLanes";`
 			if !strings.Contains(body, swimKeyDecl) {
-				t.Fatalf("expected %q in ui.html", swimKeyDecl)
+				t.Fatalf("expected %q in the UI source", swimKeyDecl)
 			}
 
 			nodePath, err := exec.LookPath("node")
@@ -3320,7 +3321,7 @@ assert(loadStoredSwimLanesPref() === true, "stored 'on' should load as true");
 				`document.getElementById("swim-lanes-btn").addEventListener("click"`,
 			} {
 				if !strings.Contains(body, want) {
-					t.Errorf("expected %q in ui.html", want)
+					t.Errorf("expected %q in the UI source", want)
 				}
 			}
 
@@ -3456,7 +3457,7 @@ assert(swimBtn.getAttribute("aria-pressed") === "false", "second click should im
 
 		t.Run("keyboard navigation handles shortcuts, 2D card navigation, guards, and focus restoration across re-renders", func(t *testing.T) {
 			if !strings.Contains(body, ".kcard:focus, .kcard:focus-visible") {
-				t.Errorf("expected .kcard:focus, .kcard:focus-visible CSS rule in ui.html")
+				t.Errorf("expected .kcard:focus, .kcard:focus-visible CSS rule in the UI source")
 			}
 
 			nodePath, err := exec.LookPath("node")
@@ -4481,7 +4482,7 @@ state.deleteTargetRunId = null;
 				`title="Confirm cancel (y)">YES</button>`,
 			} {
 				if !strings.Contains(body, idWant) {
-					t.Errorf("expected %q in ui.html", idWant)
+					t.Errorf("expected %q in the UI source", idWant)
 				}
 			}
 
@@ -4839,7 +4840,7 @@ state.deleteTargetRunId = null;
 
 		t.Run("delete run confirmation modal replaces window.confirm and handles open, cancel/escape, busy state, success, and error", func(t *testing.T) {
 			if strings.Contains(body, "window.confirm") {
-				t.Fatalf("expected ui.html not to use window.confirm")
+				t.Fatalf("expected the UI source not to use window.confirm")
 			}
 			for _, idWant := range []string{
 				`id="delete-run-modal"`,
@@ -4855,7 +4856,7 @@ state.deleteTargetRunId = null;
 				`.modal.confirm-modal { max-width: 440px; }`,
 			} {
 				if !strings.Contains(body, idWant) {
-					t.Errorf("expected %q in ui.html", idWant)
+					t.Errorf("expected %q in the UI source", idWant)
 				}
 			}
 
@@ -5240,7 +5241,7 @@ state.deleteTargetRunId = null;
 				`<kbd>Ctrl+Enter</kbd><kbd>⌘+Enter</kbd>`,
 			} {
 				if !strings.Contains(body, want) {
-					t.Errorf("expected %q in ui.html", want)
+					t.Errorf("expected %q in the UI source", want)
 				}
 			}
 
@@ -5549,7 +5550,7 @@ func TestUIServesBrandMark(t *testing.T) {
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
 		}
-		body := recorder.Body.String()
+		body := uiSource(t)
 		for _, want := range []string{
 			`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
 			`<a class="brand" href="#/">`,
@@ -5569,7 +5570,7 @@ func TestUIDAGRendersParallelBranches(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d, want %d", recorder.Code, http.StatusOK)
 	}
-	body := recorder.Body.String()
+	body := uiSource(t)
 
 	t.Run("css adds the branch container without touching row scrolling", func(t *testing.T) {
 		for _, want := range []string{
@@ -5581,7 +5582,7 @@ func TestUIDAGRendersParallelBranches(t *testing.T) {
 			"overflow-x: auto;",
 		} {
 			if !strings.Contains(body, want) {
-				t.Errorf("expected CSS %q in ui.html", want)
+				t.Errorf("expected CSS %q in the UI source", want)
 			}
 		}
 	})

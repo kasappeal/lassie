@@ -579,7 +579,7 @@ func TestUIBoardAdaptsWorkflowCatalog(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d, want 200", recorder.Code)
 	}
-	body := recorder.Body.String()
+	body := uiSource(t)
 	for _, want := range []string{
 		`state.workflows = Array.isArray(workflows) ? workflows : [];`,
 		`const wfNames = (Array.isArray(state.workflows) ? state.workflows : []).map(w => w.name);`,
