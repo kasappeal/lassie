@@ -153,6 +153,13 @@ type ProjectFileEntry struct {
 	Revision     string
 	Modified     string
 	ConfigPath   string
+	ActiveRuns   int
+}
+
+// ActiveRunCounter counts a project's active runs (queued, running, or waiting
+// for user input).
+type ActiveRunCounter interface {
+	CountActiveRunsByProject(ctx context.Context, project string) (int, error)
 }
 
 // ValidationError reports field-level workflow validation failures.

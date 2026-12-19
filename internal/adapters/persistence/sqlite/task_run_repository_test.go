@@ -566,3 +566,59 @@ func newTestEvent(id, runID, eventType string, createdAt time.Time) domain.Event
 		CreatedAt: createdAt,
 	}
 }
+
+func TestCountActiveRunsByProject(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "lassie.db"))
+	if err != nil {
+		t.Fatalf("Open() unexpected error: %v", err)
+	}
+	defer store.Close()
+
+	cases := []struct {
+		id      string
+		project string
+		status  domain.RunStatus
+	}{
+		{id: "queued-demo", project: "demo", status: domain.RunQueued},
+		{id: "running-demo", project: "demo", status: domain.RunRunning},
+		{id: "waiting-demo", project: "demo", status: domain.RunWaitingForUser},
+		{id: "succeeded-demo", project: "demo", status: domain.RunSucceeded},
+		{id: "failed-demo", project: "demo", status: domain.RunFailed},
+		{id: "cancelled-demo", project: "demo", status: domain.RunCancelled},
+		{id: "queued-other", project: "other", status: domain.RunQueued},
+	}
+	for index, tc := range cases {
+		run := newTestTaskRun(tc.id)
+		run.Project = tc.project
+		run.Status = tc.status
+		run.Task.ID = "task-" + tc.id
+		run.Steps = []domain.StepRun{{ID: "step-" + tc.id, RunID: tc.id, StepID: "implement", Status: domain.StepPending}}
+		event := newTestEvent("event-"+tc.id, tc.id, "run_created", run.CreatedAt.Add(time.Duration(index)*time.Second))
+		if err := store.CreateTaskRun(ctx, run, event); err != nil {
+			t.Fatalf("CreateTaskRun(%s): %v", tc.id, err)
+		}
+	}
+
+	count, err := store.CountActiveRunsByProject(ctx, "demo")
+	if err != nil {
+		t.Fatalf("CountActiveRunsByProject(demo) error: %v", err)
+	}
+	if count != 3 {
+		t.Errorf("CountActiveRunsByProject(demo) = %d, want 3 (queued, running, waiting)", count)
+	}
+	count, err = store.CountActiveRunsByProject(ctx, "other")
+	if err != nil {
+		t.Fatalf("CountActiveRunsByProject(other) error: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("CountActiveRunsByProject(other) = %d, want 1", count)
+	}
+	count, err = store.CountActiveRunsByProject(ctx, "missing")
+	if err != nil {
+		t.Fatalf("CountActiveRunsByProject(missing) error: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("CountActiveRunsByProject(missing) = %d, want 0", count)
+	}
+}
