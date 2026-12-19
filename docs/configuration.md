@@ -28,7 +28,7 @@ limits:
   max_parallel_runs: 2        # runs allowed in "running" at once; must be >= 1
 
 defaults:
-  executor: herdr             # fake | herdr — read once at service start
+  executor: herdr             # fake | herdr | orca — read once at service start
   harness: pi                 # the only harness today
   model:                      # fallback model for steps and coordinators
   thinking:                   # fallback thinking level for steps and coordinators
@@ -65,7 +65,7 @@ projects:
 
 - `version` — must be `1`.
 - `limits.max_parallel_runs` — scheduler capacity. Additional runs wait `queued`. `waiting_for_user` runs hold their slot.
-- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails) or `herdr` (real pi sessions). Read **once at service start**; changing it requires a restart.
+- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails), `herdr` (real pi sessions through Herdr), or `orca` (terminal agent sessions through the Orca CLI; no attach, no `blocked` state, and a hidden Orca workspace left behind on delete). Read **once at service start**; changing it requires a restart.
 - `defaults.harness` — must be `pi`.
 - `defaults.model` — fallback model when a step or coordinator declares none.
 - `defaults.thinking` — fallback thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) when a step or coordinator declares none. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
@@ -115,7 +115,7 @@ When `step_script` is configured on a project (or inherited from `defaults`), La
 
 - For agent sessions, `$1` is the resolved path to the real harness executable on the host, and `"${@:2}"` are the launch flags (`--model`, `--thinking`).
 - For command steps, the arguments are `/bin/bash -c <command>`; the step's exit code is the script's exit code.
-- Lassie types the full command (script, absolute harness path, flags) into the session's terminal, so the shell's own `PATH` setup cannot bypass the script. The script must keep the harness in the foreground of that terminal (`exec "$@"`, or `exec bwrap ... -- "$@"`): Herdr detects the agent there and Lassie waits up to 60 seconds for it to be ready.
+- Lassie types the full command (script, absolute harness path, flags) into the session's terminal, so the shell's own `PATH` setup cannot bypass the script. The script must keep the harness in the foreground of that terminal (`exec "$@"`, or `exec bwrap ... -- "$@"`): the execution environment detects the agent there and Lassie waits up to 60 seconds for it to be ready.
 - Environment variables provided to `step_script`:
   - `LASSIE_RUN_ID` — the run ID
   - `LASSIE_ROLE` — `"coordinator"` for the coordinator session, `"worker"` for agent and command steps

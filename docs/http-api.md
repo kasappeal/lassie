@@ -75,7 +75,7 @@ Stop a `queued`, `running`, or `waiting_for_user` run. Records `run_cancelled`, 
 
 ### `DELETE /v1/runs/{id}`
 
-Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace, after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so [event stream](#get-v1eventsstream) clients learn about the deletion even after reconnecting. Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
+Remove a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and execution workspace (a Herdr workspace, or under Orca its terminals are closed and the workspace is hidden), after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so [event stream](#get-v1eventsstream) clients learn about the deletion even after reconnecting. Returns `200` with `{"status": "deleted"}` · `404` when the run does not exist · `409` when the run is not in a settled state (`queued`, `running`, or `waiting_for_user`).
 
 ## Coordinator contract
 

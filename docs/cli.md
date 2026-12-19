@@ -46,7 +46,7 @@ The task input is all remaining words, joined with spaces. Submission creates th
 
 Behavior by invocation:
 
-- **Triage** (no `-w`): no workflow at submission; the coordinator spawns in its Herdr tab, is briefed, and triages among the project's allowlist while `lassie run` returns immediately. Step into the session any time with `lassie attach <run-id> [--takeover]`.
+- **Triage** (no `-w`): no workflow at submission; the coordinator spawns in the run's execution environment (a Herdr tab or an Orca terminal), is briefed, and triages among the project's allowlist while `lassie run` returns immediately. For Herdr runs, step into the session any time with `lassie attach <run-id> [--takeover]`; Orca runs have no attachable session.
 - **Preselected** (`-w`): the workflow is fixed by the user at submission; the coordinator still spawns and drives every step, but skips triage — `select-workflow` is rejected because a workflow is already selected. A workflow outside the project allowlist may be preselected, with a warning in the submission response.
 
 ### `lassie ps [--project <name>] [--status <status>] [--json]`
@@ -73,7 +73,8 @@ The append-only event history — the complete chronological truth: every transi
 
 Connects your terminal to the run's coordinator session — the latest coordinator, handoff replacements included (step workers are not attach targets).
 
-- `--takeover` moves the session out of Herdr's window into this terminal.
+- Works for Herdr runs; `--takeover` moves the session out of Herdr's window into this terminal.
+- Rejected with a clear error for Orca runs: attach is not supported for Orca (open the run's workspace in Orca instead).
 - Fails cleanly when the run has no attachable session yet.
 
 ### `lassie answer <run-id> <reply...>`
@@ -86,11 +87,11 @@ Delivers a message to a run's coordinator. For a `running` run it travels to the
 
 ### `lassie cancel <run-id>`
 
-Stops a `queued`, `running`, or `waiting_for_user` run. The state change and a `run_cancelled` event are recorded immediately and capacity is freed; a coordinator still mid-turn observes the cancellation when its supervision reloads the run. Worker sessions it spawned stay open in Herdr for you to close deliberately.
+Stops a `queued`, `running`, or `waiting_for_user` run. The state change and a `run_cancelled` event are recorded immediately and capacity is freed; a coordinator still mid-turn observes the cancellation when its supervision reloads the run. Worker sessions it spawned stay open in the execution environment (Herdr tabs or Orca terminals) for you to close deliberately.
 
 ### `lassie delete <run-id>`
 
-Removes a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and Herdr workspace, after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so event stream clients learn about the deletion. Active runs (`queued`, `running`, `waiting_for_user`) are rejected with a conflict — cancel or settle them first.
+Removes a settled run (`succeeded`, `failed`, or `cancelled`) from the ledger along with its step runs, events, task record, Git worktree and `lassie/<run-id>` branch, artifacts directory, and execution workspace (Herdr workspace; under Orca its terminals are closed and the workspace is hidden while the directory stays with Lassie), after running the project's `teardown_script` (best-effort). One `run_deleted` event stays in the ledger, so event stream clients learn about the deletion. Active runs (`queued`, `running`, `waiting_for_user`) are rejected with a conflict — cancel or settle them first.
 
 ## Catalog
 

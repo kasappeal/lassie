@@ -21,7 +21,8 @@ internal/
     ├── workflow/           workflow files, snapshots, the workflow directory
     ├── executor/
     │   ├── fake/           deterministic executor (tests, no external tools)
-    │   └── herdr/          real execution: Herdr CLI + pi sessions
+    │   ├── herdr/          real execution: Herdr CLI + pi sessions
+    │   └── orca/           real execution: Orca CLI + terminal agent sessions
     ├── git/                git inspection and run worktrees
     ├── httpapi/            HTTP API and embedded Web UI over a Unix socket and TCP (0.0.0.0:8765)
     └── persistence/sqlite/ repositories, migrations, the event log
@@ -51,7 +52,9 @@ The **coordinator service** (`internal/app/coordinator.go`) implements the contr
 
 **Herdr executor** (`adapters/executor/herdr`) — the real environment. Every run is coordinated: spawn the coordinator session in the run workspace's first tab (`coordinator`), deliver the briefing (protocol + injected run facts + persona), and supervise with a blocking prompt wait. On death or early stop: replace with a handoff briefing, up to `max_deaths`; then `waiting_for_user`. The coordinator drives agent steps through the contract (when `report-step --status succeeded` records a step's success, `StepTabCloser` closes the worker's tab when `close_tabs` is enabled; the coordinator's own tab and failed or waiting step tabs are never closed); command steps are executed and settled by Lassie itself — the coordinator starts them but never judges them.
 
-**Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...`. When a project configures `step_script`, the executor does not use `herdr agent start` (it can only type the bare harness name, which the tab's shell resolves through its own `PATH`): it types `step_script <absolute-harness-path> <launch-args...>` into the tab, waits until Herdr detects the agent as ready, and names it with `herdr agent rename`. Command steps go through the same script as `step_script /bin/bash -c <command>`, so every process of a run executes in the same environment.
+**Orca executor** (`adapters/executor/orca`) — a second real environment driving runs through the Orca CLI. Runs are terminal-agent sessions: Lassie creates an Orca terminal and types a launch command with shell-quoted environment prefixes (never `orca agent launch`), using `step_script <absolute pi path> <launch args>` when configured or bare `pi <launch args>` otherwise. Each run directory is registered as an Orca folder workspace (`orca repo add --kind folder`) and addressed through the `path:<runDir>` selector. Honest reductions: Orca has no workspace-rename verb, so `RenameRunWorkspace` is a best-effort no-op; closing a deleted run's workspace bulk-closes its terminals and hides the workspace, leaving the directory to Lassie; there is no attach (Orca runs have no attachable session); there is no `blocked` state (a coordinator that asks for input instead of settling flows through the handoff path and surfaces as `waiting_for_user` with door `manager`); command-step exit detection is client-side, via an appended `LASSIE-EXIT:<code>` sentinel and cursor-paged terminal reads; and `StepOutput` returns the terminal's current screen frame, not a transcript.
+
+**Launch adapters** (`harness.go`): one entry per harness kind translating `model`/`thinking` into launch flags (`pi`: `--model`, `--thinking`), passed through `herdr agent start -- ...` under Herdr and typed into the terminal as a launch command under Orca. When a project configures `step_script`, the Herdr executor does not use `herdr agent start` (it can only type the bare harness name, which the tab's shell resolves through its own `PATH`): it types `step_script <absolute-harness-path> <launch-args...>` into the tab, waits until Herdr detects the agent as ready, and names it with `herdr agent rename`. The Orca executor types the same script wrapper with the absolute harness path into its terminal and waits for readiness. Command steps go through the same script as `step_script /bin/bash -c <command>`, so every process of a run executes in the same environment.
 
 **Git adapter** (`adapters/git`) — inspection and worktree creation with the safety rules: never reset or check out an existing worktree; reattach read-only; a deleted worktree stays deleted until a human decides.
 
@@ -106,6 +109,6 @@ Lassie's own prompt texts live in `internal/prompts/*.md`, embedded into the bin
 Two groups, enforced by build tags:
 
 - **Unit tests** (default) run with no external tools. Every adapter keeps its external interaction behind a small interface, and tests feed canned responses — the fakes encode the real CLI's observed contract, which is why the real-herdr end-to-end test exists to keep them honest.
-- **Integration tests** (`-tags integration`) talk to real `git`; the Herdr end-to-end test additionally requires `LASSIE_E2E_HERDR=1` and drives real pi sessions: preselected `-w` runs driven by a real LLM through the coordinator loop, and a triaged run driven through the same loop.
+- **Integration tests** (`-tags integration`) talk to real `git`; the Herdr end-to-end test additionally requires `LASSIE_E2E_HERDR=1` and drives real pi sessions: preselected `-w` runs driven by a real LLM through the coordinator loop, and a triaged run driven through the same loop. The Orca executor is covered by unit tests with a fake `CommandRunner`; there is no live Orca integration test yet.
 
 `make check` is the minimum bar; `make test` is the full suite.
