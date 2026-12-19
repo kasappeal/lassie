@@ -312,3 +312,19 @@ func TestEnvelopeResultStillDecodes(t *testing.T) {
 		t.Errorf("terminal = %+v, want the enveloped get record", terminal)
 	}
 }
+
+func TestRunTerminalExtraLabels(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{responses: []response{{
+		output: `{"address":"t7","name":"lassie-run1","cwd":"/worktree","state":"live","status":"idle"}`,
+	}}}
+	_, err := herdrcore.NewClient(runner).RunTerminal(ctx, "lassie-run1", "/worktree", "run-1",
+		[]string{"/bin/bash", "-c", "true"}, "herdr.space=space-1", "herdr.tab=tab-2")
+	if err != nil {
+		t.Fatalf("RunTerminal() unexpected error: %v", err)
+	}
+	wantArgs := "run --bg --name lassie-run1 --cwd /worktree --label lassie-run=run-1 --label herdr.space=space-1 --label herdr.tab=tab-2 -- /bin/bash -c true"
+	if got := strings.Join(runner.calls[0].args, " "); got != wantArgs {
+		t.Errorf("args = %q, want %q", got, wantArgs)
+	}
+}

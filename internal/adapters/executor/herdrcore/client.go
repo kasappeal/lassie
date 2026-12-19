@@ -114,12 +114,16 @@ func (c Client) runnerOrDefault() CommandRunner {
 
 // RunTerminal starts a background terminal, optionally labeled with the run,
 // and runs argv as its program. With no argv the machine's shell starts.
-func (c Client) RunTerminal(ctx context.Context, name, cwd, runID string, argv []string) (Terminal, error) {
+// extraLabels are appended after the run label as additional --label flags.
+func (c Client) RunTerminal(ctx context.Context, name, cwd, runID string, argv []string, extraLabels ...string) (Terminal, error) {
 	args := []string{
 		"run", "--bg",
 		"--name", name,
 		"--cwd", cwd,
 		"--label", "lassie-run=" + runID,
+	}
+	for _, label := range extraLabels {
+		args = append(args, "--label", label)
 	}
 	if len(argv) > 0 {
 		args = append(args, "--")
