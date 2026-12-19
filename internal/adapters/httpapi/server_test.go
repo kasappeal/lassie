@@ -786,6 +786,436 @@ assert(failedCancelledCol.includes("kcard s-cancelled") && failedCancelledCol.in
 			}
 		})
 
+		t.Run("renderBoardView stays flat with swim lanes off and for a single project with swim lanes on", func(t *testing.T) {
+			columnsSource, err := extractJSConstArray(body, "COLUMNS")
+			if err != nil {
+				t.Fatalf("extract COLUMNS: %v", err)
+			}
+			var fnSources []string
+			for _, fnName := range []string{
+				"escapeHTML",
+				"relativeTime",
+				"stateIconSVG",
+				"workflowBadgeHTML",
+				"displayTaskTitle",
+				"renderStepProgressHTML",
+				"renderRunCardHTML",
+				"findCardElementByRunId",
+				"renderBoardView",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := columnsSource + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const state = { selectedRunId: null, lastBoardSig: "", swimLanes: false, focusedRunId: null };
+const boardEl = {
+  innerHTML: "",
+  scrollTop: 0,
+  classList: {
+    lanes: false,
+    toggle(name, enabled) { if (name === "lanes") boardEl.classList.lanes = Boolean(enabled); }
+  },
+  querySelectorAll() { return []; }
+};
+const document = {
+  activeElement: null,
+  getElementById(id) { return id === "board-view" ? boardEl : null; }
+};
+
+const singleProjectRuns = [
+  { id: "q1", project: "lassie", status: "queued", task: { title: "Queued" }, steps: [] },
+  { id: "r1", project: "lassie", status: "running", task: { title: "Running" }, steps: [] },
+  { id: "w1", project: "lassie", status: "waiting_for_user", task: { title: "Waiting" }, steps: [] },
+  { id: "s1", project: "lassie", status: "succeeded", task: { title: "Succeeded" }, steps: [] },
+  { id: "f1", project: "lassie", status: "failed", task: { title: "Failed" }, steps: [] },
+  { id: "c1", project: "lassie", status: "cancelled", task: { title: "Cancelled" }, steps: [] }
+];
+
+function assertFlat(html, label) {
+  assert((html.match(/<section class="col /g) || []).length === 5, label + ": expected 5 column sections");
+  for (const forbidden of ["data-project", "lane-cols", "lane-cell", "class=\"lane\""]) {
+    assert(!html.includes(forbidden), label + ": flat markup must not contain " + forbidden);
+  }
+  assert(!boardEl.classList.lanes, label + ": flat markup must not set #board-view.lanes");
+}
+
+renderBoardView(singleProjectRuns);
+const flatOffHTML = boardEl.innerHTML;
+assertFlat(flatOffHTML, "toggle off, single project");
+
+state.swimLanes = true;
+state.lastBoardSig = "";
+renderBoardView(singleProjectRuns);
+const flatSingleOnHTML = boardEl.innerHTML;
+assertFlat(flatSingleOnHTML, "toggle on, single project");
+assert(flatSingleOnHTML === flatOffHTML, "single-project lanes-on markup must match flat markup byte-for-byte");
+
+state.swimLanes = false;
+state.lastBoardSig = "";
+const multiProjectRuns = singleProjectRuns.concat([
+  { id: "other-1", project: "other", status: "queued", task: { title: "Other queued" }, steps: [] }
+]);
+renderBoardView(multiProjectRuns);
+assertFlat(boardEl.innerHTML, "toggle off, multiple projects");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("flat swim lanes render check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("renderBoardView groups multiple projects into alphabetical horizontal lanes with totals and empty cells", func(t *testing.T) {
+			columnsSource, err := extractJSConstArray(body, "COLUMNS")
+			if err != nil {
+				t.Fatalf("extract COLUMNS: %v", err)
+			}
+			var fnSources []string
+			for _, fnName := range []string{
+				"escapeHTML",
+				"relativeTime",
+				"stateIconSVG",
+				"workflowBadgeHTML",
+				"displayTaskTitle",
+				"renderStepProgressHTML",
+				"renderRunCardHTML",
+				"findCardElementByRunId",
+				"renderBoardView",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := columnsSource + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const state = { selectedRunId: null, lastBoardSig: "", swimLanes: true, focusedRunId: null };
+const boardEl = {
+  innerHTML: "",
+  scrollTop: 0,
+  classList: { toggle() {} },
+  querySelectorAll() { return []; }
+};
+const document = {
+  activeElement: null,
+  getElementById(id) { return id === "board-view" ? boardEl : null; }
+};
+
+const runs = [
+  { id: "z-q", project: "zeta", status: "queued", task: { title: "Z queued" }, steps: [] },
+  { id: "a-r1", project: "alpha", status: "running", task: { title: "A run 1" }, steps: [] },
+  { id: "z-s", project: "zeta", status: "succeeded", task: { title: "Z succeeded" }, steps: [] },
+  { id: "a-r2", project: "alpha", status: "running", task: { title: "A run 2" }, steps: [] },
+  { id: "a-f", project: "alpha", status: "failed", task: { title: "A failed" }, steps: [] },
+  { id: "z-c", project: "zeta", status: "cancelled", task: { title: "Z cancelled" }, steps: [] }
+];
+renderBoardView(runs);
+const html = boardEl.innerHTML;
+
+const chunks = html.split('<div class="lane" data-project="');
+const head = chunks[0];
+const laneChunks = chunks.slice(1);
+assert(laneChunks.length === 2, "expected one lane per project (2), got " + laneChunks.length + ": " + html);
+const laneOrder = laneChunks.map(chunk => chunk.slice(0, chunk.indexOf('"')));
+assert(JSON.stringify(laneOrder) === JSON.stringify(["alpha", "zeta"]),
+  "lanes should be ordered alphabetically, got " + JSON.stringify(laneOrder));
+
+assert(head.includes('class="lane-cols-head"'), "missing .lane-cols-head header row: " + head);
+const headerCells = head.split('<div class="col-head"').slice(1);
+assert(headerCells.length === 5, "expected 5 column headers in lane header row, got " + headerCells.length);
+const expectedCols = ["queued", "running", "waiting_for_user", "succeeded", "failed"];
+const headerCols = headerCells.map(cell => /data-col="([^"]+)"/.exec(cell)[1]);
+assert(JSON.stringify(headerCols) === JSON.stringify(expectedCols),
+  "lane header columns should follow COLUMNS order, got " + JSON.stringify(headerCols));
+const headerCounts = headerCells.map(cell => Number(/<span class="count">(\d+)<\/span>/.exec(cell)[1]));
+assert(JSON.stringify(headerCounts) === JSON.stringify([1, 2, 0, 1, 2]),
+  "lane header counts should be per-column totals across lanes, got " + JSON.stringify(headerCounts));
+
+const expectedCards = {
+  alpha: { queued: [], running: ["a-r1", "a-r2"], waiting_for_user: [], succeeded: [], failed: ["a-f"] },
+  zeta: { queued: ["z-q"], running: [], waiting_for_user: [], succeeded: ["z-s"], failed: ["z-c"] }
+};
+for (const chunk of laneChunks) {
+  const project = chunk.slice(0, chunk.indexOf('"'));
+  const headerMatch = new RegExp('<div class="col-head">\\s*' + project + '\\s*</div>').exec(chunk);
+  assert(headerMatch, "lane " + project + " should have a project-name .col-head header: " + chunk);
+  const cells = chunk.split('<div class="lane-cell"').slice(1);
+  assert(cells.length === 5, "lane " + project + " should have 5 lane cells, got " + cells.length);
+  for (let i = 0; i < expectedCols.length; i++) {
+    const colKey = expectedCols[i];
+    const cellMatch = /^ data-col="([^"]+)" data-project="([^"]+)">/.exec(cells[i]);
+    assert(cellMatch && cellMatch[1] === colKey && cellMatch[2] === project,
+      "lane " + project + " cell " + i + " should target " + colKey + "/" + project + ", got " + cells[i].slice(0, 120));
+    const cardIds = [];
+    const cardRe = /data-run-id="([^"]+)"/g;
+    let cardMatch;
+    while ((cardMatch = cardRe.exec(cells[i])) !== null) cardIds.push(cardMatch[1]);
+    const wantIds = expectedCards[project][colKey];
+    assert(JSON.stringify(cardIds) === JSON.stringify(wantIds),
+      "cell " + project + "/" + colKey + " cards mismatch: want " + JSON.stringify(wantIds) + ", got " + JSON.stringify(cardIds));
+    if (wantIds.length === 0) {
+      assert(cells[i].includes('<div class="col-empty">No runs</div>'),
+        "empty cell " + project + "/" + colKey + " should contain col-empty: " + cells[i]);
+    } else {
+      assert(!cells[i].includes('col-empty'), "non-empty cell " + project + "/" + colKey + " must not contain col-empty");
+    }
+  }
+}
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("lanes render check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("swim lanes signal mode changes and preserve board scroll", func(t *testing.T) {
+			columnsSource, err := extractJSConstArray(body, "COLUMNS")
+			if err != nil {
+				t.Fatalf("extract COLUMNS: %v", err)
+			}
+			var fnSources []string
+			for _, fnName := range []string{
+				"escapeHTML",
+				"relativeTime",
+				"stateIconSVG",
+				"workflowBadgeHTML",
+				"displayTaskTitle",
+				"renderStepProgressHTML",
+				"renderRunCardHTML",
+				"findCardElementByRunId",
+				"renderBoardView",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := columnsSource + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+const state = { selectedRunId: null, lastBoardSig: "", swimLanes: true, focusedRunId: null };
+let htmlSetCount = 0;
+const boardClasses = new Set();
+const boardEl = {
+  _html: "",
+  get innerHTML() { return this._html; },
+  set innerHTML(value) {
+    htmlSetCount++;
+    this._html = value;
+    this.scrollTop = 0;
+  },
+  scrollTop: 0,
+  classList: {
+    toggle(name, enabled) { if (enabled) boardClasses.add(name); else boardClasses.delete(name); },
+    contains(name) { return boardClasses.has(name); }
+  },
+  querySelectorAll() { return []; }
+};
+const document = {
+  activeElement: null,
+  getElementById(id) { return id === "board-view" ? boardEl : null; }
+};
+
+const runs = [
+  { id: "a1", project: "alpha", status: "queued", task: { title: "Alpha" }, steps: [] },
+  { id: "b1", project: "beta", status: "running", task: { title: "Beta" }, steps: [] }
+];
+const extraRuns = runs.concat([
+  { id: "a2", project: "alpha", status: "succeeded", task: { title: "Alpha done" }, steps: [] }
+]);
+
+renderBoardView(runs);
+assert(htmlSetCount === 1, "first lanes render should write innerHTML once, got " + htmlSetCount);
+assert(boardEl.classList.contains("lanes"), "#board-view should have class lanes with multiple projects and swimLanes on");
+assert(boardEl.innerHTML.includes('<div class="lane" data-project="alpha"'), "expected lane markup: " + boardEl.innerHTML);
+
+renderBoardView(runs);
+assert(htmlSetCount === 1, "identical runs and mode should be deduped by lastBoardSig, got " + htmlSetCount + " writes");
+
+boardEl.scrollTop = 137;
+renderBoardView(extraRuns);
+assert(htmlSetCount === 2, "changed runs should re-render, got " + htmlSetCount + " writes");
+assert(boardEl.scrollTop === 137, "lanes mode should preserve board scrollTop across re-render, got " + boardEl.scrollTop);
+
+state.swimLanes = false;
+renderBoardView(extraRuns);
+assert(htmlSetCount === 3, "toggling swimLanes off should force re-render with identical runs, got " + htmlSetCount + " writes");
+assert(!boardEl.classList.contains("lanes"), "flat mode should remove #board-view.lanes class");
+assert((boardEl.innerHTML.match(/<section class="col /g) || []).length === 5, "flat mode should render 5 column sections");
+
+state.swimLanes = true;
+renderBoardView(extraRuns);
+assert(htmlSetCount === 4, "toggling swimLanes back on should force re-render, got " + htmlSetCount + " writes");
+assert(boardEl.classList.contains("lanes"), "lanes class should return when toggled on");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("swim lanes sig/scroll check failed: %v\n%s", err, string(out))
+			}
+		})
+
+		t.Run("keyboard navigation in lanes mode gathers columns in order across alphabetical lanes and moves through them", func(t *testing.T) {
+			columnsSource, err := extractJSConstArray(body, "COLUMNS")
+			if err != nil {
+				t.Fatalf("extract COLUMNS: %v", err)
+			}
+			var fnSources []string
+			for _, fnName := range []string{
+				"shortID",
+				"escapeHTML",
+				"relativeTime",
+				"stateIconSVG",
+				"workflowBadgeHTML",
+				"displayTaskTitle",
+				"renderStepProgressHTML",
+				"renderRunCardHTML",
+				"findCardElementByRunId",
+				"renderBoardView",
+				"getNonEmptyCardColumns",
+				"navigateBoardCards",
+			} {
+				src, err := extractJSFunction(body, fnName)
+				if err != nil {
+					t.Fatalf("extract %s: %v", fnName, err)
+				}
+				fnSources = append(fnSources, src)
+			}
+			nodePath, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("node not found in PATH; skipping JS execution check")
+			}
+			script := columnsSource + "\n" + strings.Join(fnSources, "\n") + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+
+let cardsByCol = {};
+let allCards = [];
+const document = { activeElement: null };
+
+function makeCard(runId) {
+  return {
+    dataset: { runId },
+    focusCalls: [],
+    scrollIntoViewCalls: [],
+    focus(opts) {
+      this.focusCalls.push(opts || null);
+      document.activeElement = this;
+    },
+    scrollIntoView(opts) {
+      this.scrollIntoViewCalls.push(opts || null);
+    }
+  };
+}
+
+const boardEl = {
+  _html: "",
+  get innerHTML() { return this._html; },
+  set innerHTML(html) {
+    this._html = html;
+    cardsByCol = {};
+    allCards = [];
+    const scan = /<div class="(?:col-body|lane-cell)" data-col="([^"]+)"|<article class="kcard[^"]*" data-run-id="([^"]+)"/g;
+    let currentCol = null;
+    let match;
+    while ((match = scan.exec(html)) !== null) {
+      if (match[1]) {
+        currentCol = match[1];
+        if (!cardsByCol[currentCol]) cardsByCol[currentCol] = [];
+      } else {
+        const card = makeCard(match[2]);
+        allCards.push(card);
+        if (currentCol) cardsByCol[currentCol].push(card);
+      }
+    }
+  },
+  scrollTop: 0,
+  classList: { toggle() {} },
+  querySelectorAll(sel) {
+    const colMatch = /^\[data-col="([^"]+)"\] \.kcard\[data-run-id\]$/.exec(sel);
+    if (colMatch) return cardsByCol[colMatch[1]] || [];
+    if (sel === ".kcard[data-run-id]") return allCards;
+    if (sel === ".col-body[data-col]") return [];
+    return [];
+  }
+};
+document.getElementById = function(id) { return id === "board-view" ? boardEl : null; };
+
+const state = { selectedRunId: null, lastBoardSig: "", swimLanes: true, focusedRunId: null };
+const runs = [
+  { id: "r-b1", project: "beta", status: "running", task: { title: "Beta running" }, steps: [] },
+  { id: "q-b", project: "beta", status: "queued", task: { title: "Beta queued" }, steps: [] },
+  { id: "r-a1", project: "alpha", status: "running", task: { title: "Alpha run 1" }, steps: [] },
+  { id: "f-b", project: "beta", status: "failed", task: { title: "Beta failed" }, steps: [] },
+  { id: "q-a", project: "alpha", status: "queued", task: { title: "Alpha queued" }, steps: [] },
+  { id: "s-b", project: "beta", status: "succeeded", task: { title: "Beta succeeded" }, steps: [] },
+  { id: "r-a2", project: "alpha", status: "running", task: { title: "Alpha run 2" }, steps: [] },
+  { id: "f-a", project: "alpha", status: "failed", task: { title: "Alpha failed" }, steps: [] }
+];
+renderBoardView(runs);
+
+const columns = getNonEmptyCardColumns();
+const idsByCol = columns.map(col => col.map(card => card.dataset.runId));
+assert(JSON.stringify(idsByCol) === JSON.stringify([
+  ["q-a", "q-b"],
+  ["r-a1", "r-a2", "r-b1"],
+  ["s-b"],
+  ["f-a", "f-b"]
+]), "lanes columns should follow COLUMNS order with cards in alphabetical lane order, got " + JSON.stringify(idsByCol));
+
+function expectMove(action, targetId) {
+  const card = navigateBoardCards(action);
+  assert(card && card.dataset.runId === targetId,
+    action + " should land on " + targetId + ", got " + (card && card.dataset.runId));
+  assert(state.focusedRunId === targetId, "state.focusedRunId should be " + targetId + ", got " + state.focusedRunId);
+  assert(document.activeElement && document.activeElement.dataset.runId === targetId,
+    "document.activeElement should be " + targetId);
+  assert(card.focusCalls.length > 0 && card.scrollIntoViewCalls.length > 0,
+    "navigation should focus and scrollIntoView " + targetId);
+  const scrollOpts = card.scrollIntoViewCalls[card.scrollIntoViewCalls.length - 1];
+  assert(scrollOpts && scrollOpts.block === "nearest" && scrollOpts.inline === "nearest",
+    "scrollIntoView should use nearest block/inline for " + targetId + ", got " + JSON.stringify(scrollOpts));
+}
+
+state.focusedRunId = "q-a";
+expectMove("right", "r-a1");
+expectMove("down", "r-a2");
+expectMove("down", "r-b1");
+expectMove("up", "r-a2");
+expectMove("right", "s-b");
+expectMove("right", "f-a");
+expectMove("down", "f-b");
+expectMove("left", "s-b");
+expectMove("left", "r-a1");
+expectMove("left", "q-a");
+`
+			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("lanes keyboard navigation check failed: %v\n%s", err, string(out))
+			}
+		})
+
 		t.Run("findLatestNeedsUserEvent ignores answered wait events and resolves run_recovered", func(t *testing.T) {
 			fnSource, err := extractJSFunction(body, "findLatestNeedsUserEvent")
 			if err != nil {
@@ -2983,6 +3413,7 @@ const deleteModalCloseBtn = makeFocusable("BUTTON", { id: "delete-modal-close-bt
 const drawerDeleteBtn = makeFocusable("BUTTON", { id: "drawer-delete-btn", hidden: false, disabled: false });
 
 let cardNodesByCol = {};
+let cardsByCol = {};
 let allCardNodes = [];
 
 const boardEl = {
@@ -2991,22 +3422,24 @@ const boardEl = {
   set innerHTML(html) {
     this._html = html;
     cardNodesByCol = {};
+    cardsByCol = {};
     allCardNodes = [];
-    // Parse rendered columns and cards so querySelectorAll works against renderBoardView output
-    const colRegex = /<div class="col-body" data-col="([^"]+)">([\s\S]*?)<\/div>\s*<\/section>/g;
-    let colMatch;
-    while ((colMatch = colRegex.exec(html)) !== null) {
-      const colKey = colMatch[1];
-      const colInner = colMatch[2];
-      const cards = [];
-      const cardRegex = /<article class="kcard[^"]*" data-run-id="([^"]+)"[^>]*>/g;
-      let cardMatch;
-      while ((cardMatch = cardRegex.exec(colInner)) !== null) {
-        const runId = cardMatch[1];
-        const cardEl = makeFocusable("ARTICLE", { dataset: { runId } });
-        cards.push(cardEl);
+    // Parse rendered columns/lane cells and cards so querySelectorAll works against renderBoardView output
+    const scanRegex = /<div class="(?:col-body|lane-cell)" data-col="([^"]+)"|<article class="kcard[^"]*" data-run-id="([^"]+)"/g;
+    let currentCol = null;
+    let match;
+    while ((match = scanRegex.exec(html)) !== null) {
+      if (match[1]) {
+        currentCol = match[1];
+        if (!cardsByCol[currentCol]) cardsByCol[currentCol] = [];
+      } else {
+        const cardEl = makeFocusable("ARTICLE", { dataset: { runId: match[2] } });
         allCardNodes.push(cardEl);
+        if (currentCol) cardsByCol[currentCol].push(cardEl);
       }
+    }
+    for (const colKey of Object.keys(cardsByCol)) {
+      const cards = cardsByCol[colKey];
       cardNodesByCol[colKey] = {
         dataset: { col: colKey },
         scrollTop: 0,
@@ -3022,6 +3455,10 @@ const boardEl = {
     }
   },
   querySelectorAll(sel) {
+    const colMatch = /^\[data-col="([^"]+)"\] \.kcard\[data-run-id\]$/.exec(sel);
+    if (colMatch) {
+      return cardsByCol[colMatch[1]] || [];
+    }
     if (sel === ".col-body[data-col]") {
       return Object.values(cardNodesByCol);
     }
@@ -4733,6 +5170,7 @@ const boardEl = {
         querySelectorAll(s) { return s === ".kcard[data-run-id]" ? [cardEl] : []; }
       }];
     }
+    if (/^\[data-col="[^"]+"\] \.kcard\[data-run-id\]$/.test(sel)) return [cardEl];
     if (sel === ".kcard[data-run-id]") return [cardEl];
     return [];
   }
