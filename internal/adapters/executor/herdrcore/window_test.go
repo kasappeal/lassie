@@ -25,9 +25,6 @@ type fakeWindowClient struct {
 	renameSpaceErr error
 	closeSpaceErr  error
 
-	createTabID  string
-	createTabErr error
-
 	renameTabErr error
 	closeTabErr  error
 
@@ -57,11 +54,6 @@ func (w *fakeWindowClient) RenameSpace(_ context.Context, spaceID, name string) 
 func (w *fakeWindowClient) CloseSpace(_ context.Context, spaceID string) error {
 	w.record("CloseSpace", spaceID)
 	return w.closeSpaceErr
-}
-
-func (w *fakeWindowClient) CreateTab(_ context.Context, spaceID, name string) (string, error) {
-	w.record("CreateTab", spaceID, name)
-	return w.createTabID, w.createTabErr
 }
 
 func (w *fakeWindowClient) RenameTab(_ context.Context, tabID, name string) error {
@@ -113,11 +105,11 @@ func closeTabsProjects() domain.Config {
 	return cfg
 }
 
-func TestWindowCoordinatorPreferredPath(t *testing.T) {
+func TestWindowCoordinatorLaunch(t *testing.T) {
 	ctx := context.Background()
 	store := newStore(t)
 	run := newCoordinatorRun(t, store)
-	wc := &fakeWindowClient{createSpaceID: "space-1", createTabID: "tab-1"}
+	wc := &fakeWindowClient{createSpaceID: "space-1", resolveTabID: "tab-9"}
 	runner := &fakeRunner{responses: []response{
 		runResponse("lassie-run1"),
 		terminalResponse("lassie-run1", true),
@@ -129,8 +121,8 @@ func TestWindowCoordinatorPreferredPath(t *testing.T) {
 			if stored.Metadata["workspace_id"] != "space-1" {
 				t.Errorf("workspace_id at first hc run = %q, want space-1 persisted before launch", stored.Metadata["workspace_id"])
 			}
-			if got := wc.methods(); !reflect.DeepEqual(got, []string{"CreateSpace", "CreateTab"}) {
-				t.Errorf("window calls before launch = %v, want CreateSpace then CreateTab", got)
+			if got := wc.methods(); !reflect.DeepEqual(got, []string{"CreateSpace"}) {
+				t.Errorf("window calls before launch = %v, want only CreateSpace (no pre-created tab)", got)
 			}
 		}
 		if index == 2 {
@@ -145,57 +137,24 @@ func TestWindowCoordinatorPreferredPath(t *testing.T) {
 	if got := wc.calls[0].args; !reflect.DeepEqual(got, []string{"🐶 fix the count of changes", "/project"}) {
 		t.Errorf("CreateSpace args = %v, want dog title and run dir", got)
 	}
-	if got := wc.calls[1].args; !reflect.DeepEqual(got, []string{"space-1", "coordinator"}) {
-		t.Errorf("CreateTab args = %v, want space id and coordinator", got)
+	// Space label only: a herdr.tab label would put the agent beside the
+	// shell pane of a pre-created tab.
+	if got := labelValues(runner.calls[0].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1"}) {
+		t.Errorf("spawn labels = %v, want run and space only", got)
 	}
-	if got := labelValues(runner.calls[0].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1", "herdr.tab=tab-1"}) {
-		t.Errorf("spawn labels = %v, want run, space, tab", got)
+	want := []string{"CreateSpace", "ResolveTab", "RenameTab"}
+	if got := wc.methods(); !reflect.DeepEqual(got, want) {
+		t.Errorf("window methods = %v, want %v", got, want)
 	}
-	if got := wc.methods(); containsString(got, "ResolveTab") || containsString(got, "RenameTab") {
-		t.Errorf("window methods = %v, want no fallback resolve/rename when tab.new succeeds", got)
+	if got := wc.calls[1].args; !reflect.DeepEqual(got, []string{"space-1", "lassie-run1"}) {
+		t.Errorf("ResolveTab args = %v, want space and terminal name", got)
+	}
+	if got := wc.calls[2].args; !reflect.DeepEqual(got, []string{"tab-9", "coordinator"}) {
+		t.Errorf("RenameTab args = %v, want tab id and coordinator", got)
 	}
 	stored := mustRun(t, store, "run-1")
 	if stored.Metadata["workspace_id"] != "space-1" || stored.Metadata["executor"] != "herdr-core" || stored.Metadata["agent_name"] != "lassie-run1" {
 		t.Errorf("stored metadata = %v, want workspace, executor, agent_name", stored.Metadata)
-	}
-}
-
-func TestWindowCoordinatorFallback(t *testing.T) {
-	ctx := context.Background()
-	store := newStore(t)
-	run := newCoordinatorRun(t, store)
-	wc := &fakeWindowClient{
-		createSpaceID: "space-1",
-		createTabErr:  errors.New("tab.new rejected"),
-		resolveTabID:  "tab-9",
-	}
-	runner := &fakeRunner{responses: []response{
-		runResponse("lassie-run1"),
-		terminalResponse("lassie-run1", true),
-		sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
-	}}
-	runner.onCall = func(index int, _ []string) {
-		if index == 2 {
-			settleRunForTest(t, store, run, domain.RunSucceeded, "did it")
-		}
-	}
-	executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie").WithWindowClient(wc)
-	if _, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project"); err != nil {
-		t.Fatalf("Execute() unexpected error: %v", err)
-	}
-
-	if got := labelValues(runner.calls[0].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1"}) {
-		t.Errorf("spawn labels = %v, want space only in fallback", got)
-	}
-	want := []string{"CreateSpace", "CreateTab", "ResolveTab", "RenameTab"}
-	if got := wc.methods(); !reflect.DeepEqual(got, want) {
-		t.Errorf("window methods = %v, want %v", got, want)
-	}
-	if got := wc.calls[2].args; !reflect.DeepEqual(got, []string{"space-1", "lassie-run1"}) {
-		t.Errorf("ResolveTab args = %v, want space and terminal name", got)
-	}
-	if got := wc.calls[3].args; !reflect.DeepEqual(got, []string{"tab-9", "coordinator"}) {
-		t.Errorf("RenameTab args = %v, want tab id and coordinator", got)
 	}
 }
 
@@ -258,12 +217,11 @@ func TestWindowHeadlessDegradation(t *testing.T) {
 		}
 	})
 
-	t.Run("tab creation and resolution failures leave only the space label", func(t *testing.T) {
+	t.Run("tab resolution failure leaves only the space label", func(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		wc := &fakeWindowClient{
 			createSpaceID: "space-1",
-			createTabErr:  errors.New("tab.new failed"),
 			resolveTabErr: errors.New("ls failed"),
 		}
 		runner := &fakeRunner{responses: []response{
@@ -296,7 +254,6 @@ func TestWindowHeadlessDegradation(t *testing.T) {
 		run := newCoordinatorRun(t, store)
 		wc := &fakeWindowClient{
 			createSpaceID: "space-1",
-			createTabErr:  errors.New("tab.new failed"),
 			resolveTabID:  "tab-9",
 			renameTabErr:  errors.New("tab.rename failed"),
 		}
@@ -331,7 +288,7 @@ func TestWindowReusedAndReplacementSessions(t *testing.T) {
 		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "save", TaskRunID: run.ID, Type: "noop"}); err != nil {
 			t.Fatalf("save run: %v", err)
 		}
-		wc := &fakeWindowClient{createSpaceID: "space-new", createTabID: "tab-new"}
+		wc := &fakeWindowClient{createSpaceID: "space-new", resolveTabID: "tab-new"}
 		runner := &fakeRunner{responses: []response{
 			sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
 		}}
@@ -349,10 +306,10 @@ func TestWindowReusedAndReplacementSessions(t *testing.T) {
 		}
 	})
 
-	t.Run("replacement reuses the space and creates only a new tab", func(t *testing.T) {
+	t.Run("replacement reuses the space and names only a new tab", func(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
-		wc := &fakeWindowClient{createSpaceID: "space-1", createTabID: "tab-1"}
+		wc := &fakeWindowClient{createSpaceID: "space-1", resolveTabID: "tab-1"}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1"),
 			terminalResponse("lassie-run1", true),
@@ -373,12 +330,12 @@ func TestWindowReusedAndReplacementSessions(t *testing.T) {
 		if got := len(wc.callsOf("CreateSpace")); got != 1 {
 			t.Errorf("CreateSpace calls = %d, want 1 per run", got)
 		}
-		if got := len(wc.callsOf("CreateTab")); got != 2 {
-			t.Errorf("CreateTab calls = %d, want coordinator + replacement", got)
+		if got := len(wc.callsOf("RenameTab")); got != 2 {
+			t.Errorf("RenameTab calls = %d, want coordinator + replacement", got)
 		}
 		for _, index := range []int{0, 3} {
-			if got := labelValues(runner.calls[index].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1", "herdr.tab=tab-1"}) {
-				t.Errorf("spawn %d labels = %v, want run, space, tab", index, got)
+			if got := labelValues(runner.calls[index].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1"}) {
+				t.Errorf("spawn %d labels = %v, want run and space only", index, got)
 			}
 		}
 	})
@@ -399,10 +356,10 @@ func TestWindowStartStepAgent(t *testing.T) {
 		return run
 	}
 
-	t.Run("preferred path labels the launch and returns the tab id", func(t *testing.T) {
+	t.Run("labels the launch with the space and names the resolved tab", func(t *testing.T) {
 		store := newStore(t)
 		run := stepRun(t, "space-1")
-		wc := &fakeWindowClient{createTabID: "tab-3"}
+		wc := &fakeWindowClient{resolveTabID: "tab-4"}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1-implement"),
 			terminalResponse("lassie-run1-implement", true),
@@ -412,37 +369,13 @@ func TestWindowStartStepAgent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
 		}
-		if session.AgentName != "lassie-run1-implement" || session.PaneID != "tab-3" || session.WorkspaceID != "" {
-			t.Errorf("session = %+v, want tab id as PaneID and empty workspace", session)
-		}
-		if got := labelValues(runner.calls[0].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1", "herdr.tab=tab-3"}) {
-			t.Errorf("spawn labels = %v, want run, space, tab", got)
-		}
-		if got := wc.calls[0].args; !reflect.DeepEqual(got, []string{"space-1", "implement"}) {
-			t.Errorf("CreateTab args = %v, want space and step id", got)
-		}
-	})
-
-	t.Run("fallback resolves and renames the step tab", func(t *testing.T) {
-		store := newStore(t)
-		run := stepRun(t, "space-1")
-		wc := &fakeWindowClient{createTabErr: errors.New("tab.new failed"), resolveTabID: "tab-4"}
-		runner := &fakeRunner{responses: []response{
-			runResponse("lassie-run1-implement"),
-			terminalResponse("lassie-run1-implement", true),
-		}}
-		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie").WithWindowClient(wc)
-		session, err := executor.StartStepAgent(ctx, run, "implement")
-		if err != nil {
-			t.Fatalf("StartStepAgent() unexpected error: %v", err)
-		}
-		if session.PaneID != "tab-4" {
-			t.Errorf("PaneID = %q, want resolved tab id", session.PaneID)
+		if session.AgentName != "lassie-run1-implement" || session.PaneID != "tab-4" || session.WorkspaceID != "" {
+			t.Errorf("session = %+v, want resolved tab id as PaneID and empty workspace", session)
 		}
 		if got := labelValues(runner.calls[0].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1"}) {
 			t.Errorf("spawn labels = %v, want run and space only", got)
 		}
-		if got := wc.calls[2].args; !reflect.DeepEqual(got, []string{"tab-4", "implement"}) {
+		if got := wc.calls[1].args; !reflect.DeepEqual(got, []string{"tab-4", "implement"}) {
 			t.Errorf("RenameTab args = %v, want tab id and implement", got)
 		}
 	})
@@ -450,7 +383,7 @@ func TestWindowStartStepAgent(t *testing.T) {
 	t.Run("unresolved tab yields an empty PaneID", func(t *testing.T) {
 		store := newStore(t)
 		run := stepRun(t, "space-1")
-		wc := &fakeWindowClient{createTabErr: errors.New("tab.new failed"), resolveTabErr: errors.New("ls failed")}
+		wc := &fakeWindowClient{resolveTabErr: errors.New("ls failed")}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1-implement"),
 			terminalResponse("lassie-run1-implement", true),
@@ -468,7 +401,7 @@ func TestWindowStartStepAgent(t *testing.T) {
 	t.Run("no space runs headless without window calls or labels", func(t *testing.T) {
 		store := newStore(t)
 		run := stepRun(t, "")
-		wc := &fakeWindowClient{createSpaceID: "space-1", createTabID: "tab-3"}
+		wc := &fakeWindowClient{createSpaceID: "space-1", resolveTabID: "tab-3"}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1-implement"),
 			terminalResponse("lassie-run1-implement", true),
@@ -494,11 +427,11 @@ func TestWindowRunStepCommand(t *testing.T) {
 	ctx := context.Background()
 	definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "true"}
 
-	t.Run("exit 0 with close_tabs closes the labeled tab", func(t *testing.T) {
+	t.Run("exit 0 with close_tabs closes the resolved tab", func(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Metadata["workspace_id"] = "space-1"
-		wc := &fakeWindowClient{createTabID: "tab-cmd"}
+		wc := &fakeWindowClient{resolveTabID: "tab-cmd"}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1-check"),
 			waitExit(0),
@@ -512,15 +445,18 @@ func TestWindowRunStepCommand(t *testing.T) {
 		if exitCode != 0 || summary != "ok" {
 			t.Errorf("RunStepCommand() = (%d, %q), want (0, ok)", exitCode, summary)
 		}
-		if got := labelValues(runner.calls[0].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1", "herdr.tab=tab-cmd"}) {
-			t.Errorf("run labels = %v, want run, space, tab", got)
+		if got := labelValues(runner.calls[0].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1"}) {
+			t.Errorf("run labels = %v, want run and space only", got)
 		}
-		if got := wc.calls[0].args; !reflect.DeepEqual(got, []string{"space-1", "check"}) {
-			t.Errorf("CreateTab args = %v, want space and step id", got)
+		want := []string{"ResolveTab", "RenameTab", "CloseTab"}
+		if got := wc.methods(); !reflect.DeepEqual(got, want) {
+			t.Errorf("window methods = %v, want %v", got, want)
 		}
-		closeCalls := wc.callsOf("CloseTab")
-		if len(closeCalls) != 1 || !reflect.DeepEqual(closeCalls[0].args, []string{"tab-cmd"}) {
-			t.Errorf("CloseTab calls = %+v, want tab-cmd closed", closeCalls)
+		if got := wc.calls[1].args; !reflect.DeepEqual(got, []string{"tab-cmd", "check"}) {
+			t.Errorf("RenameTab args = %v, want tab id and step id", got)
+		}
+		if got := wc.calls[2].args; !reflect.DeepEqual(got, []string{"tab-cmd"}) {
+			t.Errorf("CloseTab args = %v, want resolved tab id", got)
 		}
 	})
 
@@ -528,7 +464,7 @@ func TestWindowRunStepCommand(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Metadata["workspace_id"] = "space-1"
-		wc := &fakeWindowClient{createTabID: "tab-cmd"}
+		wc := &fakeWindowClient{resolveTabID: "tab-cmd"}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1-check"),
 			waitExit(2),
@@ -551,7 +487,7 @@ func TestWindowRunStepCommand(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Metadata["workspace_id"] = "space-1"
-		wc := &fakeWindowClient{createTabID: "tab-cmd"}
+		wc := &fakeWindowClient{resolveTabID: "tab-cmd"}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1-check"),
 			waitExit(0),
@@ -566,31 +502,6 @@ func TestWindowRunStepCommand(t *testing.T) {
 		}
 	})
 
-	t.Run("fallback resolves the tab before closing it", func(t *testing.T) {
-		store := newStore(t)
-		run := newCoordinatorRun(t, store)
-		run.Metadata["workspace_id"] = "space-1"
-		wc := &fakeWindowClient{createTabErr: errors.New("tab.new failed"), resolveTabID: "tab-cmd"}
-		runner := &fakeRunner{responses: []response{
-			runResponse("lassie-run1-check"),
-			waitExit(0),
-			{output: "ok"},
-		}}
-		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), closeTabsProjects(), nil, "", "sock", "lassie").WithWindowClient(wc)
-		if _, _, err := executor.RunStepCommand(ctx, run, definition); err != nil {
-			t.Fatalf("RunStepCommand() unexpected error: %v", err)
-		}
-		if got := labelValues(runner.calls[0].args); !reflect.DeepEqual(got, []string{"lassie-run=run-1", "herdr.space=space-1"}) {
-			t.Errorf("run labels = %v, want run and space only", got)
-		}
-		want := []string{"CreateTab", "ResolveTab", "RenameTab", "CloseTab"}
-		if got := wc.methods(); !reflect.DeepEqual(got, want) {
-			t.Errorf("window methods = %v, want %v", got, want)
-		}
-		if got := wc.calls[3].args; !reflect.DeepEqual(got, []string{"tab-cmd"}) {
-			t.Errorf("CloseTab args = %v, want resolved tab id", got)
-		}
-	})
 }
 
 func TestWindowPorts(t *testing.T) {

@@ -179,11 +179,10 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	if project, ok := e.configForRun(run.ID).Projects[run.Project]; ok && project.StepScript != "" {
 		argv = []string{project.StepScript, "/bin/bash", "-c", rendered}
 	}
-	spaceID, tabID := e.prepareWindowTab(ctx, run, definition.ID, agentName)
-	if _, err := e.client.RunTerminal(ctx, agentName, runDir, run.ID, argv, e.windowLabels(run, tabID)...); err != nil {
+	if _, err := e.client.RunTerminal(ctx, agentName, runDir, run.ID, argv, e.windowLabels(run)...); err != nil {
 		return 0, "", fmt.Errorf("run command for step %q: %w", definition.ID, err)
 	}
-	tabID = e.finishWindowTab(ctx, spaceID, tabID, agentName, definition.ID)
+	tabID := e.nameWindowTab(ctx, run, agentName, definition.ID)
 
 	timeoutErr := fmt.Errorf("command step %q timed out after %s", definition.ID, commandTimeout)
 	budgetCtx, cancel := context.WithTimeout(ctx, commandTimeout)
@@ -576,11 +575,10 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 			return sessionInfo{}, err
 		}
 	}
-	spaceID, tabID := e.prepareWindowTab(ctx, run, "coordinator", agentName)
-	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs, tabID); err != nil {
+	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
-	e.finishWindowTab(ctx, spaceID, tabID, agentName, "coordinator")
+	e.nameWindowTab(ctx, run, agentName, "coordinator")
 
 	if !preSaved {
 		run.Metadata["executor"] = "herdr-core"
@@ -626,11 +624,10 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	spaceID, tabID := e.prepareWindowTab(ctx, run, "coordinator", agentName)
-	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs, tabID); err != nil {
+	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
-	e.finishWindowTab(ctx, spaceID, tabID, agentName, "coordinator")
+	e.nameWindowTab(ctx, run, agentName, "coordinator")
 
 	run.Metadata["executor"] = "herdr-core"
 	run.Metadata["agent_name"] = agentName
@@ -708,11 +705,10 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 
 	runDir := e.stepRunDir(run)
 	agentName := stepAgentName(run.ID, stepID, stepAttemptsFor(run, stepID))
-	spaceID, tabID := e.prepareWindowTab(ctx, run, stepID, agentName)
-	if err := e.startAgentTerminal(ctx, run, runDir, "worker", stepID, agentName, launchArgs, tabID); err != nil {
+	if err := e.startAgentTerminal(ctx, run, runDir, "worker", stepID, agentName, launchArgs); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
-	tabID = e.finishWindowTab(ctx, spaceID, tabID, agentName, stepID)
+	tabID := e.nameWindowTab(ctx, run, agentName, stepID)
 	paneID := agentName
 	if e.window != nil {
 		paneID = tabID
@@ -800,12 +796,12 @@ func piProgram() string {
 // startAgentTerminal spawns an agent terminal either directly (env prefix +
 // pi) or through the project's step script (plain shell then one env-prefixed
 // line), then waits for pi to report readiness.
-func (e Executor) startAgentTerminal(ctx context.Context, run domain.TaskRun, runDir, role, stepID, name string, launchArgs []string, tabID string) error {
+func (e Executor) startAgentTerminal(ctx context.Context, run domain.TaskRun, runDir, role, stepID, name string, launchArgs []string) error {
 	script := ""
 	if project, ok := e.configForRun(run.ID).Projects[run.Project]; ok {
 		script = project.StepScript
 	}
-	labels := e.windowLabels(run, tabID)
+	labels := e.windowLabels(run)
 
 	if script == "" {
 		argv := append([]string{"/usr/bin/env"}, directEnvArgs(e.agentEnv(run, runDir, role, stepID, ""))...)

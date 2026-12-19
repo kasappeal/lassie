@@ -16,14 +16,13 @@ type WindowClient interface {
 	CreateSpace(ctx context.Context, name, folder string) (spaceID string, err error)
 	RenameSpace(ctx context.Context, spaceID, name string) error
 	CloseSpace(ctx context.Context, spaceID string) error
-	CreateTab(ctx context.Context, spaceID, name string) (tabID string, err error)
 	RenameTab(ctx context.Context, tabID, name string) error
 	CloseTab(ctx context.Context, tabID string) error
 	ResolveTab(ctx context.Context, spaceID, terminalName string) (tabID string, err error)
 }
 
 const (
-	// tabResolveAttempts bounds the ls-based fallback retry after launch.
+	// tabResolveAttempts bounds the ls-based tab resolution retry after launch.
 	tabResolveAttempts = 3
 	// tabResolveDelay is the pause between fallback resolution attempts.
 	tabResolveDelay = 25 * time.Millisecond
@@ -52,9 +51,10 @@ func (e Executor) ensureSpace(ctx context.Context, run *domain.TaskRun, folder s
 	return spaceID
 }
 
-// windowLabels returns the Herdr Desktop labels for a terminal launch: the run
-// space, plus the tab only when it was known before the launch.
-func (e Executor) windowLabels(run domain.TaskRun, tabID string) []string {
+// windowLabels returns the Herdr Desktop label for a terminal launch: the run
+// space only. Herdr Desktop then opens a tab holding just that terminal; a
+// pre-created tab would carry an extra shell pane beside it.
+func (e Executor) windowLabels(run domain.TaskRun) []string {
 	if e.window == nil {
 		return nil
 	}
@@ -62,42 +62,19 @@ func (e Executor) windowLabels(run domain.TaskRun, tabID string) []string {
 	if spaceID == "" {
 		return nil
 	}
-	labels := []string{"herdr.space=" + spaceID}
-	if tabID != "" {
-		labels = append(labels, "herdr.tab="+tabID)
-	}
-	return labels
+	return []string{"herdr.space=" + spaceID}
 }
 
-// prepareWindowTab tries the preferred pre-created named tab path. It returns
-// the run's space id and the created tab id, or an empty tab id when the
-// caller must fall back to resolving the launched tab from ls.
-func (e Executor) prepareWindowTab(ctx context.Context, run domain.TaskRun, name, terminalName string) (spaceID, tabID string) {
+// nameWindowTab runs after a launch: it resolves the tab Herdr Desktop opened
+// for the terminal, with a small bounded retry, and renames it. It returns the
+// resolved tab id, or "" when the run is headless or resolution fails.
+func (e Executor) nameWindowTab(ctx context.Context, run domain.TaskRun, terminalName, name string) string {
 	if e.window == nil {
-		return "", ""
+		return ""
 	}
-	spaceID = run.Metadata["workspace_id"]
+	spaceID := run.Metadata["workspace_id"]
 	if spaceID == "" {
-		return "", ""
-	}
-	created, err := e.window.CreateTab(ctx, spaceID, name)
-	if err != nil {
-		log.Printf("herdr-app: create %s tab for %s: %v (falling back to ls resolution)", name, terminalName, err)
-		return spaceID, ""
-	}
-	if created == "" {
-		log.Printf("herdr-app: create %s tab for %s returned no id (falling back to ls resolution)", name, terminalName)
-		return spaceID, ""
-	}
-	return spaceID, created
-}
-
-// finishWindowTab completes the fallback path after a launch: resolve the
-// app-created tab by terminal name with a small bounded retry, then rename it.
-// It returns the resolved tab id, or "" when resolution fails.
-func (e Executor) finishWindowTab(ctx context.Context, spaceID, tabID, terminalName, name string) string {
-	if spaceID == "" || tabID != "" {
-		return tabID
+		return ""
 	}
 	return e.resolveAndRenameTab(ctx, spaceID, terminalName, name)
 }

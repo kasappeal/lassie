@@ -72,19 +72,6 @@ func (c Client) CloseSpace(ctx context.Context, spaceID string) error {
 	return nil
 }
 
-// CreateTab creates a named tab in a space and returns its id.
-func (c Client) CreateTab(ctx context.Context, spaceID, name string) (string, error) {
-	output, err := c.runnerOrDefault().Output(ctx, "do", "tab.new", "--space", spaceID, "--name", name)
-	if err != nil {
-		return "", fmt.Errorf("create tab %q in space %q: %w", name, spaceID, err)
-	}
-	tabID, err := parseCreateTabResponse(output)
-	if err != nil {
-		return "", fmt.Errorf("parse tab.new response: %w", err)
-	}
-	return tabID, nil
-}
-
 // RenameTab changes a tab's display name by id.
 func (c Client) RenameTab(ctx context.Context, tabID, name string) error {
 	if _, err := c.runnerOrDefault().Output(ctx, "do", "tab.rename", "--id", tabID, "--name", name); err != nil {
@@ -177,23 +164,6 @@ func parseCreateSpaceResponse(output string) (spaceID, autoShellTabID string, er
 		autoShellTabID = ""
 	}
 	return spaceID, autoShellTabID, nil
-}
-
-func parseCreateTabResponse(output string) (string, error) {
-	object, err := decodeObject(output)
-	if err != nil {
-		return "", err
-	}
-	tabID := firstID(object, "tab_id", "tabId", "tab", "id")
-	if tabID == "" {
-		if pane, ok := object["root_pane"].(map[string]any); ok {
-			tabID = firstID(pane, "tab_id", "tabId", "id")
-		}
-	}
-	if tabID == "" {
-		return "", errors.New("response has no tab id")
-	}
-	return tabID, nil
 }
 
 func parseLS(output, spaceID, terminalName string) (string, error) {

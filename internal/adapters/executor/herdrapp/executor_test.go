@@ -116,7 +116,8 @@ func TestExecutorWindowSuccess(t *testing.T) {
 	run := newRun(t, store)
 	appRunner := &fakeRunner{responses: []response{
 		{output: `{"space_id":"space-1"}`},
-		{output: `{"tab_id":"tab-1"}`},
+		{output: `{"spaces":[{"id":"space-1","tabs":[{"id":"adopt:tb:t1","terminals":[{"terminal":"t1","name":"lassie-run1"}]}]}]}`},
+		{output: `{}`},
 	}}
 	hcRunner := &fakeHCRunner{responses: []hcResponse{
 		{output: `{"address":"t1","name":"lassie-run1","state":"live","status":null}`},
@@ -133,14 +134,23 @@ func TestExecutorWindowSuccess(t *testing.T) {
 	if _, err := executor.Execute(ctx, run, "/project"); err != nil {
 		t.Fatalf("Execute() unexpected error: %v", err)
 	}
-	if got := appRunner.argStrings(); len(got) != 2 || got[0] != "do space.new --name 🐶 fix the count of changes --folder /project --focus false" || got[1] != "do tab.new --space space-1 --name coordinator" {
-		t.Errorf("herdr-app calls = %v", got)
+	wantCalls := []string{
+		"do space.new --name 🐶 fix the count of changes --folder /project --focus false",
+		"ls",
+		"do tab.rename --id adopt:tb:t1 --name coordinator",
+	}
+	if got := appRunner.argStrings(); strings.Join(got, "\n") != strings.Join(wantCalls, "\n") {
+		t.Errorf("herdr-app calls = %v, want %v", got, wantCalls)
 	}
 	spawn := strings.Join(hcRunner.calls[0].args, " ")
-	for _, want := range []string{"--label lassie-run=run-1", "--label herdr.space=space-1", "--label herdr.tab=tab-1"} {
+	for _, want := range []string{"--label lassie-run=run-1", "--label herdr.space=space-1"} {
 		if !strings.Contains(spawn, want) {
 			t.Errorf("spawn args missing %q: %s", want, spawn)
 		}
+	}
+	// A herdr.tab label would put the agent beside a tab.new shell pane.
+	if strings.Contains(spawn, "herdr.tab") {
+		t.Errorf("spawn args carry a herdr.tab label: %s", spawn)
 	}
 	stored, err := store.GetTaskRun(ctx, run.ID)
 	if err != nil {

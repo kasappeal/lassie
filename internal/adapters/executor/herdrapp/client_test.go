@@ -128,43 +128,6 @@ func TestCreateSpace(t *testing.T) {
 	})
 }
 
-func TestCreateTab(t *testing.T) {
-	ctx := context.Background()
-	cases := []struct {
-		name   string
-		output string
-		want   string
-	}{
-		{"flat id", `{"tab_id":"tab-1"}`, "tab-1"},
-		{"nested tab", `{"tab":{"id":"tab-1"}}`, "tab-1"},
-		{"plain id", `{"id":"tab-1"}`, "tab-1"},
-		{"envelope", `{"result":{"tab_id":"tab-1"}}`, "tab-1"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			runner := &fakeRunner{responses: []response{{output: tc.output}}}
-			tabID, err := herdrapp.NewClient(runner).CreateTab(ctx, "space-1", "coordinator")
-			if err != nil {
-				t.Fatalf("CreateTab() unexpected error: %v", err)
-			}
-			if tabID != tc.want {
-				t.Errorf("tabID = %q, want %q", tabID, tc.want)
-			}
-			wantArgs := "do tab.new --space space-1 --name coordinator"
-			if got := runner.argStrings()[0]; got != wantArgs {
-				t.Errorf("args = %q, want %q", got, wantArgs)
-			}
-		})
-	}
-
-	t.Run("missing tab id is an error", func(t *testing.T) {
-		runner := &fakeRunner{responses: []response{{output: `{"pane":"p1","terminal":"t1"}`}}}
-		if _, err := herdrapp.NewClient(runner).CreateTab(ctx, "space-1", "coordinator"); err == nil {
-			t.Fatal("CreateTab() error = nil, want missing id error")
-		}
-	})
-}
-
 func TestRenameAndCloseArgs(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{responses: []response{{output: `{}`}, {output: `{}`}, {output: `{}`}, {output: `{}`}}}
