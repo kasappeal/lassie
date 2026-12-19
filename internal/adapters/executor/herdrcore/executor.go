@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +39,7 @@ type Executor struct {
 	configDir    string
 	socket       string
 	binaryPath   string
+	window       WindowClient
 }
 
 func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string, projects domain.Config, workflows app.WorkflowSource, configDir, socket, binaryPath string) Executor {
@@ -58,6 +60,14 @@ func NewExecutor(client Client, repos app.TaskRunRepository, artifactsDir string
 // reads consult the run's pinned snapshot.
 func (e Executor) WithConfigSource(config *app.ConfigSource) Executor {
 	e.config = config
+	return e
+}
+
+// WithWindowClient returns a copy of the executor with the optional Herdr
+// Desktop window client wired. A nil client keeps the exact herdr-core
+// behavior.
+func (e Executor) WithWindowClient(window WindowClient) Executor {
+	e.window = window
 	return e
 }
 
@@ -117,6 +127,26 @@ func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
 	}
 }
 
+// runTitle resolves the human-readable title for a run's space: the explicit
+// or coordinator-refined task title first, then the deterministic derivation
+// from the task input, and finally the run ID.
+func runTitle(run domain.TaskRun) string {
+	if title := strings.TrimSpace(run.Task.Title); title != "" {
+		return title
+	}
+	if title := strings.TrimSpace(domain.DeriveTaskTitle(run.Task.Input)); title != "" {
+		return title
+	}
+	return run.ID
+}
+
+// runWorkspaceLabel is the Herdr Desktop space label of one run: the dog and
+// the run's human-readable title. Triage may refine the title; the coordinator
+// service renames the space when it does.
+func runWorkspaceLabel(run domain.TaskRun) string {
+	return "🐶 " + runTitle(run)
+}
+
 // commandTimeout bounds one command step. A hung command must not hold a
 // capacity slot forever; the constant is deliberate until a real need for
 // configuration appears.
@@ -149,9 +179,11 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	if project, ok := e.configForRun(run.ID).Projects[run.Project]; ok && project.StepScript != "" {
 		argv = []string{project.StepScript, "/bin/bash", "-c", rendered}
 	}
-	if _, err := e.client.RunTerminal(ctx, agentName, runDir, run.ID, argv); err != nil {
+	spaceID, tabID := e.prepareWindowTab(ctx, run, definition.ID, agentName)
+	if _, err := e.client.RunTerminal(ctx, agentName, runDir, run.ID, argv, e.windowLabels(run, tabID)...); err != nil {
 		return 0, "", fmt.Errorf("run command for step %q: %w", definition.ID, err)
 	}
+	tabID = e.finishWindowTab(ctx, spaceID, tabID, agentName, definition.ID)
 
 	timeoutErr := fmt.Errorf("command step %q timed out after %s", definition.ID, commandTimeout)
 	budgetCtx, cancel := context.WithTimeout(ctx, commandTimeout)
@@ -190,6 +222,11 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	summary := CommandSummary(output, exitCode)
 	if summary == "" {
 		summary = fmt.Sprintf("command exited %d with no output", exitCode)
+	}
+	if exitCode == 0 && tabID != "" && e.configForRun(run.ID).CloseTabsFor(run.Project) {
+		if err := e.window.CloseTab(ctx, tabID); err != nil {
+			log.Printf("herdr-app: close command step tab %s: %v", tabID, err)
+		}
 	}
 	return exitCode, summary, nil
 }
@@ -528,12 +565,34 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs); err != nil {
+	// Persist the space id before any terminal launches so a crash between
+	// space creation and launch still leaves the run owning its space.
+	spaceID := e.ensureSpace(ctx, &run, runDir)
+	preSaved := spaceID != ""
+	if preSaved {
+		run.Metadata["executor"] = "herdr-core"
+		run.Metadata["agent_name"] = agentName
+		if err := e.saveExecutionStarted(ctx, run); err != nil {
+			return sessionInfo{}, err
+		}
+	}
+	spaceID, tabID := e.prepareWindowTab(ctx, run, "coordinator", agentName)
+	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs, tabID); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
+	e.finishWindowTab(ctx, spaceID, tabID, agentName, "coordinator")
 
-	run.Metadata["executor"] = "herdr-core"
-	run.Metadata["agent_name"] = agentName
+	if !preSaved {
+		run.Metadata["executor"] = "herdr-core"
+		run.Metadata["agent_name"] = agentName
+		if err := e.saveExecutionStarted(ctx, run); err != nil {
+			return sessionInfo{}, err
+		}
+	}
+	return sessionInfo{agentName: agentName}, nil
+}
+
+func (e Executor) saveExecutionStarted(ctx context.Context, run domain.TaskRun) error {
 	if err := e.repos.SaveTaskRun(ctx, run, domain.Event{
 		ID:        "execution-" + run.ID,
 		TaskRunID: run.ID,
@@ -541,9 +600,9 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 		Data:      []byte(`{}`),
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
-		return sessionInfo{}, fmt.Errorf("persist coordinator session identifiers: %w", err)
+		return fmt.Errorf("persist coordinator session identifiers: %w", err)
 	}
-	return sessionInfo{agentName: agentName}, nil
+	return nil
 }
 
 // replaceCoordinator spawns a fresh coordinator after the previous one died,
@@ -567,9 +626,11 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, de
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs); err != nil {
+	spaceID, tabID := e.prepareWindowTab(ctx, run, "coordinator", agentName)
+	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs, tabID); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
+	e.finishWindowTab(ctx, spaceID, tabID, agentName, "coordinator")
 
 	run.Metadata["executor"] = "herdr-core"
 	run.Metadata["agent_name"] = agentName
@@ -647,10 +708,16 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 
 	runDir := e.stepRunDir(run)
 	agentName := stepAgentName(run.ID, stepID, stepAttemptsFor(run, stepID))
-	if err := e.startAgentTerminal(ctx, run, runDir, "worker", stepID, agentName, launchArgs); err != nil {
+	spaceID, tabID := e.prepareWindowTab(ctx, run, stepID, agentName)
+	if err := e.startAgentTerminal(ctx, run, runDir, "worker", stepID, agentName, launchArgs, tabID); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
-	return app.StepSession{AgentName: agentName, WorkspaceID: "", PaneID: agentName}, nil
+	tabID = e.finishWindowTab(ctx, spaceID, tabID, agentName, stepID)
+	paneID := agentName
+	if e.window != nil {
+		paneID = tabID
+	}
+	return app.StepSession{AgentName: agentName, WorkspaceID: "", PaneID: paneID}, nil
 }
 
 // stepRunDir resolves the directory the step's agent works in: the run's
@@ -733,21 +800,22 @@ func piProgram() string {
 // startAgentTerminal spawns an agent terminal either directly (env prefix +
 // pi) or through the project's step script (plain shell then one env-prefixed
 // line), then waits for pi to report readiness.
-func (e Executor) startAgentTerminal(ctx context.Context, run domain.TaskRun, runDir, role, stepID, name string, launchArgs []string) error {
+func (e Executor) startAgentTerminal(ctx context.Context, run domain.TaskRun, runDir, role, stepID, name string, launchArgs []string, tabID string) error {
 	script := ""
 	if project, ok := e.configForRun(run.ID).Projects[run.Project]; ok {
 		script = project.StepScript
 	}
+	labels := e.windowLabels(run, tabID)
 
 	if script == "" {
 		argv := append([]string{"/usr/bin/env"}, directEnvArgs(e.agentEnv(run, runDir, role, stepID, ""))...)
 		argv = append(argv, piProgram())
 		argv = append(argv, launchArgs...)
-		if _, err := e.client.RunTerminal(ctx, name, runDir, run.ID, argv); err != nil {
+		if _, err := e.client.RunTerminal(ctx, name, runDir, run.ID, argv, labels...); err != nil {
 			return fmt.Errorf("spawn agent terminal %q: %w", name, err)
 		}
 	} else {
-		if _, err := e.client.RunTerminal(ctx, name, runDir, run.ID, nil); err != nil {
+		if _, err := e.client.RunTerminal(ctx, name, runDir, run.ID, nil, labels...); err != nil {
 			return fmt.Errorf("spawn shell terminal %q: %w", name, err)
 		}
 		line := scriptCommandLine(e.agentEnv(run, runDir, role, stepID, script), script, piProgram(), launchArgs)
@@ -819,4 +887,38 @@ func (e Executor) WaitStep(ctx context.Context, run domain.TaskRun, stepID strin
 		}
 		return settleState(result), nil
 	}
+}
+
+// RenameRunWorkspace keeps a run's Herdr Desktop space label in step with the
+// title the coordinator refined during triage. Naming is display-only: the
+// caller may ignore the error, and the run's state never depends on it.
+func (e Executor) RenameRunWorkspace(ctx context.Context, run domain.TaskRun) error {
+	workspaceID := run.Metadata["workspace_id"]
+	if e.window == nil || workspaceID == "" {
+		return nil
+	}
+	return e.window.RenameSpace(ctx, workspaceID, runWorkspaceLabel(run))
+}
+
+// CloseRunWorkspace closes the run's Herdr Desktop space when a settled run
+// is deleted, tolerating runs without a recorded space.
+func (e Executor) CloseRunWorkspace(ctx context.Context, run domain.TaskRun) error {
+	workspaceID := run.Metadata["workspace_id"]
+	if e.window == nil || workspaceID == "" {
+		return nil
+	}
+	return e.window.CloseSpace(ctx, workspaceID)
+}
+
+// CloseStepTab closes the execution tab of a step once it succeeds, when
+// configured for the project's coordinator and a tab id was persisted.
+func (e Executor) CloseStepTab(ctx context.Context, run domain.TaskRun, stepID string) error {
+	if e.window == nil || !e.configForRun(run.ID).CloseTabsFor(run.Project) {
+		return nil
+	}
+	tabID := run.Metadata["pane_id."+stepID]
+	if tabID == "" {
+		return nil
+	}
+	return e.window.CloseTab(ctx, tabID)
 }
