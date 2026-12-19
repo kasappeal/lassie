@@ -31,7 +31,7 @@ Reloads `config.yaml`, coordinator `prompt_file` references, and every workflow 
 
 ## Runs
 
-### `lassie run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] [--json] <task input...>`
+### `lassie run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] [--file <path>...] [--json] <task input...>`
 
 Submits a task and returns immediately once the run is created.
 
@@ -41,6 +41,7 @@ Submits a task and returns immediately once the run is created.
 | `--project <name>` | run against a registered project other than the one containing the working directory (the longest registered path containing the cwd wins by default) |
 | `--title <title>` | override the initial concise task title (when omitted, Lassie derives a title and kebab-case slug deterministically from the task input) |
 | `--source <source>` | attach an opaque [source](glossary.md) to the run (see below) |
+| `--file <path>` | attach a file to the task as an [artifact](glossary.md) (origin `task`); repeat it for several files. The files are uploaded to the service, which keeps a copy, and a missing file fails before anything is submitted |
 | `--json` | print the raw API response |
 
 The task input is all remaining words, joined with spaces. Submission creates the run `queued` with its worktree pinned to the committed HEAD; the scheduler claims it as capacity allows.
@@ -111,9 +112,10 @@ lassie coordinator start-step --step <id> --prompt "<briefing>" [--run <id>]
 lassie coordinator wait-step --step <id> [--step <id>...] [--run <id>]
 lassie coordinator report-step --step <id> --status succeeded|failed --summary "..." [--rewind-to <step-id>] [--run <id>]
 lassie coordinator request-user --question "<what you need>" [--step <id>] [--run <id>]
+lassie coordinator add-artifact --file <path> [--file <path>...] [--step <id>] [--run <id>]
 ```
 
-The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$LASSIE_RUN_ID`, which coordinator sessions carry. Passing `--title` to `select-workflow` updates the run's task title and re-derives its slug, recording both in the `workflow_selected` event, and renames the run's workspace (`herdr`) or Herdr Desktop space (`herdr-app`) to match; `select-workflow` prints the selected workflow's steps with their intents as plain text, marking each step of a parallel group with `(parallel group <id>)`. `wait-step` is a long poll that blocks until the step's agent settles and prints its state, then the end of the worker's screen (its final answer) as plain text; for a command step it blocks until the command has finished and prints `succeeded` or `failed`. With several `--step` flags, `wait-step` returns as soon as the first of those steps settles and prints which one; only `wait-step` accepts more than one `--step`. Reporting `succeeded` with `report-step` closes the step's execution tab under the `herdr` executor and, when the step's tab id was resolved and persisted, under `herdr-app` too, when `close_tabs` is enabled (`herdr-core` leaves finished terminals open; `herdr-app` command steps close their tab on exit code `0`). `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker; inside a parallel group only the report of the group's last open step may rewind, and the target is the group or an earlier step. You normally never type these — but they are the same API, useful for debugging a live run.
+The coordinator session's own vocabulary, one verb per contract operation (see [architecture](architecture.md) for the contract). Every subcommand accepts `--run <run-id>`; it defaults to `$LASSIE_RUN_ID`, which coordinator sessions carry. Passing `--title` to `select-workflow` updates the run's task title and re-derives its slug, recording both in the `workflow_selected` event, and renames the run's workspace (`herdr`) or Herdr Desktop space (`herdr-app`) to match; `select-workflow` prints the selected workflow's steps with their intents as plain text, marking each step of a parallel group with `(parallel group <id>)`. `wait-step` is a long poll that blocks until the step's agent settles and prints its state, then the end of the worker's screen (its final answer) as plain text; for a command step it blocks until the command has finished and prints `succeeded` or `failed`. With several `--step` flags, `wait-step` returns as soon as the first of those steps settles and prints which one; only `wait-step` accepts more than one `--step`. Reporting `succeeded` with `report-step` closes the step's execution tab under the `herdr` executor and, when the step's tab id was resolved and persisted, under `herdr-app` too, when `close_tabs` is enabled (`herdr-core` leaves finished terminals open; `herdr-app` command steps close their tab on exit code `0`). `report-step --status failed --rewind-to <step-id>` rewinds the run to an earlier (or current) step, bounded by that step's `max_attempts` circuit breaker; inside a parallel group only the report of the group's last open step may rewind, and the target is the group or an earlier step. `add-artifact` uploads files as [artifacts](glossary.md) of the step given by `--step` (which must have started) or, without `--step`, of the run, and prints the added artifacts as JSON; it works in any run state. You normally never type these — but they are the same API, useful for debugging a live run.
 
 ## Global flags and conventions
 

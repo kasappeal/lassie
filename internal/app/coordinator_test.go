@@ -579,7 +579,7 @@ func TestCoordinatorStartStep(t *testing.T) {
 func TestCoordinatorReportStep(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("writes the artifact, advances, and settles a single-step run", func(t *testing.T) {
+	t.Run("writes the step result, advances, and settles a single-step run", func(t *testing.T) {
 		dir := t.TempDir()
 		spawner := &fakeSpawner{session: app.StepSession{AgentName: "lassie-run1"}}
 		svc, settled, _ := newCoordinator(t, dir, describedWorkflows, coordinatorConfig([]string{"quick-fix"}), spawner, &fakeMessenger{})
@@ -595,7 +595,7 @@ func TestCoordinatorReportStep(t *testing.T) {
 
 		content, err := os.ReadFile(filepath.Join(dir, "artifacts", "run-1", "result-implement.json"))
 		if err != nil {
-			t.Fatalf("read result artifact: %v", err)
+			t.Fatalf("read step result: %v", err)
 		}
 		var result map[string]string
 		if err := json.Unmarshal(content, &result); err != nil {
@@ -1056,10 +1056,10 @@ func TestCoordinatorCommandSteps(t *testing.T) {
 		}
 		content, err := os.ReadFile(filepath.Join(dir, "artifacts", "run-1", "result-check.json"))
 		if err != nil {
-			t.Fatalf("read artifact: %v", err)
+			t.Fatalf("read step result: %v", err)
 		}
 		if !strings.Contains(string(content), `"status":"succeeded"`) {
-			t.Errorf("artifact = %s, want the recorded outcome", content)
+			t.Errorf("step result = %s, want the recorded outcome", content)
 		}
 	})
 
@@ -1645,8 +1645,8 @@ func TestCoordinatorDelete(t *testing.T) {
 				svc.Worktrees = worktreesDir
 
 				run := storeRunningRun(t, store, status)
-				if err := app.WriteResultArtifact(filepath.Join(dir, "artifacts"), run.ID, "implement", "succeeded", "ok"); err != nil {
-					t.Fatalf("WriteResultArtifact(): %v", err)
+				if err := app.WriteStepResult(filepath.Join(dir, "artifacts"), run.ID, "implement", "succeeded", "ok"); err != nil {
+					t.Fatalf("WriteStepResult(): %v", err)
 				}
 
 				// Resolve by slug ("fix-the-validation-error") to verify flexible lookup in Delete.

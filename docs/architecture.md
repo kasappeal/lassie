@@ -45,6 +45,7 @@ Use cases and **ports** — the interfaces adapters fulfill and the app consumes
 - `RunExecutor` — runs one run to settlement, returning facts (the scheduler owns transitions).
 - `LifecycleHookRunner` — runs a project's `setup_script` before execution and again before an answer or a settled-run message (restoring what it prepared), and `teardown_script` on delete (and when `setup_script` itself fails). Settling or cancelling a run does not run `teardown_script`: the coordinator session outlives settlement and must keep its shell for later messages.
 - `StepAgentSpawner`, `AgentMessenger`, `StepWatcher`, `StepCommandRunner`, `StepTabCloser` — the coordinator contract's executor side: spawn a worker, deliver a message, wait for a worker, run a deterministic command step, and close a step's execution tab once the step succeeds. A `StepWatcher` that also implements the optional `StepOutputReader` hands the worker's last output to `wait-step`; the port names no tool, so an executor other than Herdr implements it its own way (or not at all).
+- `RunArtifacts` — the run's visible [artifacts](glossary.md), read from its ledger events (`run_created` for task artifacts, `artifact_added` for the coordinator's); a step shows only its latest attempt, and the same origin, step, and name replaces the earlier artifact. Files are stored under `artifacts/<run-id>/files/` and never overwritten on disk.
 - `BuildBriefing` — the single builder of run facts, shared by the socket API (when it existed) and the executors that inject facts into prompts.
 
 The **coordinator service** (`internal/app/coordinator.go`) implements the contract verbs: every call is validated against the state machine and recorded as exactly one event. Settlements (succeeded, failed, cancelled) happen here, and an `OnSettled` hook (wired to the scheduler in `cmd`) offers freed capacity back to the queue — one of the reactive triggers (alongside submission and `lassie reload` raising `max_parallel_runs`); nothing polls.
@@ -65,7 +66,7 @@ The herdr-core executor duplicates the launch-flag language, terminal naming, an
 
 **Git adapter** (`adapters/git`) — inspection and worktree creation with the safety rules: never reset or check out an existing worktree; reattach read-only; a deleted worktree stays deleted until a human decides.
 
-**HTTP API and embedded Web UI** (`adapters/httpapi`) — REST handlers and the self-contained single-file browser dashboard (`ui.html`, served at `GET /` with zero external runtime dependencies). Prompts, answers, and messages submitted from the Web UI's live-formatted composers are sent to `/v1/runs`, `/v1/runs/{id}/answer`, and `/v1/runs/{id}/message` as raw Markdown source text; the drawer's message composer serves a `running` run and a `succeeded` or `cancelled` run that still has a coordinator session, while a `failed` run gets a re-run prompt composer that submits its edited prompt to `/v1/runs` as a new run. The drawer's Step Pipeline Graph annotates each step with the time spent on it, derived client-side from the run's event log, and shows the run's total elapsed time as a live counter while the run is not in a final state.
+**HTTP API and embedded Web UI** (`adapters/httpapi`) — REST handlers and the self-contained single-file browser dashboard (`ui.html`, served at `GET /` with zero external runtime dependencies). Prompts, answers, and messages submitted from the Web UI's live-formatted composers are sent to `/v1/runs`, `/v1/runs/{id}/answer`, and `/v1/runs/{id}/message` as raw Markdown source text; the drawer's message composer serves a `running` run and a `succeeded` or `cancelled` run that still has a coordinator session, while a `failed` run gets a re-run prompt composer that submits its edited prompt to `/v1/runs` as a new run, copying its task artifacts. Files dropped or pasted into the new-run modal are submitted with the task as a multipart form, run cards show their artifact count, and the drawer lists the run's artifacts with links to open or download them from `/v1/runs/{id}/artifacts/{artifact}`. The drawer's Step Pipeline Graph annotates each step with the time spent on it, derived client-side from the run's event log, and shows the run's total elapsed time as a live counter while the run is not in a final state.
 
 **SQLite adapter** (`adapters/persistence/sqlite`) — repositories and migrations. Runs, steps, and events live in single transactions: a state change and its event commit together or not at all. Every event gets a never-reused sequence number (`AUTOINCREMENT`) in commit order and a copy of its run's source (read from the run row in the same transaction, so it outlives a deleted run), and each commit wakes the event stream's waiters, so `GET /v1/events/stream` reads new events from the ledger instead of polling it. Migrations are embedded and content-hashed; a modified migration is an error, because shipped migrations are immutable.
 
@@ -85,7 +86,7 @@ lassie run "task"
                                              model and thinking in a fresh worktree
                                              workspace, `<step>` tab, session persisted, briefing delivered)
                               → wait-step   (long-poll until the worker settles)
-                              → report-step (validated, artifact written, state advances
+                              → report-step (validated, step result written, state advances
                                              and the step tab is closed when close_tabs is enabled,
                                              or rewinds to an earlier step up to max_attempts)
        supervisor             → reloads the run after each coordinator turn; the
@@ -106,7 +107,8 @@ Failure paths: a dead coordinator is replaced (handoff from the event log) up to
 | How a worker is briefed | coordinator (LLM) | briefing quality is most of the work |
 | Whether work is done | coordinator (LLM), verified against the diff | trust is earned by verification |
 | What "done" means | the workflow author (step intents) | intent belongs to the plan |
-| Outcome records | Lassie (server-side artifacts) | agents never need write privileges |
+| Outcome records | Lassie (server-side step results) | agents never need write privileges |
+| Which files are worth keeping (artifacts) | coordinator (LLM); Lassie stores the copies | judgment, without giving agents write access to the artifacts directory |
 
 ## Prompt sources
 

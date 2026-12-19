@@ -84,11 +84,13 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Attach** — connecting your terminal to a session (`lassie attach`). Under the `herdr` executor, optionally with takeover (moving it out of Herdr's window); under `herdr-core` and `herdr-app`, attach the named terminal directly with `hc attach`.
 
-## Rules and artifacts
+## Rules and records
 
 **Worktree** — a run's private checkout (`~/.local/share/lassie/worktrees/<run-id>/`), created from the project's committed HEAD (`base_commit`) at submission. Lassie never resets or checks out an existing worktree; recreating a deleted one is a human decision.
 
-**Artifact** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Lassie. Agent-step artifacts come from the coordinator's `report-step`; command-step artifacts from the command's output. Never written by agents.
+**Step result** — the durable record of a step's outcome: `artifacts/<run-id>/result-<step>.json`, written by Lassie. Agent-step results come from the coordinator's `report-step`; command-step results from the command's output. Never written by agents. Not to be confused with an *artifact*.
+
+**Artifact** — a file attached to a run and kept by Lassie under `artifacts/<run-id>/files/`, opened from the run in the Web UI and listed with its path in the coordinator's run facts. Its **origin** says who attached it: `task` (the user, when submitting the run: `lassie run --file`, or dropped or pasted into the Web UI's new-run composer), `step` (the coordinator, for one step: a plan to review, screenshots, a proof video), or `run` (the coordinator, for the run as a whole). Only the coordinator adds `step` and `run` artifacts (`lassie coordinator add-artifact`), at any time, also after the run settled; Lassie copies the files, so agents never write into the artifacts directory. A step shows only the artifacts of its latest attempt, and adding a file with the same origin, step, and name replaces the earlier one; replaced and older files stay on disk, for debugging, until `lassie delete`. Each addition is recorded in the ledger (`run_created` for task artifacts, `artifact_added` for the coordinator's). Submitting a failed run again from the Web UI copies its task artifacts to the new run. Distinct from a *step result*, and from *attach* (connecting a terminal to a session).
 
 **`waiting_for_user`** — the designed holding state for anything ambiguous: a blocked agent, a dead coordinator past its budget. Never a guess.
 

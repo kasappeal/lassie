@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,6 +54,9 @@ type fakeCoordinator struct {
 	cancelErr      error
 	deleted        []string
 	deleteErr      error
+	artifactSteps  []string
+	artifactFiles  map[string]string
+	artifactErr    error
 }
 
 type reportCall struct {
@@ -129,6 +133,20 @@ func (f *fakeCoordinator) Answer(ctx context.Context, runID, answer string) erro
 func (f *fakeCoordinator) Message(ctx context.Context, runID, message string) error {
 	f.messages = append(f.messages, message)
 	return f.messageErr
+}
+
+func (f *fakeCoordinator) AddArtifacts(ctx context.Context, runID, stepID string, uploads []app.ArtifactUpload) ([]app.Artifact, error) {
+	f.artifactSteps = append(f.artifactSteps, stepID)
+	if f.artifactFiles == nil {
+		f.artifactFiles = map[string]string{}
+	}
+	artifacts := []app.Artifact{}
+	for _, upload := range uploads {
+		content, _ := io.ReadAll(upload.Content)
+		f.artifactFiles[upload.Name] = string(content)
+		artifacts = append(artifacts, app.Artifact{ID: "a-" + upload.Name, Origin: app.ArtifactOriginStep, Step: stepID, Attempt: 1, Name: upload.Name, Size: int64(len(content))})
+	}
+	return artifacts, f.artifactErr
 }
 
 func TestCoordinatorEndpoints(t *testing.T) {

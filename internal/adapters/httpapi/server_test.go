@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -814,6 +815,7 @@ assert(r.select.value === "" && r.savedDelta.length === 0 && r.renderDelta === 0
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -895,6 +897,7 @@ assert(failedCancelledCol.includes("kcard s-cancelled") && failedCancelledCol.in
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -983,6 +986,7 @@ assertFlat(boardEl.innerHTML, "toggle off, multiple projects");
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -1093,6 +1097,7 @@ for (const chunk of laneChunks) {
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -1186,6 +1191,7 @@ assert(boardEl.classList.contains("lanes"), "lanes class should return when togg
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"findCardElementByRunId",
 				"renderBoardView",
@@ -1391,6 +1397,7 @@ assert(gotMessagedOnly && gotMessagedOnly.id === "e1" && gotMessagedOnly.type ==
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 			} {
 				src, err := extractJSFunction(body, fnName)
@@ -1807,6 +1814,11 @@ assert(messageSubmitCount === 2 && disabledMessageCmdEnter.defaultPrevented, "di
 				"renderSelectedStepDetailHTML",
 				"findLatestNeedsUserEvent",
 				"formatEventDataBadges",
+				"formatBytes",
+				"artifactGroupLabel",
+				"groupArtifacts",
+				"artifactURL",
+				"renderArtifactsHTML",
 				"renderDrawer",
 			} {
 				src, err := extractJSFunction(body, fnName)
@@ -2739,6 +2751,11 @@ assert(typeof messageSubmitHandler === "function", "renderDrawer should bind sub
 				"toggleSelectedStep",
 				"findLatestNeedsUserEvent",
 				"formatEventDataBadges",
+				"formatBytes",
+				"artifactGroupLabel",
+				"groupArtifacts",
+				"artifactURL",
+				"renderArtifactsHTML",
 				"renderDrawer",
 			} {
 				src, err := extractJSFunction(body, fnName)
@@ -3460,6 +3477,7 @@ assert(swimBtn.getAttribute("aria-pressed") === "false", "second click should im
 				"workflowBadgeHTML",
 				"displayTaskTitle",
 				"renderStepProgressHTML",
+				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"isTypingElement",
 				"isSettingsMenuOpen",
@@ -5733,11 +5751,22 @@ type fakeSubmitter struct {
 	err        error
 	lastTitle  string
 	lastSource string
+	lastInput  string
+	// lastArtifacts maps each uploaded file name to its content.
+	lastArtifacts     map[string]string
+	lastArtifactsFrom string
 }
 
 func (f *fakeSubmitter) SubmitRun(ctx context.Context, req app.SubmitRequest) (app.Submission, error) {
 	f.lastTitle = req.Title
 	f.lastSource = req.Source
+	f.lastInput = req.Input
+	f.lastArtifactsFrom = req.ArtifactsFrom
+	f.lastArtifacts = map[string]string{}
+	for _, upload := range req.Artifacts {
+		content, _ := io.ReadAll(upload.Content)
+		f.lastArtifacts[upload.Name] = string(content)
+	}
 	return app.Submission{Run: f.run}, f.err
 }
 

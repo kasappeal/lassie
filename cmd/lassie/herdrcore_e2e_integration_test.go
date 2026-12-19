@@ -175,14 +175,14 @@ func TestHerdrcoreRealExecution(t *testing.T) {
 
 		content, err := os.ReadFile(filepath.Join(paths.artifacts, run.ID, "result-implement.json"))
 		if err != nil {
-			t.Fatalf("read result artifact: %v", err)
+			t.Fatalf("read step result: %v", err)
 		}
 		var result map[string]string
 		if err := json.Unmarshal(content, &result); err != nil {
-			t.Fatalf("decode result artifact %s: %v", content, err)
+			t.Fatalf("decode step result %s: %v", content, err)
 		}
 		if result["status"] != "succeeded" || result["run_id"] != run.ID {
-			t.Errorf("result artifact = %v, want the reported outcome for run %s", result, run.ID)
+			t.Errorf("step result = %v, want the reported outcome for run %s", result, run.ID)
 		}
 		t.Logf("e2e %v: preselected-coordinated subtest complete", time.Since(started))
 	})

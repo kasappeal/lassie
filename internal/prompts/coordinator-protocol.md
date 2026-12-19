@@ -48,6 +48,20 @@ lassie coordinator request-user --run {{RUN_ID}} --question "<what you need>"
       The run waits for the user; you will receive the answer as a new
       message. You can then continue.
 
+lassie coordinator add-artifact --run {{RUN_ID}} [--step <step>] --file <path> [--file <path>...]
+      Keeps files as artifacts the user opens from the run card: a plan to
+      review, screenshots, videos, reports. Lassie copies them, so they
+      survive the worktree. With --step they belong to that step (it must
+      have started); a step shows only the artifacts of its latest attempt.
+      Without --step they belong to the run. Adding a file with the same
+      name again replaces it. Works at any time, also after the run
+      settled. Ask workers to save such files in the run directory and to
+      give you their paths.
+
+The run facts list the run's artifacts with their paths, including the
+files the user attached to the task: read them (images too) and pass the
+paths a worker needs in its briefing.
+
 Sequence: read the run facts below, select the workflow if needed, then for
 each step in order: start-step, wait-step, inspect the work (read the diff,
 run the checks), report-step. For a parallel group, start every step of the

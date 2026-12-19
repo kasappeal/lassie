@@ -2,6 +2,7 @@ package herdrcore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -294,6 +295,37 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 		if strings.Contains(briefing, "Workflow catalog:") {
 			t.Errorf("briefing = %.300q, want no catalog for a preselected workflow", briefing)
+		}
+	})
+
+	t.Run("lists the run's artifacts with absolute paths", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		data, _ := json.Marshal(app.ArtifactAddedEvent{Artifacts: []app.Artifact{
+			{ID: "a1", Origin: app.ArtifactOriginTask, Name: "bug.png", Path: "files/task/bug.png", Size: 7, ContentType: "image/png"},
+		}})
+		if err := store.SaveTaskRun(ctx, run, domain.Event{ID: "artifact", TaskRunID: run.ID, Type: "artifact_added", Data: data}); err != nil {
+			t.Fatalf("save artifact event: %v", err)
+		}
+		runner := &fakeRunner{responses: []response{
+			runResponse("lassie-run1"),
+			terminalResponse("lassie-run1", true),
+			sendWaitResponse(`{"ended":true,"reason":"status","status":"done"}`),
+		}}
+		runner.onCall = func(index int, args []string) {
+			if index == 2 {
+				settleRunForTest(t, store, run, domain.RunSucceeded, "did it")
+			}
+		}
+		artifacts := filepath.Join(t.TempDir(), "artifacts")
+		executor := NewExecutor(NewClient(runner), store, artifacts, coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		if _, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project"); err != nil {
+			t.Fatalf("Execute() unexpected error: %v", err)
+		}
+		briefing := runner.calls[2].args[2]
+		want := "- bug.png (attached by the user to the task, image/png, 7 bytes): " + filepath.Join(artifacts, "run-1", "files/task/bug.png")
+		if !strings.Contains(briefing, want) {
+			t.Errorf("briefing = %q, want the artifact line %q", briefing, want)
 		}
 	})
 
