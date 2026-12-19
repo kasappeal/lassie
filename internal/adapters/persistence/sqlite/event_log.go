@@ -21,7 +21,7 @@ func (s *Store) LatestEventSeq(ctx context.Context) (int64, error) {
 // EventsAfter returns up to limit events stored after afterSeq, across all
 // runs, in commit order.
 func (s *Store) EventsAfter(ctx context.Context, afterSeq int64, limit int) ([]domain.Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, id, task_run_id, type, data, created_at
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, id, task_run_id, type, source, data, created_at
 		FROM events WHERE seq > ? ORDER BY seq LIMIT ?`, afterSeq, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query events after %d: %w", afterSeq, err)
@@ -32,7 +32,7 @@ func (s *Store) EventsAfter(ctx context.Context, afterSeq int64, limit int) ([]d
 	for rows.Next() {
 		var event domain.Event
 		var createdAt int64
-		if err := rows.Scan(&event.Seq, &event.ID, &event.TaskRunID, &event.Type, &event.Data, &createdAt); err != nil {
+		if err := rows.Scan(&event.Seq, &event.ID, &event.TaskRunID, &event.Type, &event.Source, &event.Data, &createdAt); err != nil {
 			return nil, fmt.Errorf("scan event: %w", err)
 		}
 		event.CreatedAt = time.Unix(0, createdAt).UTC()

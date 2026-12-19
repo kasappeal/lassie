@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kasappeal/lassie/internal/adapters/executor/herdr"
+	"github.com/kasappeal/lassie/internal/app"
 )
 
 func TestFindOrCreateWorkspace(t *testing.T) {
@@ -267,6 +268,52 @@ func TestPrompt(t *testing.T) {
 	if strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
 		t.Errorf("args = %v, want %v", runner.calls[0].args, wantArgs)
 	}
+}
+
+func TestSubmit(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("delivers the message without waiting", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{
+			output: `{"id":"cli:agent:prompt","result":{"type":"agent_status","status":"working"}}`,
+		}}}
+
+		if err := herdr.NewClient(runner).Submit(ctx, "lassie-run-1", "The user answered your question: try again"); err != nil {
+			t.Fatalf("Submit() unexpected error: %v", err)
+		}
+		wantArgs := []string{"agent", "prompt", "lassie-run-1", "The user answered your question: try again"}
+		if strings.Join(runner.calls[0].args, " ") != strings.Join(wantArgs, " ") {
+			t.Errorf("args = %v, want %v", runner.calls[0].args, wantArgs)
+		}
+	})
+
+	t.Run("classifies a cleared agent name as a gone session", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{
+			err: &herdr.CLIError{
+				CommandLine: "agent prompt lassie-01a265dd849e786c8d1634 The user answered your question: try again",
+				Stderr:      `{"error":{"code":"agent_not_found","message":"agent target lassie-01a265dd849e786c8d1634 not found"},"id":"cli:agent:prompt"}`,
+			},
+		}}}
+
+		err := herdr.NewClient(runner).Submit(ctx, "lassie-01a265dd849e786c8d1634", "The user answered your question: try again")
+		if !errors.Is(err, app.ErrAgentSessionGone) {
+			t.Fatalf("Submit() error = %v, want app.ErrAgentSessionGone", err)
+		}
+		if strings.Contains(err.Error(), "agent_not_found") || strings.Contains(err.Error(), "try again") {
+			t.Errorf("Submit() error = %v, want no raw Herdr output in the message", err)
+		}
+	})
+
+	t.Run("keeps other CLI failures unclassified", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{
+			err: &herdr.CLIError{CommandLine: "agent prompt lassie-run-1 hi", Stderr: `{"error":{"code":"agent_blocked","message":"blocked"}}`},
+		}}}
+
+		err := herdr.NewClient(runner).Submit(ctx, "lassie-run-1", "hi")
+		if err == nil || errors.Is(err, app.ErrAgentSessionGone) {
+			t.Fatalf("Submit() error = %v, want an unclassified failure", err)
+		}
+	})
 }
 
 func TestAttach(t *testing.T) {

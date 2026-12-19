@@ -27,7 +27,7 @@ Service lifecycle:
   reload [--json]                reload config.yaml and workflow files
 
 Runs:
-  run [-w <workflow>] [--project <name>] [--title <title>] <task input...>
+  run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] <task input...>
                                  submit a task: always coordinated; -w preselects
                                  the workflow (the coordinator skips triage)
   ps [--project <name>] [--status <status>] [--json]

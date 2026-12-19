@@ -1547,12 +1547,16 @@ main {
           <span class="kb-keys"><kbd>Space</kbd><kbd>Enter</kbd></span>
         </div>
         <div class="kb-row">
-          <span class="kb-desc">Delete focused or open settled run</span>
+          <span class="kb-desc">Delete focused or open settled run or cancel open active run</span>
           <span class="kb-keys"><kbd>d</kbd></span>
         </div>
         <div class="kb-row">
-          <span class="kb-desc">Cancel run from details</span>
-          <span class="kb-keys"><kbd>c</kbd><kbd>d</kbd></span>
+          <span class="kb-desc">Cancel open run immediately</span>
+          <span class="kb-keys"><kbd>c</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Confirm cancel (active) or delete (settled) run</span>
+          <span class="kb-keys"><kbd>x</kbd></span>
         </div>
       </div>
       <div class="kb-group">
@@ -2210,6 +2214,7 @@ main {
         <span class="chip">${escapeHTML(run.project)}</span>
         ${workflowBadgeHTML(run.workflow)}
         ${slugBadgeHTML(run.task)}
+        ${run.source ? `<span class="chip mono" title="Source: ${escapeHTML(run.source)}">${escapeHTML(run.source)}</span>` : ""}
         <span id="drawer-run-id" class="cid" data-copy="${escapeHTML(run.id)}" data-copy-label="ID" title="Click to copy ID: ${escapeHTML(run.id)}">${escapeHTML(shortUuid)}</span>
         <span id="drawer-status-badge">${statusBadgeHTML(run.status)}</span>
       </div>
@@ -3521,6 +3526,11 @@ main {
       if (cancelBtn && !cancelBtn.hidden && typeof cancelBtn.focus === "function") {
         cancelBtn.focus();
       }
+    } else if (state.focusedRunId) {
+      const cardEl = findCardElementByRunId(state.focusedRunId);
+      if (cardEl && typeof cardEl.focus === "function") {
+        cardEl.focus({ preventScroll: true });
+      }
     }
   }
   async function confirmCancelRun() {
@@ -3574,6 +3584,27 @@ main {
       if (closeBtn) closeBtn.disabled = false;
       if (drawerCancelBtn) drawerCancelBtn.disabled = false;
       closeCancelRunModal();
+      showToast("Network error cancelling run");
+    }
+  }
+
+  async function directCancelRun(runId) {
+    if (!runId) return;
+    const drawerCancelBtn = document.getElementById("drawer-cancel-btn");
+    if (drawerCancelBtn) drawerCancelBtn.disabled = true;
+    try {
+      const res = await fetch(`/v1/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (drawerCancelBtn) drawerCancelBtn.disabled = false;
+        showToast(data.error || `Cancel failed (${res.status})`);
+        return;
+      }
+      if (drawerCancelBtn) drawerCancelBtn.disabled = false;
+      showToast(`Run ${shortID(runId)} cancelled`);
+      await pollAll();
+    } catch (_) {
+      if (drawerCancelBtn) drawerCancelBtn.disabled = false;
       showToast("Network error cancelling run");
     }
   }
@@ -4005,10 +4036,19 @@ main {
       if (e.key === "d" && isDeletableRun(run)) {
         e.preventDefault();
         openDeleteRunModal(state.selectedRunId);
-      } else if (e.key === "c" || e.key === "d") {
+      } else if (e.key === "d" && isCancellableRun(run)) {
+        e.preventDefault();
+        openCancelRunModal(state.selectedRunId);
+      } else if (e.key === "c" && isCancellableRun(run)) {
+        e.preventDefault();
+        directCancelRun(state.selectedRunId);
+      } else if (e.key === "x") {
         if (isCancellableRun(run)) {
           e.preventDefault();
           openCancelRunModal(state.selectedRunId);
+        } else if (isDeletableRun(run)) {
+          e.preventDefault();
+          openDeleteRunModal(state.selectedRunId);
         }
       }
       return;
@@ -4045,7 +4085,7 @@ main {
       navigateBoardCards("left");
       return;
     }
-    if (e.key === "d") {
+    if (e.key === "d" || e.key === "x") {
       const activeEl = document.activeElement;
       const activeCardId = (activeEl && activeEl.dataset && activeEl.dataset.runId) || null;
       if (activeCardId) {
@@ -4054,6 +4094,10 @@ main {
           e.preventDefault();
           state.focusedRunId = activeCardId;
           openDeleteRunModal(activeCardId);
+        } else if (e.key === "x" && isCancellableRun(run)) {
+          e.preventDefault();
+          state.focusedRunId = activeCardId;
+          openCancelRunModal(activeCardId);
         }
       }
       return;

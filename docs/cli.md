@@ -31,7 +31,7 @@ Reloads `config.yaml`, coordinator `prompt_file` references, and every workflow 
 
 ## Runs
 
-### `lassie run [-w <workflow>] [--project <name>] [--title <title>] [--json] <task input...>`
+### `lassie run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] [--json] <task input...>`
 
 Submits a task and returns immediately once the run is created.
 
@@ -40,6 +40,7 @@ Submits a task and returns immediately once the run is created.
 | `-w`, `--workflow <name>` | preselect this workflow: the run is still coordinated; the coordinator skips triage |
 | `--project <name>` | run against a registered project other than the one containing the working directory (the longest registered path containing the cwd wins by default) |
 | `--title <title>` | override the initial concise task title (when omitted, Lassie derives a title and kebab-case slug deterministically from the task input) |
+| `--source <source>` | attach an opaque [source](glossary.md) to the run (see below) |
 | `--json` | print the raw API response |
 
 The task input is all remaining words, joined with spaces. Submission creates the run `queued` with its worktree pinned to the committed HEAD; the scheduler claims it as capacity allows.
@@ -47,6 +48,7 @@ The task input is all remaining words, joined with spaces. Submission creates th
 Behavior by invocation:
 
 - **Triage** (no `-w`): no workflow at submission; the coordinator spawns in its execution terminal (a Herdr tab under `herdr`, a named terminal under `herdrcore`), is briefed, and triages among the project's allowlist while `lassie run` returns immediately. Step into the session any time: under `herdr` use `lassie attach <run-id> [--takeover]`; under `herdrcore`, attach the named terminal directly with `hc attach <agent_name>` (the run's `agent_name` metadata).
+- **Source**: `--source` is stored with the run as is. Without `--source`, when `$LASSIE_RUN_ID` is set (inside a coordinator session), the new run inherits the source of that run, so follow-up work the coordinator starts reports to the same place; if that run cannot be read, `lassie run` fails instead of dropping the source. `--source ""` submits with no source and skips inheritance.
 - **Preselected** (`-w`): the workflow is fixed by the user at submission; the coordinator still spawns and drives every step, but skips triage — `select-workflow` is rejected because a workflow is already selected. A workflow outside the project allowlist may be preselected, with a warning in the submission response.
 
 ### `lassie ps [--project <name>] [--status <status>] [--json]`
@@ -77,11 +79,11 @@ The append-only event history — the complete chronological truth: every transi
 
 ### `lassie answer <run-id> <reply...>`
 
-Delivers your reply to a run in `waiting_for_user`. The project's `setup_script` runs again first, restoring what it prepared in case a restart undid it. The reply travels to the coordinator as a new prompt ("The user answered your question: … — Continue the run"), the run returns to `running`, and a `user_answered` event is recorded. Every run is coordinated, so every waiting run can be resumed this way; a run whose coordinator session was never persisted (e.g. interrupted between start and session creation) is rejected.
+Delivers your reply to a run in `waiting_for_user`. The project's `setup_script` runs again first, restoring what it prepared in case a restart undid it. The reply travels to the coordinator as a new prompt ("The user answered your question: … — Continue the run"), the run returns to `running`, and a `user_answered` event is recorded. Every run is coordinated, so every waiting run can be resumed this way; a run whose coordinator session was never persisted (e.g. interrupted between start and session creation) is rejected. If the persisted session no longer exists in the executor (the coordinator exited, its tab was closed, or the executor was restarted and lost it), the answer fails with a named error saying the session is gone — the coordinator cannot be prompted again, so cancel the run and submit a new one instead of retrying.
 
 ### `lassie message <run-id> <message...>`
 
-Delivers a message to a run's coordinator. For a `running` run it travels to the coordinator session as a new prompt ("The user sent you a message: … — Continue the run"); for a settled run (`succeeded`, `failed`, `cancelled`) the prompt says the run has settled ("The run has settled as … — Answer questions about the finished run from what you already know…"): the coordinator answers questions about the finished run from what it knows, the settled worktree must not be edited, and a request for new work is acted on by the coordinator itself — it submits a new run (`lassie run --project …`) and tells you the new run is queued. For a settled run the project's `setup_script` runs again first, restoring what `teardown_script` removed, so the coordinator can run commands again. In both cases the run state and step states do not change, and a `user_messaged` event is recorded. `queued` and `waiting_for_user` (use `lassie answer`) are rejected with a conflict; a run whose coordinator session was never persisted is rejected as well.
+Delivers a message to a run's coordinator. For a `running` run it travels to the coordinator session as a new prompt ("The user sent you a message: … — Continue the run"); for a settled run (`succeeded`, `failed`, `cancelled`) the prompt says the run has settled ("The run has settled as … — Answer questions about the finished run from what you already know…"): the coordinator answers questions about the finished run from what it knows, the settled worktree must not be edited, and a request for new work is acted on by the coordinator itself — it submits a new run (`lassie run --project …`) and tells you the new run is queued. For a settled run the project's `setup_script` runs again first, restoring what `teardown_script` removed, so the coordinator can run commands again. In both cases the run state and step states do not change, and a `user_messaged` event is recorded. `queued` and `waiting_for_user` (use `lassie answer`) are rejected with a conflict; a run whose coordinator session was never persisted is rejected as well, and so is a run whose persisted session no longer exists in the executor — a named error saying the session is gone, so the run must be cancelled or deleted as its state allows and resubmitted.
 
 ### `lassie cancel <run-id>`
 
