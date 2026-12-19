@@ -494,7 +494,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		run := newCoordinatorRun(t, store)
 		run.BaseCommit = "abc"
 		runDir := filepath.Join(dir, "worktrees", "run-1")
-		wsID := "repo-1::" + runDir
+		link := filepath.Join(dir, "orca", "🐶-fix-the-count-of-changes")
+		wsID := "repo-1::" + link
 
 		runner := &fakeRunner{responses: []response{
 			workspaceHit(wsID, "repo-1"),
@@ -512,8 +513,11 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		if session.AgentName != "term_w1" || session.WorkspaceID != wsID || session.PaneID != "term_w1" {
 			t.Errorf("session = %+v, want the terminal handle and workspace id", session)
 		}
-		if got := strings.Join(runner.calls[1].args, " "); got != "terminal create --worktree path:"+runDir+" --title implement --json" {
+		if got := strings.Join(runner.calls[1].args, " "); got != "terminal create --worktree path:"+link+" --title implement --json" {
 			t.Errorf("create args = %q", got)
+		}
+		if target, err := os.Readlink(link); err != nil || target != runDir {
+			t.Errorf("link %s -> %q (err %v), want the run directory %s", link, target, err, runDir)
 		}
 		launch := flagValue(runner.calls[2].args, "--text")
 		wantLaunch := `LASSIE_RUN_ID='run-1' LASSIE_STEP_ID='implement' 'pi'`
