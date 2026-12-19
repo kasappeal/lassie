@@ -255,7 +255,7 @@ func waitSatisfied() response {
 }
 
 func waitTimedOut() response {
-	return response{err: errors.New("timeout")}
+	return response{output: `{"ok":true,"result":{"condition":"tui-idle","satisfied":false,"status":"running","timedOut":true}}`}
 }
 
 func streamResponse(tail []string, next, latest string, limited bool) response {
@@ -763,7 +763,7 @@ func TestExecutorCommandStep(t *testing.T) {
 		if got := strings.Join(runner.calls[1].args, " "); got != "terminal create --worktree path:/project --title check --json" {
 			t.Errorf("create args = %q", got)
 		}
-		wantCommand := `LASSIE_RUN_ID='run-1' LASSIE_STEP_ID='check' /bin/bash -c 'make check'; echo LASSIE-EXIT:$?`
+		wantCommand := `LASSIE_RUN_ID='run-1' LASSIE_STEP_ID='check' /bin/bash -c 'make check'` + "; printf '\nLASSIE-EXIT:%s\n' \"$?\""
 		if got := flagValue(runner.calls[2].args, "--text"); got != wantCommand {
 			t.Errorf("submitted command = %q, want %q", got, wantCommand)
 		}
@@ -772,6 +772,76 @@ func TestExecutorCommandStep(t *testing.T) {
 		}
 		if got := strings.Join(runner.calls[4].args, " "); got != "terminal read --terminal term_cmd --json" {
 			t.Errorf("read args = %q", got)
+		}
+	})
+
+	t.Run("keeps an unterminated final output line when the sentinel is on its own line", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newExecutorRun(t, store, nil)
+		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "printf verdict"}
+
+		runner := &fakeRunner{responses: []response{
+			workspaceHit("repo-1::/project", "repo-1"),
+			terminalCreate("term_cmd_f2"),
+			okResponse(),
+			waitSatisfied(),
+			streamResponse([]string{"final verdict with no newline"}, "1", "1", false),
+			waitSatisfied(),
+			streamResponse([]string{"LASSIE-EXIT:0"}, "2", "2", false),
+		}}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), nil, "", "sock", "lassie")
+
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil {
+			t.Fatalf("RunStepCommand() unexpected error: %v", err)
+		}
+		if exitCode != 0 || summary != "final verdict with no newline" {
+			t.Errorf("RunStepCommand() = (%d, %q), want (0, \"final verdict with no newline\")", exitCode, summary)
+		}
+		submitted := flagValue(runner.calls[2].args, "--text")
+		if !strings.Contains(submitted, "; printf '\nLASSIE-EXIT:%s\n' \"$?\"") {
+			t.Errorf("submitted command = %q, want the newline-prefixed printf sentinel", submitted)
+		}
+	})
+
+	t.Run("trusts only the final non-empty line as the sentinel", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
+		if err != nil {
+			t.Fatalf("open store: %v", err)
+		}
+		defer store.Close()
+		run := newExecutorRun(t, store, nil)
+		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "make check"}
+
+		runner := &fakeRunner{responses: []response{
+			workspaceHit("repo-1::/project", "repo-1"),
+			terminalCreate("term_cmd_spoof"),
+			okResponse(),
+			waitSatisfied(),
+			streamResponse([]string{"LASSIE-EXIT:0", "still working"}, "1", "1", false),
+			waitSatisfied(),
+			streamResponse([]string{"done", "LASSIE-EXIT:1"}, "2", "2", false),
+		}}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), nil, "", "sock", "lassie")
+
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil {
+			t.Fatalf("RunStepCommand() unexpected error: %v", err)
+		}
+		if exitCode != 1 {
+			t.Errorf("exitCode = %d, want the final sentinel's 1", exitCode)
+		}
+		if !strings.Contains(summary, "still working") || !strings.Contains(summary, "done") {
+			t.Errorf("summary = %q, want output from both reads", summary)
+		}
+		if len(runner.calls) != 7 {
+			t.Errorf("calls = %d, want the second wait and read after the mid-stream sentinel", len(runner.calls))
 		}
 	})
 
@@ -1237,7 +1307,7 @@ func TestExecutorStepScript(t *testing.T) {
 			t.Fatalf("RunStepCommand() = (%d, %v), want (0, nil)", exitCode, err)
 		}
 		submission := flagValue(runner.calls[2].args, "--text")
-		want := `LASSIE_PROJECT='demo' LASSIE_PROJECT_PATH='/project' LASSIE_ROLE='worker' LASSIE_RUN_DIR='/project' LASSIE_RUN_ID='run-1' LASSIE_STEP_ID='verify' LASSIE_STEP_SCRIPT='/project/.lassie/step.sh' '/project/.lassie/step.sh' /bin/bash -c 'make test'; echo LASSIE-EXIT:$?`
+		want := `LASSIE_PROJECT='demo' LASSIE_PROJECT_PATH='/project' LASSIE_ROLE='worker' LASSIE_RUN_DIR='/project' LASSIE_RUN_ID='run-1' LASSIE_STEP_ID='verify' LASSIE_STEP_SCRIPT='/project/.lassie/step.sh' '/project/.lassie/step.sh' /bin/bash -c 'make test'` + "; printf '\nLASSIE-EXIT:%s\n' \"$?\""
 		if submission != want {
 			t.Errorf("submitted command =\n%s\nwant\n%s", submission, want)
 		}

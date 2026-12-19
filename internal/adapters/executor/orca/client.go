@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,17 @@ type execRunner struct {
 	once     sync.Once
 	binary   string
 	err      error
+}
+
+// cliError is a non-zero Orca CLI exit with its command line and stderr kept
+// separate so callers classify failures by stderr, never by flags in argv.
+type cliError struct {
+	args   []string
+	stderr string
+}
+
+func (e *cliError) Error() string {
+	return fmt.Sprintf("orca %s: %s", strings.Join(e.args, " "), e.stderr)
 }
 
 // Output runs Orca through exec.CommandContext after resolving the binary
@@ -49,17 +61,22 @@ func (r *execRunner) Output(ctx context.Context, args ...string) (string, error)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return "", fmt.Errorf("orca %s: %s", strings.Join(args, " "), bytes.TrimSpace(exitErr.Stderr))
+			return "", &cliError{args: args, stderr: strings.TrimSpace(string(exitErr.Stderr))}
 		}
 		return "", fmt.Errorf("orca %s: %w", strings.Join(args, " "), err)
 	}
 	return string(bytes.TrimSpace(output)), nil
 }
 
-// resolveBinary finds Orca's CLI on PATH: the macOS/Windows name first, then
-// Linux's orca-ide (GNOME's screen reader already owns /usr/bin/orca there).
+// resolveBinary finds Orca's CLI on PATH: on Linux orca-ide is preferred
+// because GNOME's screen reader already owns /usr/bin/orca there; elsewhere
+// orca comes first and orca-ide is the fallback.
 func resolveBinary(lookPath func(name string) (string, error)) (string, error) {
-	for _, name := range []string{"orca", "orca-ide"} {
+	names := []string{"orca", "orca-ide"}
+	if runtime.GOOS == "linux" {
+		names = []string{"orca-ide", "orca"}
+	}
+	for _, name := range names {
 		if path, err := lookPath(name); err == nil && path != "" {
 			return path, nil
 		}
@@ -204,6 +221,7 @@ func (c Client) WaitIdle(ctx context.Context, handle string, timeout time.Durati
 	return WaitResult{
 		Satisfied:     payload.Satisfied,
 		Status:        payload.Status,
+		TimedOut:      payload.TimedOut,
 		BlockedReason: payload.BlockedReason,
 	}, nil
 }
@@ -432,11 +450,23 @@ func (r waitEnvelope) payload() waitPayload {
 	return r.waitPayload
 }
 
+// isTimeoutError reports whether a failed wait failed because its chunk
+// timeout elapsed. The argv always carries --timeout-ms, so only the CLI's
+// stderr is inspected, never the whole message.
 func isTimeoutError(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
+	msg := err.Error()
+	var cli *cliError
+	if errors.As(err, &cli) {
+		msg = cli.stderr
+	} else if strings.HasPrefix(msg, "orca ") {
+		if idx := strings.Index(msg, ": "); idx >= 0 {
+			msg = msg[idx+2:]
+		}
+	}
+	msg = strings.ToLower(msg)
 	return strings.Contains(msg, "timeout") || strings.Contains(msg, "timed out")
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -84,38 +85,48 @@ func TestFindOrCreateWorkspace(t *testing.T) {
 }
 
 func TestBinaryResolution(t *testing.T) {
-	t.Run("prefers orca", func(t *testing.T) {
+	primary, secondary := "orca", "orca-ide"
+	if runtime.GOOS == "linux" {
+		primary, secondary = "orca-ide", "orca"
+	}
+
+	t.Run("prefers "+primary, func(t *testing.T) {
 		var asked []string
 		path, err := resolveBinary(func(name string) (string, error) {
 			asked = append(asked, name)
-			if name == "orca" {
-				return "/usr/local/bin/orca", nil
+			if name == primary {
+				return "/usr/local/bin/" + primary, nil
 			}
 			return "", errors.New("not found")
 		})
 		if err != nil {
 			t.Fatalf("resolveBinary() unexpected error: %v", err)
 		}
-		if path != "/usr/local/bin/orca" {
-			t.Errorf("path = %q, want /usr/local/bin/orca", path)
+		if path != "/usr/local/bin/"+primary {
+			t.Errorf("path = %q, want /usr/local/bin/%s", path, primary)
 		}
-		if strings.Join(asked, " ") != "orca" {
-			t.Errorf("asked = %v, want orca only", asked)
+		if strings.Join(asked, " ") != primary {
+			t.Errorf("asked = %v, want %s only", asked, primary)
 		}
 	})
 
-	t.Run("falls back to orca-ide on Linux", func(t *testing.T) {
+	t.Run("falls back to "+secondary, func(t *testing.T) {
+		var asked []string
 		path, err := resolveBinary(func(name string) (string, error) {
-			if name == "orca-ide" {
-				return "/usr/bin/orca-ide", nil
+			asked = append(asked, name)
+			if name == secondary {
+				return "/usr/bin/" + secondary, nil
 			}
 			return "", errors.New("not found")
 		})
 		if err != nil {
 			t.Fatalf("resolveBinary() unexpected error: %v", err)
 		}
-		if path != "/usr/bin/orca-ide" {
-			t.Errorf("path = %q, want /usr/bin/orca-ide", path)
+		if path != "/usr/bin/"+secondary {
+			t.Errorf("path = %q, want /usr/bin/%s", path, secondary)
+		}
+		if strings.Join(asked, " ") != primary+" "+secondary {
+			t.Errorf("asked = %v, want %s then %s", asked, primary, secondary)
 		}
 	})
 
@@ -192,13 +203,44 @@ func TestWaitTerminalIdle(t *testing.T) {
 	})
 
 	t.Run("maps a chunk timeout to an unsatisfied wait", func(t *testing.T) {
-		runner := &fakeRunner{responses: []response{{err: errors.New("timeout")}}}
+		runner := &fakeRunner{responses: []response{{
+			err: errors.New("orca terminal wait --terminal term_abc --for tui-idle --timeout-ms 1000 --json: wait timed out"),
+		}}}
 		result, err := NewClient(runner).WaitIdle(ctx, "term_abc", time.Second)
 		if err != nil {
 			t.Fatalf("WaitIdle() unexpected error on timeout: %v", err)
 		}
 		if result.Satisfied || !result.TimedOut {
 			t.Errorf("result = %+v, want unsatisfied timed out", result)
+		}
+	})
+
+	t.Run("does not treat a dead terminal CLI failure as a chunk timeout", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{{
+			err: errors.New("orca terminal wait --terminal term_abc --for tui-idle --timeout-ms 1000 --json: terminal_not_found: stale handle"),
+		}}}
+		result, err := NewClient(runner).WaitIdle(ctx, "term_abc", time.Second)
+		if err == nil {
+			t.Fatalf("WaitIdle() error = nil (result %+v), want the CLI failure", result)
+		}
+		if result.TimedOut || result.Satisfied {
+			t.Errorf("result = %+v, want neither timed out nor satisfied", result)
+		}
+		if !strings.Contains(err.Error(), "terminal_not_found") {
+			t.Errorf("error = %q, want the CLI stderr", err)
+		}
+	})
+
+	t.Run("wires timedOut from the wait payload", func(t *testing.T) {
+		runner := &fakeRunner{responses: []response{
+			{output: `{"ok":true,"result":{"condition":"tui-idle","satisfied":false,"status":"running","timedOut":true}}`},
+		}}
+		result, err := NewClient(runner).WaitIdle(ctx, "term_abc", time.Second)
+		if err != nil {
+			t.Fatalf("WaitIdle() unexpected error: %v", err)
+		}
+		if result.Satisfied || !result.TimedOut {
+			t.Errorf("result = %+v, want unsatisfied timed out from payload", result)
 		}
 	})
 

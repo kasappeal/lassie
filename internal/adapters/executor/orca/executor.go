@@ -169,7 +169,7 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	} else {
 		command = "/bin/bash -c " + shellQuote(command)
 	}
-	submission := envPrefixes(env) + command + "; echo LASSIE-EXIT:$?"
+	submission := envPrefixes(env) + command + "; printf '\nLASSIE-EXIT:%s\n' \"$?\""
 	if err := e.client.SendTerminal(commandTimeoutCtx, handle, submission); err != nil {
 		return 0, "", fmt.Errorf("submit command for step %q: %w", definition.ID, err)
 	}
@@ -254,12 +254,27 @@ func appendOutput(builder *strings.Builder, text string) {
 	builder.WriteString(text)
 }
 
+// parseExitSentinel trusts a sentinel only as the last non-empty line of the
+// accumulated output, so echoed or mid-stream text cannot end a command early
+// or spoof its exit code.
 func parseExitSentinel(output string) (int, bool) {
-	matches := exitSentinel.FindAllStringSubmatch(output, -1)
-	if len(matches) == 0 {
+	lines := strings.Split(output, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		return sentinelCode(lines[i])
+	}
+	return 0, false
+}
+
+func sentinelCode(line string) (int, bool) {
+	trimmed := strings.TrimSpace(line)
+	match := exitSentinel.FindStringSubmatch(trimmed)
+	if match == nil || match[0] != trimmed {
 		return 0, false
 	}
-	code, err := strconv.Atoi(matches[len(matches)-1][1])
+	code, err := strconv.Atoi(match[1])
 	if err != nil {
 		return 0, false
 	}
@@ -268,14 +283,16 @@ func parseExitSentinel(output string) (int, bool) {
 
 func stripSentinel(output string) string {
 	lines := strings.Split(output, "\n")
-	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
-		if exitSentinel.MatchString(line) {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) == "" {
 			continue
 		}
-		kept = append(kept, line)
+		if _, ok := sentinelCode(lines[i]); ok {
+			lines = append(lines[:i], lines[i+1:]...)
+		}
+		break
 	}
-	return strings.Join(kept, "\n")
+	return strings.Join(lines, "\n")
 }
 
 // shellQuote wraps s in single quotes so a POSIX shell reads it as one word.
@@ -681,13 +698,13 @@ func (e Executor) withStepScriptEnv(run domain.TaskRun, runDir, role, stepID str
 // script, pi launches through the script with its absolute host path so the
 // terminal's shell PATH cannot bypass it.
 func (e Executor) startAgent(ctx context.Context, run domain.TaskRun, handle, label string, launchArgs []string, env map[string]string) error {
-	piPath := "pi"
-	if path, err := exec.LookPath("pi"); err == nil && path != "" {
-		piPath = path
-	}
 	script := env["LASSIE_STEP_SCRIPT"]
 	var words []string
 	if script != "" {
+		piPath := "pi"
+		if path, err := exec.LookPath("pi"); err == nil && path != "" {
+			piPath = path
+		}
 		words = append([]string{script, piPath}, launchArgs...)
 	} else {
 		words = append([]string{"pi"}, launchArgs...)
