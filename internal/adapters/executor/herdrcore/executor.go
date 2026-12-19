@@ -153,26 +153,36 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 		return 0, "", fmt.Errorf("run command for step %q: %w", definition.ID, err)
 	}
 
+	timeoutErr := fmt.Errorf("command step %q timed out after %s", definition.ID, commandTimeout)
 	budgetCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	var result WaitResult
 	for {
 		result, err = e.client.Wait(budgetCtx, agentName, commandWaitChunk)
 		if err != nil {
+			if ctx.Err() == nil && errors.Is(budgetCtx.Err(), context.DeadlineExceeded) {
+				return 0, "", timeoutErr
+			}
 			return 0, "", fmt.Errorf("await command for step %q: %w", definition.ID, err)
 		}
 		if result.Ended {
 			break
 		}
-		if err := budgetCtx.Err(); err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
-				return 0, "", fmt.Errorf("command step %q timed out after %s", definition.ID, commandTimeout)
+		if budgetCtx.Err() != nil {
+			if ctx.Err() == nil && errors.Is(budgetCtx.Err(), context.DeadlineExceeded) {
+				return 0, "", timeoutErr
 			}
-			return 0, "", err
+			if err := ctx.Err(); err != nil {
+				return 0, "", err
+			}
+			return 0, "", budgetCtx.Err()
 		}
 	}
 
 	exitCode := result.ExitCode
+	if result.Signal != nil {
+		exitCode = 128 + *result.Signal
+	}
 	output, err := e.client.Read(ctx, agentName, commandOutputLines)
 	if err != nil {
 		return 0, "", fmt.Errorf("read command output for step %q: %w", definition.ID, err)
@@ -754,6 +764,9 @@ func (e Executor) waitForAgentReady(ctx context.Context, name string) error {
 		terminal, err := e.client.Get(ctx, name)
 		if err == nil && terminal.Reported {
 			return nil
+		}
+		if err != nil && !isNotFound(err) {
+			return fmt.Errorf("check readiness of agent %q: %w", name, err)
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("agent %q did not become ready within %s", name, agentStartTimeout)

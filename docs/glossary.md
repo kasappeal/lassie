@@ -70,7 +70,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Root pane** — under the `herdr` executor, the first tab's pane of a run workspace, renamed to the session that uses it: `coordinator`. Every later session opens its own tab. When the first tab is occupied (a coordinator replacement) or has been closed, the new session opens a tab instead. `herdrcore` has no root pane: every session is its own named terminal.
 
-**Session** — one agent instance (a pi process in a pane), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable.
+**Session** — one agent instance (a pi process in a Herdr pane under `herdr`; a pi program in a named terminal under `herdrcore`), identified by a name. Sessions persist their identifiers in run metadata before the first prompt, so a crash never loses the ability to attach. Every step runs in its own worker session, launched with that step's resolved model and thinking level; only the coordinator session is attachable.
 
 **Attach** — connecting your terminal to a session (`lassie attach`). Under the `herdr` executor, optionally with takeover (moving it out of Herdr's window); under `herdrcore`, attach the named terminal directly with `hc attach`.
 

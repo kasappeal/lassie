@@ -162,7 +162,7 @@ func terminalResponse(name string, reported bool) response {
 	}
 	status := "null"
 	if reported {
-		status = `"idle"`
+		status = `{"state":"idle"}`
 	}
 	return response{output: `{"id":"x","result":{"address":"t1","name":"` + name + `","state":"live","status":` + status + `,"reported":` + reportedText + `}}`}
 }
@@ -613,6 +613,23 @@ func TestStartStepAgent(t *testing.T) {
 		}
 	})
 
+	t.Run("fails fast on a hard readiness error", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		runner := &fakeRunner{responses: []response{
+			terminalResponse("lassie-run1-implement", true),
+			{err: errors.New("hc get lassie-run1-implement: spawn_failed: terminal could not start")},
+		}}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		_, err := executor.StartStepAgent(ctx, run, "implement")
+		if err == nil || !strings.Contains(err.Error(), "spawn_failed") {
+			t.Fatalf("StartStepAgent() error = %v, want the spawn_failed cause", err)
+		}
+		if len(runner.calls) != 2 {
+			t.Errorf("calls = %d, want spawn then one readiness get", len(runner.calls))
+		}
+	})
+
 	t.Run("readiness probe stops when the caller cancels", func(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
@@ -717,6 +734,25 @@ func TestRunStepCommand(t *testing.T) {
 		wantRun := "run --bg --name lassie-run1-check --cwd /project --label lassie-run=run-1 -- /project/.lassie/step.sh /bin/bash -c make check"
 		if got := strings.Join(runner.calls[0].args, " "); got != wantRun {
 			t.Errorf("run args = %q, want %q", got, wantRun)
+		}
+	})
+
+	t.Run("a signal-killed command fails instead of reporting success", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "sleep 10"}
+		runner := &fakeRunner{responses: []response{
+			terminalResponse("lassie-run1-check", true),
+			{output: `{"id":"x","result":{"ended":true,"reason":"exit","exit_code":null,"signal":9,"turn":1}}`},
+			{output: "terminated"},
+		}}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), nil, "", "sock", "lassie")
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil {
+			t.Fatalf("RunStepCommand() unexpected error: %v", err)
+		}
+		if exitCode != 137 || summary != "terminated" {
+			t.Errorf("RunStepCommand() = (%d, %q), want (137, terminated)", exitCode, summary)
 		}
 	})
 

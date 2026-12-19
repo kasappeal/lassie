@@ -38,7 +38,7 @@ func (r *fakeRunner) Output(ctx context.Context, args ...string) (string, error)
 func TestRunTerminal(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{responses: []response{{
-		output: `{"id":"cli:run","result":{"address":"t7","name":"lassie-run1","labels":{"lassie-run":"run-1"},"cwd":"/worktree","state":"live","status":"idle","reported":true,"turn":0,"exit_code":0,"reason":""}}`,
+		output: `{"id":"cli:run","result":{"address":"t7","name":"lassie-run1","labels":{"lassie-run":"run-1"},"cwd":"/worktree","state":"live","status":{"state":"idle"},"reported":true,"turn":0,"exit_code":0,"reason":""}}`,
 	}}}
 
 	terminal, err := herdrcore.NewClient(runner).RunTerminal(ctx, "lassie-run1", "/worktree", "run-1",
@@ -47,7 +47,7 @@ func TestRunTerminal(t *testing.T) {
 		t.Fatalf("RunTerminal() unexpected error: %v", err)
 	}
 	if terminal.Address != "t7" || terminal.Name != "lassie-run1" || terminal.Cwd != "/worktree" ||
-		terminal.State != "live" || terminal.Status != "idle" || !terminal.Reported || terminal.Reason != "" {
+		terminal.State != "live" || terminal.Status == nil || terminal.Status.State != "idle" || !terminal.Reported || terminal.Reason != "" {
 		t.Errorf("terminal = %+v, want the run record", terminal)
 	}
 	if terminal.Labels["lassie-run"] != "run-1" {
@@ -78,14 +78,14 @@ func TestRunTerminal(t *testing.T) {
 func TestGet(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{responses: []response{{
-		output: `{"id":"cli:get","result":{"address":"t7","name":"lassie-run1","state":"live","status":"idle","reported":true,"turn":2,"exit_code":0}}`,
+		output: `{"id":"cli:get","result":{"address":"t7","name":"lassie-run1","state":"live","status":{"state":"idle"},"reported":true,"turn":2,"exit_code":0}}`,
 	}}}
 
 	terminal, err := herdrcore.NewClient(runner).Get(ctx, "lassie-run1")
 	if err != nil {
 		t.Fatalf("Get() unexpected error: %v", err)
 	}
-	if !terminal.Reported || terminal.Status != "idle" || terminal.Turn != 2 {
+	if !terminal.Reported || terminal.Status == nil || terminal.Status.State != "idle" || terminal.Turn != 2 {
 		t.Errorf("terminal = %+v, want the readiness record", terminal)
 	}
 	if got := strings.Join(runner.calls[0].args, " "); got != "get lassie-run1" {
