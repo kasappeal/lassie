@@ -250,6 +250,8 @@ import { closeWorkflowConfirmModal, closeWorkflowNameModal, confirmWorkflowModal
       return;
     }
     if (isNewRunModalOpen()) return;
+    const chatProjectModalOpen = document.getElementById("chat-project-modal");
+    if (chatProjectModalOpen && !chatProjectModalOpen.hidden) return;
     const wfNameModalOpen = document.getElementById("workflow-name-modal");
     if (wfNameModalOpen && !wfNameModalOpen.hidden) return;
     const wfConfirmModalOpen = document.getElementById("workflow-confirm-modal");

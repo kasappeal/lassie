@@ -117,6 +117,16 @@
 
   export const terminalPrefsListeners = new Set();
 
+  // xterm's DOM renderer interpolates fontFamily unescaped into a <style>
+  // element, so a value reaching it must not be able to close the declaration
+  // or the rule. Allow only letters, digits, spaces, and , ' " . _ - with
+  // balanced quotes; anything else falls back to the default.
+  function isSafeFontFamily(value) {
+    if (!/^[\p{L}\p{N} ,'"._-]+$/u.test(value)) return false;
+    const count = (ch) => value.split(ch).length - 1;
+    return count('"') % 2 === 0 && count("'") % 2 === 0;
+  }
+
   function normalizeTerminalField(field, raw) {
     if (typeof raw !== "string") return TERMINAL_PREF_DEFAULTS[field];
     const value = raw.trim();
@@ -135,7 +145,8 @@
     }
     if (field === "fontFamily") {
       if (value === "") return TERMINAL_PREF_DEFAULTS.fontFamily;
-      return value.slice(0, 200);
+      const family = value.slice(0, 200);
+      return isSafeFontFamily(family) ? family : TERMINAL_PREF_DEFAULTS.fontFamily;
     }
     if (field === "cursorStyle") {
       return value === "block" || value === "underline" || value === "bar" ? value : TERMINAL_PREF_DEFAULTS.cursorStyle;

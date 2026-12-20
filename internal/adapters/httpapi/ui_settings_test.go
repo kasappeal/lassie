@@ -378,6 +378,11 @@ for (const routeKind of routeKinds) {
 const allKinds = ["board"].concat(routeKinds);
 for (const routeKind of allKinds) {
   state.routeKind = routeKind;
+  state.selectedRunId = null;
+  state.focusedRunId = null;
+  // A leftover focused control from an earlier loop would make the handler
+  // return early and hide a missing .xterm guard.
+  document.activeElement = null;
   sideEffects.length = 0;
   for (const [key, extra] of [
     ["a", {}], ["Escape", {}], ["s", { ctrlKey: true }], ["w", { ctrlKey: true }], ["/", {}]
@@ -389,6 +394,23 @@ for (const routeKind of allKinds) {
     assert(sideEffects.length === 0, routeKind + " .xterm key " + key + " must not trigger side effects");
   }
 }
+
+// Board shortcuts are suppressed while the chat-project modal is open.
+state.routeKind = "board";
+state.selectedRunId = null;
+document.activeElement = null;
+elements["chat-project-modal"].hidden = false;
+sideEffects.length = 0;
+for (const key of ["/", "n", "p", "P", "j"]) {
+  const e = ev(key);
+  handleBoardKeydown(e);
+  assert(e.getPreventCount() === 0, "board key " + key + " must not preventDefault while the chat-project modal is open");
+}
+assert(sideEffects.length === 0, "no board side effects while the chat-project modal is open: " + JSON.stringify(sideEffects));
+elements["chat-project-modal"].hidden = true;
+const slashAfterModal = ev("/");
+handleBoardKeydown(slashAfterModal);
+assert(slashAfterModal.getPreventCount() === 1, "board shortcuts work again once the chat-project modal is closed");
 
 // Ctrl/Cmd+S saves the open project/workflow editor on the Settings detail routes, and is a no-op otherwise.
 state.routeKind = "project-detail";

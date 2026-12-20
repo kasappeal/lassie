@@ -79,6 +79,12 @@ assert.equal(mod.normalizeTerminalPrefs({ cursorBlink: "off" }).cursorBlink, fal
 assert.equal(mod.normalizeTerminalPrefs({ cursorBlink: "on" }).cursorBlink, true);
 assert.equal(mod.normalizeTerminalPrefs({ fontFamily: "  Fira Code  " }).fontFamily, "Fira Code");
 assert.equal(mod.normalizeTerminalPrefs({ fontFamily: "x".repeat(250) }).fontFamily.length, 200);
+assert.equal(mod.normalizeTerminalPrefs({ fontFamily: "'JetBrains Mono', \"Fira Code\", monospace" }).fontFamily, "'JetBrains Mono', \"Fira Code\", monospace");
+// xterm writes fontFamily unescaped into a <style> element: values that could
+// break out of the declaration or rule, or leave a quote open, fall back.
+for (const bad of ["x;}body{display:none}.a{", "a; color: red", "a}", "{", "a\\22 b", "url(//evil/x)", "</style><b>", "a/*", "'open", "\"open", "a\nb", "a@import"]) {
+  assert.equal(mod.normalizeTerminalPrefs({ fontFamily: bad }).fontFamily, defaults.fontFamily, "unsafe font family must fall back: " + JSON.stringify(bad));
+}
 
 storageMap.set("lassie.terminal.fontSize", "20");
 storageMap.set("lassie.terminal.lineHeight", "1.5");
@@ -298,6 +304,8 @@ assert.equal(fitInstances[0].fitCount, 4);
 storageMap.set("lassie.terminal.fontSize", "24");
 for (const fn of windowListeners.storage) fn({ key: "unrelated.key" });
 assert.equal(terminalInstances[0].options.fontSize, 22, "unrelated storage key must not reload");
+for (const fn of windowListeners.storage) fn({ key: "lassie.theme" });
+assert.equal(terminalInstances[0].options.fontSize, 22, "other lassie.* storage keys must not reload terminal prefs");
 
 storageMap.set("lassie.terminal.fontSize", "25");
 for (const fn of windowListeners.storage) fn({ key: null });
