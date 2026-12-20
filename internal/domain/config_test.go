@@ -36,3 +36,14 @@ func TestConfigValidateExecutors(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigValidateClaudeUnderHerdrExecutors(t *testing.T) {
+	for _, executor := range []string{ExecutorHerdrcore, ExecutorHerdrapp} {
+		cfg := validConfigWithExecutor(executor)
+		cfg.Defaults.Harness = "claude"
+		cfg.Defaults.Coordinator.Harness = "claude"
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate() under %s error = %v, want claude accepted", executor, err)
+		}
+	}
+}

@@ -511,8 +511,6 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{name: "relative project path", content: "version: 1\nprojects:\n  lassie:\n    path: Projects/Lassie\n"},
 		{name: "zero parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: 0\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "negative parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: -1\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "claude workers under herdr-core", content: "version: 1\ndefaults:\n  executor: herdr-core\n  harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "claude coordinator under herdr-app", content: "version: 1\ndefaults:\n  executor: herdr-app\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "unknown executor", content: "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  lassie:\n    path: /lassie\n"},
 	}
 
@@ -523,6 +521,13 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 				t.Fatal("Load() error = nil, want validation or decoding error")
 			}
 		})
+	}
+}
+
+func TestLoadClaudeUnderHerdrCore(t *testing.T) {
+	path := writeConfig(t, "version: 1\ndefaults:\n  executor: herdr-core\n  harness: claude\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n")
+	if _, err := Load(path); err != nil {
+		t.Fatalf("Load() error = %v, want claude accepted under herdr-core", err)
 	}
 }
 

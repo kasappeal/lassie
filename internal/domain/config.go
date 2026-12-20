@@ -136,19 +136,6 @@ func (c Config) coordinatorThinking(thinking string) string {
 	return c.Defaults.Thinking
 }
 
-// checkExecutorHarness rejects harnesses the configured executor cannot
-// run. herdr-core and herdr-app launch pi only: they read agent status from
-// pi's own terminal reports.
-func (c Config) checkExecutorHarness(where, harness string) error {
-	switch c.Defaults.Executor {
-	case ExecutorHerdrcore, ExecutorHerdrapp:
-		if harness != DefaultHarness {
-			return fmt.Errorf("%s: executor %s only runs the pi harness, got %q", where, c.Defaults.Executor, harness)
-		}
-	}
-	return nil
-}
-
 func (c Config) Validate() error {
 	if c.Version != 1 {
 		return fmt.Errorf("config version must be 1, got %d", c.Version)
@@ -170,9 +157,6 @@ func (c Config) Validate() error {
 	if err := ValidateHarness(c.Defaults.Harness, c.Defaults.Thinking); err != nil {
 		return fmt.Errorf("defaults: %w", err)
 	}
-	if err := c.checkExecutorHarness("defaults", c.Defaults.Harness); err != nil {
-		return err
-	}
 	if len(c.Projects) == 0 {
 		return fmt.Errorf("at least one project is required")
 	}
@@ -183,9 +167,6 @@ func (c Config) Validate() error {
 	// level its harness receives is checked, not only the declared one.
 	if err := ValidateHarness(c.Defaults.Coordinator.Harness, c.coordinatorThinking(c.Defaults.Coordinator.Thinking)); err != nil {
 		return fmt.Errorf("default coordinator: %w", err)
-	}
-	if err := c.checkExecutorHarness("default coordinator", c.Defaults.Coordinator.Harness); err != nil {
-		return err
 	}
 	if c.Defaults.Coordinator.MaxDeaths < 1 {
 		return fmt.Errorf("default coordinator max_deaths must be at least 1, got %d", c.Defaults.Coordinator.MaxDeaths)
@@ -205,9 +186,6 @@ func (c Config) Validate() error {
 		}
 		if err := ValidateHarness(coordinator.Harness, c.coordinatorThinking(coordinator.Thinking)); err != nil {
 			return fmt.Errorf("coordinator %q: %w", id, err)
-		}
-		if err := c.checkExecutorHarness(fmt.Sprintf("coordinator %q", id), coordinator.Harness); err != nil {
-			return err
 		}
 		if coordinator.MaxDeaths < 1 {
 			return fmt.Errorf("coordinator %q: max_deaths must be at least 1, got %d", id, coordinator.MaxDeaths)
