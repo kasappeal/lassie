@@ -89,6 +89,11 @@ func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.Workf
 	return domain.WorkflowStep{ID: stepID}
 }
 
+// AttachCommand is the command that attaches a terminal to a session.
+func (e Executor) AttachCommand(session string) ([]string, error) {
+	return Attach(session), nil
+}
+
 // stepLaunch resolves a step's harness type and launch arguments from its
 // harness profile: the step's own, or defaults.harness.
 func (e Executor) stepLaunch(run domain.TaskRun, definition domain.WorkflowStep) (string, []string, error) {

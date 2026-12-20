@@ -1061,3 +1061,11 @@ func TestNameHelpers(t *testing.T) {
 }
 
 var _ app.RunExecutor = Executor{}
+
+func TestExecutorAttachCommand(t *testing.T) {
+	executor := NewExecutor(NewClient(&fakeRunner{}), nil, "", domain.Config{}, nil, "", "", "")
+	got, err := executor.AttachCommand("lassie-run1-build")
+	if err != nil || strings.Join(got, " ") != "hc attach lassie-run1-build" {
+		t.Errorf("AttachCommand() = %v, %v, want hc attach", got, err)
+	}
+}

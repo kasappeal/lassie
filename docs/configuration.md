@@ -50,6 +50,8 @@ defaults:
     harness: claude-sonnet    # profile name — the coordinators' harness (required; does not follow defaults.harness)
     max_deaths: 2             # dead coordinators tolerated before a run waits
     close_tabs: true          # close step tabs when a step succeeds
+  chat:
+    harness: pi-explore       # optional profile name — the Web UI's chat terminal
 
 coordinators:                 # named manager personas (all fields optional
   builder:                    #   unless noted; unset values inherit from
@@ -79,6 +81,7 @@ projects:
 - `defaults.coordinator.harness` — **required**: the profile of the built-in persona and of every entry in `coordinators` that sets no `harness`. It does not follow `defaults.harness`.
 - `defaults.setup_script`, `defaults.step_script`, `defaults.teardown_script` — optional default lifecycle and step scripts inherited by projects that do not declare their own. Relative paths resolve against the directory containing `config.yaml`.
 - `defaults.coordinator.close_tabs` — whether to close a step's execution tab once the step succeeds (default `true`). Honored under the `herdr` and `herdr-app` executors (under `herdr-app` only when the step's tab id was resolved and persisted as `pane_id.<step>`; command steps close on exit code `0`). The coordinator's own tab and any failed or waiting step tabs are never closed automatically. Under `herdr-core` it has no effect: finished terminals stay open for inspection.
+- `defaults.chat.harness` — optional: the profile the Web UI's [chat](glossary.md) runs. Without it the `Chat` button opens a terminal that reports chat is not configured. Chat runs the harness in the project's checkout, not a worktree, and nothing stops it from editing files unless the profile's `args` do (for pi, `args: ["--tools", "read,grep,find,ls"]` makes it read-only). There is no per-project override. Chat is a direct child of the service, so it works under every executor, even for a `type: claude` profile under `herdr-core`. The project's `step_script` is not used. A pi chat discovers the project's `.agents/skills` from its working folder; Claude Code does not read `.agents/skills`.
 - `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `harness` (a profile name), `max_deaths`, and `close_tabs` are optional and inherit from `defaults.coordinator`. A project referencing a missing id is a configuration error.
 - `projects.<name>.workflows` — the **allowlist**: what this project's coordinator may triage among. Every allowlisted workflow must declare a `description`. Omit the list and the coordinator may choose any registered workflow.
 - `projects.<name>.setup_script`, `projects.<name>.step_script`, `projects.<name>.teardown_script` — optional per-project overrides for the run lifecycle and step scripts. Unset fields inherit from `defaults`; relative paths resolve against `projects.<name>.path`.

@@ -17,6 +17,9 @@
   } catch (_) {}
 })();
 </script>
+<link rel="stylesheet" href="/assets/xterm/xterm.css">
+<script src="/assets/xterm/xterm.js"></script>
+<script src="/assets/xterm/addon-fit.js"></script>
 <style>
 :root {
   --bg: #0d0f14;
@@ -1533,6 +1536,25 @@ main {
 .workflow-prompt-input { overflow-y: auto; resize: vertical; }
 .workflow-detail-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--faint); }
 /* Projects catalog and editor */
+.chat-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.chat-picker { display: flex; flex-direction: column; gap: 8px; max-width: 520px; padding: 16px 18px; overflow-y: auto; }
+.chat-picker button { text-align: left; }
+.chat-path { font-size: 12px; color: var(--muted); font-weight: 400; }
+#chat-project-search { width: 100%; box-sizing: border-box; }
+.chat-terminal-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #0d0f14; }
+.chat-terminal { flex: 1; min-height: 0; padding: 8px 10px; }
+.chat-terminal .xterm-viewport { background-color: transparent !important; }
+.attach-modal { height: min(86vh, 820px); display: flex; flex-direction: column; }
+.attach-modal .chat-terminal-wrap { border-radius: 0 0 10px 10px; overflow: hidden; }
+.dag-attach { align-self: flex-start; margin-top: 4px; padding: 1px 7px; font-size: 11px; line-height: 1.5; }
+.chat-status { flex: none; padding: 6px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); background: var(--surface); }
+.chat-status.error { color: var(--error-text); }
 .projects-view {
   flex: 1;
   min-height: 0;
@@ -1766,6 +1788,7 @@ main {
       </div>
     </div>
 
+    <button type="button" id="chat-btn" class="primary" aria-label="New chat" title="Chat about a project"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
     <button type="button" id="new-run-btn" class="primary" aria-label="New Run" title="New Run">+</button>
   </div>
 </header>
@@ -1792,6 +1815,23 @@ main {
         </div>
       </div>
       <div id="workflows-content" class="workflows-content"></div>
+    </div>
+    <div id="chat-view" class="chat-view" hidden>
+      <div class="page-head">
+        <div class="page-title-block">
+          <div class="page-kicker" id="chat-page-kicker">Chat</div>
+          <h1 class="page-title" id="chat-page-title">Chat</h1>
+        </div>
+        <div class="page-head-actions">
+          <button type="button" id="chat-end-btn" class="danger drawer-cancel-btn" aria-label="End chat" title="End chat" hidden>
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="chat-content" class="chat-content" style="flex:1;min-height:0;display:flex;flex-direction:column;"></div>
     </div>
     <div id="projects-view" class="projects-view" hidden>
       <div class="page-head">
@@ -1821,6 +1861,7 @@ main {
     <div class="drawer-head">
       <span id="drawer-title" class="drawer-title"></span>
       <div class="spacer"></div>
+      <button type="button" id="drawer-attach-btn" title="Open the coordinator's terminal" hidden>Attach</button>
       <button type="button" id="drawer-cancel-btn" class="danger drawer-cancel-btn" aria-label="Cancel Run" title="Cancel Run" hidden>
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
@@ -1839,6 +1880,33 @@ main {
       <button type="button" id="drawer-close-btn" class="ghost" title="Close (Esc)">✕</button>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
+  </div>
+</div>
+
+<div id="chat-project-modal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="chat-project-title">
+    <div class="modal-head">
+      <span id="chat-project-title">Chat about a project</span>
+      <button type="button" id="chat-project-close-btn" class="ghost">✕</button>
+    </div>
+    <div class="modal-body">
+      <input type="search" id="chat-project-search" placeholder="Filter projects…" autocomplete="off" aria-label="Filter projects">
+      <div id="chat-project-list" class="chat-picker" style="max-width:none;padding:8px 0 0"></div>
+    </div>
+  </div>
+</div>
+
+<div id="attach-modal" class="modal-backdrop" hidden>
+  <div class="run-modal attach-modal" role="dialog" aria-modal="true" aria-label="Agent terminal" aria-labelledby="attach-title">
+    <div class="drawer-head">
+      <span id="attach-title" class="drawer-title"></span>
+      <div class="spacer"></div>
+      <button type="button" id="attach-close-btn" class="ghost" title="Detach (the agent keeps running)">✕</button>
+    </div>
+    <div class="chat-terminal-wrap">
+      <div id="attach-terminal" class="chat-terminal"></div>
+      <div id="attach-status" class="chat-status">Connecting…</div>
+    </div>
   </div>
 </div>
 
@@ -3255,7 +3323,7 @@ main {
     }
   }
 
-  function dagNodeHTML(st, selectedStepId, stepDurations) {
+  function dagNodeHTML(st, selectedStepId, stepDurations, attachSteps) {
     const s = st.status || "pending";
     const isSelected = selectedStepId === st.step_id;
     const attemptHTML = st.attempts && st.attempts > 0
@@ -3276,6 +3344,7 @@ main {
             ${stateIconSVG(s)}
           </div>
           ${timeHTML}
+          ${attachSteps && attachSteps.has(st.step_id) ? `<button type="button" class="dag-attach" data-attach-step="${escapeHTML(st.step_id)}" title="Open this step's terminal">Attach</button>` : ""}
         </div>
       `;
   }
@@ -3317,9 +3386,9 @@ main {
     return "pending";
   }
 
-  function dagUnitHTML(unit, selectedStepId, stepDurations) {
-    if (!unit.group) return dagNodeHTML(unit.steps[0], selectedStepId, stepDurations);
-    const nodes = unit.steps.map(st => dagNodeHTML(st, selectedStepId, stepDurations)).join("");
+  function dagUnitHTML(unit, selectedStepId, stepDurations, attachSteps) {
+    if (!unit.group) return dagNodeHTML(unit.steps[0], selectedStepId, stepDurations, attachSteps);
+    const nodes = unit.steps.map(st => dagNodeHTML(st, selectedStepId, stepDurations, attachSteps)).join("");
     return `
         <div class="dag-branch" data-group="${escapeHTML(unit.group)}">
           <div class="dag-branch-head"><span class="dag-step-id" title="${escapeHTML(unit.group)}">${escapeHTML(unit.group)}</span></div>${nodes}</div>
@@ -3346,9 +3415,12 @@ main {
     const selectedStepId = (state.selectedStepByRun && state.selectedStepByRun[run.id]) || null;
     const stepDurations = computeStepDurations(state.eventsByRun[run.id] || [], Date.now());
     const units = dagUnits(steps);
+    const attachSteps = new Set(run.attachable
+      ? steps.filter(st => run.metadata && run.metadata["agent_name." + st.step_id]).map(st => st.step_id)
+      : []);
     const parts = [];
     units.forEach((unit, idx) => {
-      parts.push(dagUnitHTML(unit, selectedStepId, stepDurations));
+      parts.push(dagUnitHTML(unit, selectedStepId, stepDurations, attachSteps));
       if (idx < units.length - 1) {
         const s = dagUnitStatus(unit);
         const arrowClass = s === "succeeded" ? "done" : (s === "running" ? "active" : "");
@@ -3499,6 +3571,12 @@ main {
     if (titleEl) {
       titleEl.textContent = taskTitle || run.id;
       titleEl.title = taskTitle || run.id;
+    }
+
+    const attachBtn = document.getElementById("drawer-attach-btn");
+    if (attachBtn) {
+      attachBtn.hidden = !(run.attachable && run.metadata && run.metadata.agent_name);
+      attachBtn.dataset.runId = run.id;
     }
 
     const cancelBtn = document.getElementById("drawer-cancel-btn");
@@ -3680,6 +3758,15 @@ main {
           toggleSelectedStep(run.id, node.dataset.stepId);
         }
       });
+    });
+
+    // Attach buttons on step nodes open that step's terminal without selecting the step
+    bodyEl.querySelectorAll("[data-attach-step]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        openAttachModal(run.id, btn.dataset.attachStep);
+      });
+      btn.addEventListener("keydown", e => e.stopPropagation());
     });
 
     // Sync pipeline graph overflow fades and track horizontal scrolling
@@ -3974,6 +4061,13 @@ main {
       } catch (_) {}
       if (name) return { kind: "project-detail", name };
     }
+    if (path.startsWith("chat/")) {
+      let name = path.slice("chat/".length);
+      try {
+        name = decodeURIComponent(name);
+      } catch (_) {}
+      if (name) return { kind: "chat-terminal", name };
+    }
     if (path === "workflows" || path === "workflows/") return { kind: "workflows", name: null };
     if (path.startsWith("workflows/")) {
       let name = path.slice("workflows/".length);
@@ -3989,6 +4083,7 @@ main {
     if (!route) return "#/";
     if (route.kind === "projects") return "#/projects";
     if (route.kind === "project-detail") return `#/projects/${encodeURIComponent(route.name || "")}`;
+    if (route.kind === "chat-terminal") return `#/chat/${encodeURIComponent(route.name || "")}`;
     if (route.kind === "workflows") return "#/workflows";
     if (route.kind === "workflow-detail") return `#/workflows/${encodeURIComponent(route.name || "")}`;
     return "#/";
@@ -3999,6 +4094,9 @@ main {
     const isBoard = !kind || kind === "board";
     const isWorkflows = kind === "workflows" || kind === "workflow-detail";
     const isProjects = kind === "projects" || kind === "project-detail";
+    const isChat = kind === "chat-terminal";
+    const chatView = document.getElementById("chat-view");
+    if (chatView) chatView.hidden = !isChat;
     const boardView = document.getElementById("board-view");
     const workflowsView = document.getElementById("workflows-view");
     const projectsView = document.getElementById("projects-view");
@@ -4824,11 +4922,173 @@ main {
     }
   }
 
+  // Chat: a real terminal in the browser running the harness from
+  // defaults.chat.harness in the project's checkout. Nothing is persisted;
+  // leaving the page or ending the chat kills the process.
+  let chatSession = null;
+
+  // mountTerminal shows a server-side terminal in host over the WebSocket at
+  // wsPath (a path with its query, without cols and rows). It is shared by the
+  // chat and by attaching to a run's agent sessions. The returned object's
+  // dispose() closes the socket, which ends or detaches the server process.
+  function mountTerminal(host, status, wsPath, readyMessage, onEnded) {
+    const term = new Terminal({ cursorBlink: true, fontSize: 13, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", theme: { background: "#0d0f14" } });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(host);
+    fit.fit();
+
+    const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+    const sep = wsPath.includes("?") ? "&" : "?";
+    const ws = new WebSocket(`${scheme}://${window.location.host}${wsPath}${sep}cols=${term.cols}&rows=${term.rows}`);
+    ws.binaryType = "arraybuffer";
+    const encoder = new TextEncoder();
+    const observer = new ResizeObserver(() => { try { fit.fit(); } catch (_) {} });
+    observer.observe(host);
+    const session = { ws, term, observer, closing: false };
+    session.dispose = () => {
+      session.closing = true;
+      try { ws.close(); } catch (_) {}
+      try { observer.disconnect(); } catch (_) {}
+      try { term.dispose(); } catch (_) {}
+    };
+
+    let opened = false;
+    ws.onopen = () => {
+      opened = true;
+      if (readyMessage) status.textContent = readyMessage;
+      term.focus();
+    };
+    ws.onmessage = ev => {
+      term.write(typeof ev.data === "string" ? ev.data : new Uint8Array(ev.data));
+    };
+    ws.onclose = ev => {
+      if (session.closing) return;
+      status.hidden = false;
+      status.classList.add("error");
+      if (ev.reason) status.textContent = ev.reason;
+      else status.textContent = opened ? "The session ended." : "Could not open the terminal.";
+      if (onEnded) onEnded();
+    };
+    term.onData(data => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+    });
+    term.onResize(({ cols, rows }) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
+    });
+    return session;
+  }
+
+  function closeChatTerminal() {
+    const session = chatSession;
+    if (!session) return;
+    chatSession = null;
+    session.dispose();
+    const endBtn = document.getElementById("chat-end-btn");
+    if (endBtn) endBtn.hidden = true;
+  }
+
+  // The Chat button opens the chat on the project the board is filtered to,
+  // or asks which project to talk about.
+  function startChat() {
+    if (state.projectFilter) {
+      navigateHash(`#/chat/${encodeURIComponent(state.projectFilter)}`);
+      return;
+    }
+    openChatProjectModal();
+  }
+
+  const chatProjectModalEl = document.getElementById("chat-project-modal");
+  const chatProjectSearchEl = document.getElementById("chat-project-search");
+  const chatProjectListEl = document.getElementById("chat-project-list");
+
+  function renderChatProjectList() {
+    const query = chatProjectSearchEl.value.trim().toLowerCase();
+    const projects = (state.projects || []).filter(p => !query || p.name.toLowerCase().includes(query) || String(p.path || "").toLowerCase().includes(query));
+    chatProjectListEl.innerHTML = projects.length
+      ? projects.map(p => `<button type="button" data-chat-project="${escapeHTML(p.name)}"><strong>${escapeHTML(p.name)}</strong><br><span class="chat-path">${escapeHTML(p.path || "")}</span></button>`).join("")
+      : `<div class="chat-status" style="border:0;background:none">No matching projects.</div>`;
+  }
+
+  function openChatProjectModal() {
+    chatProjectSearchEl.value = "";
+    renderChatProjectList();
+    chatProjectModalEl.hidden = false;
+    chatProjectSearchEl.focus();
+  }
+
+  function closeChatProjectModal() {
+    chatProjectModalEl.hidden = true;
+  }
+
+  function chooseChatProject(name) {
+    closeChatProjectModal();
+    navigateHash(`#/chat/${encodeURIComponent(name)}`);
+  }
+
+  function openChatTerminal(project) {
+    const content = document.getElementById("chat-content");
+    const title = document.getElementById("chat-page-title");
+    const endBtn = document.getElementById("chat-end-btn");
+    if (title) title.textContent = project;
+    if (!content) return;
+    if (typeof Terminal === "undefined" || typeof FitAddon === "undefined") {
+      content.innerHTML = `<div class="chat-picker"><div class="chat-status error">The terminal could not be loaded.</div></div>`;
+      return;
+    }
+    content.innerHTML = `<div class="chat-terminal-wrap"><div id="chat-terminal" class="chat-terminal"></div><div id="chat-status" class="chat-status" hidden></div></div>`;
+    const host = document.getElementById("chat-terminal");
+    const status = document.getElementById("chat-status");
+    chatSession = mountTerminal(host, status,
+      `/v1/chat/terminal?project=${encodeURIComponent(project)}`,
+      "",
+      () => { if (endBtn) endBtn.hidden = true; });
+    if (endBtn) endBtn.hidden = false;
+  }
+
+  // Attach: open a live agent session of a run (the coordinator, or a step's
+  // worker) as a terminal. Closing it only detaches; the agent keeps running.
+  // Typing goes straight to the agent and is not recorded in the run's history.
+  let attachSession = null;
+
+  function closeAttachModal() {
+    if (attachSession) {
+      attachSession.dispose();
+      attachSession = null;
+    }
+    const modal = document.getElementById("attach-modal");
+    if (modal) modal.hidden = true;
+  }
+
+  function openAttachModal(runId, stepId) {
+    if (typeof Terminal === "undefined" || typeof FitAddon === "undefined") return;
+    closeAttachModal();
+    const modal = document.getElementById("attach-modal");
+    const title = document.getElementById("attach-title");
+    const host = document.getElementById("attach-terminal");
+    const status = document.getElementById("attach-status");
+    status.classList.remove("error");
+    status.textContent = "Connecting…";
+    title.textContent = stepId ? `${runId} / ${stepId}` : `${runId} / coordinator`;
+    host.innerHTML = "";
+    modal.hidden = false;
+    const query = stepId ? `?step=${encodeURIComponent(stepId)}` : "";
+    attachSession = mountTerminal(host, status,
+      `/v1/runs/${encodeURIComponent(runId)}/terminal${query}`,
+      "Attached. What you type goes straight to the agent and is not recorded in the run's history. Closing detaches.");
+  }
+
+  const attachCloseBtnEl = document.getElementById("attach-close-btn");
+  if (attachCloseBtnEl) attachCloseBtnEl.addEventListener("click", closeAttachModal);
+  const drawerAttachBtnEl = document.getElementById("drawer-attach-btn");
+  if (drawerAttachBtnEl) drawerAttachBtnEl.addEventListener("click", () => openAttachModal(drawerAttachBtnEl.dataset.runId, ""));
+
   function renderRoute() {
     const route = parseHashRoute(currentLocationHash());
     const nextHash = routeHash(route);
     const routeName = route.name || null;
     const changed = state.routeKind !== route.kind || state.workflowName !== routeName || state.projectName !== routeName;
+    closeChatTerminal();
     state.routeKind = route.kind;
     state.workflowName = route.kind === "workflow-detail" ? route.name : null;
     state.projectName = route.kind === "project-detail" ? route.name : null;
@@ -4851,6 +5111,10 @@ main {
     state.selectedRunId = null;
     state.lastDrawerSig = "";
     renderDrawer();
+    if (route.kind === "chat-terminal") {
+      openChatTerminal(route.name);
+      return;
+    }
     if (route.kind === "projects") {
       state.pendingNewProject = null;
       state.projectEditor = null;
@@ -6223,6 +6487,27 @@ main {
   if (newProjectBtnEl) {
     newProjectBtnEl.addEventListener("click", openNewProjectModal);
   }
+  const chatBtnEl = document.getElementById("chat-btn");
+  if (chatBtnEl) chatBtnEl.addEventListener("click", startChat);
+  const chatEndBtnEl = document.getElementById("chat-end-btn");
+  if (chatEndBtnEl) chatEndBtnEl.addEventListener("click", () => navigateHash("#/"));
+  if (chatProjectModalEl) {
+    document.getElementById("chat-project-close-btn").addEventListener("click", closeChatProjectModal);
+    chatProjectModalEl.addEventListener("click", e => {
+      if (e.target === chatProjectModalEl) closeChatProjectModal();
+      const btn = e.target && typeof e.target.closest === "function" ? e.target.closest("[data-chat-project]") : null;
+      if (btn) chooseChatProject(btn.dataset.chatProject);
+    });
+    chatProjectSearchEl.addEventListener("input", renderChatProjectList);
+    chatProjectSearchEl.addEventListener("keydown", e => {
+      if (e.key !== "Enter") return;
+      const first = chatProjectListEl.querySelector("[data-chat-project]");
+      if (first) {
+        e.preventDefault();
+        chooseChatProject(first.dataset.chatProject);
+      }
+    });
+  }
   const projectsMenuBtnEl = document.getElementById("projects-btn");
   if (projectsMenuBtnEl) {
     projectsMenuBtnEl.addEventListener("click", () => {
@@ -7098,6 +7383,9 @@ main {
 
   function handleBoardKeydown(e) {
     if (e.isComposing) return;
+    // Every key typed into a terminal belongs to the program in it: Escape,
+    // letters, and Ctrl combinations must not trigger board shortcuts.
+    if (e.target && typeof e.target.closest === "function" && e.target.closest(".xterm")) return;
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "s" || e.key === "S")) {
       const editorEl = document.getElementById("workflow-editor");
@@ -7139,6 +7427,12 @@ main {
       if (isKeybindingsModalOpen()) {
         e.preventDefault();
         closeKeybindingsModal();
+        return;
+      }
+      const chatProjectModal = document.getElementById("chat-project-modal");
+      if (chatProjectModal && !chatProjectModal.hidden) {
+        e.preventDefault();
+        chatProjectModal.hidden = true;
         return;
       }
       if (isNewRunModalOpen()) {
