@@ -1,6 +1,6 @@
 # Configuration
 
-Lassie reads two kinds of YAML: one global `config.yaml` and one file per workflow. Both are validated at service start (`lassie up` pre-flights them, so a broken setup fails in your terminal, not in a detached child's log).
+Lassie reads two kinds of YAML: one global `config.yaml` and one file per workflow. Both are validated at service start (`lassie up` pre-flights them, so a broken setup fails in your terminal, not in a detached child's log). For the wider setup — workflows, scripts, and required binaries — run `lassie doctor` (or `GET /v1/doctor`).
 
 ## Filesystem locations
 

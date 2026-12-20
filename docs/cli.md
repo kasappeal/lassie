@@ -1,6 +1,6 @@
 # CLI reference
 
-Every `lassie` command and flag. The binary has two halves: a **service** (started by `up`) and a thin **client** — everything else talks to the service over a Unix socket. Filesystem locations are in [configuration](configuration.md); the vocabulary in the [glossary](glossary.md).
+Every `lassie` command and flag. The binary has two halves: a **service** (started by `up`) and a thin **client** — everything else except `doctor` talks to the service over a Unix socket; `doctor` reviews the setup in-process. Filesystem locations are in [configuration](configuration.md); the vocabulary in the [glossary](glossary.md).
 
 ```bash
 lassie help        # this list, any time (--help and -h work too)
