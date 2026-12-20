@@ -8,6 +8,10 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Service** — the single background process (started by `lassie up`) that owns the database, spawns sessions, and answers the CLI and API. Only the service touches state.
 
+**Doctor** — the setup review: the `lassie doctor` command, `GET /v1/doctor`, and the Web UI's load-time gate. It checks `config.yaml`, coordinator prompt files, workflows and allowlists, project paths and Git repositories, scripts, executor and git binaries, and harness binaries, and reports one check per item.
+
+**Check** — one named pass/fail line of the doctor's [report](#doctor): a stable name, `ok`, and a detail (the reason on failure, or a short factual note on success). Every check is a hard failure; there are no warnings or skipped-but-reported states.
+
 **Ledger** — the SQLite state plus the append-only event history. Every transition, spawn, report, and human answer is an event; the ledger is the only complete record of what happened and why.
 
 **Event stream** — the live feed of every run's ledger events (`GET /v1/events/stream`, Server-Sent Events), in commit order. Each event carries a **sequence number** assigned when it is stored and never reused, so a client that reconnects with the last sequence it saw gets everything it missed. Deleting a run removes its history but leaves one `run_deleted` event, so deletions reach clients too. Each event also carries its run's **source**, so a client can route it without looking the run up. It is how external tools react to runs without polling.

@@ -178,6 +178,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 		api.SetSessionAttacher(attacher)
 	}
 	api.SetReloader(reloader)
+	api.SetDoctor(newDoctor(paths))
 	api.SetWorkflowEditor(workflowEditor)
 	api.SetProjectEditor(projectEditor)
 	api.SetEventFeed(store)

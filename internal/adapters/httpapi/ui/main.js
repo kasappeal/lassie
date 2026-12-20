@@ -3,6 +3,7 @@ import "./chat.js";
 import "./components.js";
 import "./composers.js";
 import "./drawer.js";
+import { applyDoctorFailure, fetchDoctorReport, renderDoctorError, renderDoctorPanel } from "./doctor.js";
 import { connectEventStream, pollAll } from "./events.js";
 import { computeStepDurations, formatDuration, relativeTime } from "./format.js";
 import { applyTheme, updateDesktopNotifButton } from "./header.js";
@@ -47,12 +48,30 @@ import "./workflows.js";
     });
   }
 
-  // Fetch right away instead of waiting for the stream to open; opening it
-  // refreshes again, covering events committed in between.
-  applyTheme(state.theme);
-  updateDesktopNotifButton();
-  renderRoute();
-  pollAll();
-  connectEventStream();
-  setInterval(updatePipelineDurations, 1000);
-  setInterval(updateRelTimes, 1000);
+  async function bootstrap() {
+    applyTheme(state.theme);
+    updateDesktopNotifButton();
+    const board = document.getElementById("board-view");
+    let report;
+    try {
+      // GET /v1/doctor is the first request: a failed setup check must not load the board.
+      report = await fetchDoctorReport();
+    } catch (err) {
+      applyDoctorFailure();
+      renderDoctorError(err && err.message ? err.message : String(err), board);
+      return;
+    }
+    if (!report.ok) {
+      applyDoctorFailure();
+      renderDoctorPanel(report, board);
+      return;
+    }
+    // Fetch right away instead of waiting for the stream to open; opening it
+    // refreshes again, covering events committed in between.
+    renderRoute();
+    pollAll();
+    connectEventStream();
+    setInterval(updatePipelineDurations, 1000);
+    setInterval(updateRelTimes, 1000);
+  }
+  bootstrap();

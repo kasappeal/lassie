@@ -169,7 +169,7 @@ The Herdr agent state drives the rest. A worker that is `done` or `idle` has fin
 
 ## Harnesses
 
-The harness is the coding agent itself: the program that runs as the coordinator and as every worker. A **harness profile** names one way to launch it. Profiles are declared under `harnesses:` in `config.yaml`, and every `harness:` field (the defaults, `coordinators`, and workflow steps) holds a profile name. Each profile has a `type` (`pi` or `claude`), and optionally a `model`, a `thinking` level, and extra `args`. The type picks a launch adapter that turns the profile's `model` and `thinking` into that agent's own command-line flags. The executor passes those flags through when it starts a session.
+The harness is the coding agent itself: the program that runs as the coordinator and as every worker. A **harness profile** names one way to launch it. Profiles are declared under `harnesses:` in `config.yaml`, and every `harness:` field (the defaults, `coordinators`, and workflow steps) holds a profile name. Each profile has a `type` (`pi` or `claude`), and optionally a `model`, a `thinking` level, and extra `args`. The type picks a launch adapter that turns the profile's `model` and `thinking` into that agent's own command-line flags. The `type` is also the executable name that must be on `PATH`. The executor passes those flags through when it starts a session.
 
 ```yaml
 harnesses:

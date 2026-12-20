@@ -44,6 +44,11 @@ type Reloader interface {
 	Reload(ctx context.Context) (app.ReloadOutcome, error)
 }
 
+// Doctor reviews the setup on disk.
+type Doctor interface {
+	Run(ctx context.Context) app.DoctorReport
+}
+
 type Server struct {
 	submitter      RunSubmitter
 	runs           RunReader
@@ -57,6 +62,9 @@ type Server struct {
 	starter        RunStarter
 	coordinator    RunCoordinatorAPI
 	reloader       Reloader
+	doctor         Doctor
+	doctorMu       sync.Mutex
+	doctorRun      *doctorFlight
 	events         EventFeed
 	http           *http.Server
 
@@ -90,6 +98,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("GET /favicon.svg", server.handleFavicon)
 	mux.HandleFunc("GET /v1/health", server.handleHealth)
 	mux.HandleFunc("POST /v1/reload", server.handleReload)
+	mux.HandleFunc("GET /v1/doctor", server.handleDoctor)
 	mux.HandleFunc("GET /v1/projects", server.handleProjects)
 	mux.HandleFunc("GET /v1/projects/{name}", server.handleGetProject)
 	mux.HandleFunc("POST /v1/projects", server.handleCreateProject)
@@ -136,6 +145,11 @@ func (s *Server) SetConfigSource(config *app.ConfigSource) {
 // SetReloader enables the POST /v1/reload endpoint.
 func (s *Server) SetReloader(reloader Reloader) {
 	s.reloader = reloader
+}
+
+// SetDoctor enables the GET /v1/doctor endpoint.
+func (s *Server) SetDoctor(doctor Doctor) {
+	s.doctor = doctor
 }
 
 // SetWorkflowEditor enables the workflow catalog and editing endpoints.

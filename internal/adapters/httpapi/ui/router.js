@@ -103,6 +103,7 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
   }
 
   export function renderRoute() {
+    if (state.doctorFailed) return;
     const route = parseHashRoute(currentLocationHash());
     const nextHash = routeHash(route);
     const routeName = route.name || null;
@@ -158,6 +159,7 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
   }
 
   export function handleHashChange() {
+    if (state.doctorFailed) return;
     const targetRoute = parseHashRoute(currentLocationHash());
     const targetHash = routeHash(targetRoute);
     const dirtyWorkflow = workflowHasUnsavedChanges();

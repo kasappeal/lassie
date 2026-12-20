@@ -1,6 +1,6 @@
 # CLI reference
 
-Every `lassie` command and flag. The binary has two halves: a **service** (started by `up`) and a thin **client** — everything else talks to the service over a Unix socket. Filesystem locations are in [configuration](configuration.md); the vocabulary in the [glossary](glossary.md).
+Every `lassie` command and flag. The binary has two halves: a **service** (started by `up`) and a thin **client** — everything else except `doctor` talks to the service over a Unix socket; `doctor` reviews the setup in-process. Filesystem locations are in [configuration](configuration.md); the vocabulary in the [glossary](glossary.md).
 
 ```bash
 lassie help        # this list, any time (--help and -h work too)
@@ -28,6 +28,18 @@ Reloads `config.yaml`, coordinator `prompt_file` references, and every workflow 
 - Without `--json`, prints `reloaded config (<N> projects, <M> workflows, max_parallel_runs: <K>)`.
 - With `--json`, prints the raw `POST /v1/reload` response.
 - Reloading is all-or-nothing: if any file is invalid, the error is reported (`reload failed: <message>`) and the active configuration remains unchanged.
+
+### `lassie doctor [--json]`
+
+Reviews the whole setup on disk without contacting the service: `config.yaml` (load and validation), coordinator `prompt_file` readability, the workflows directory and every workflow file (including harness references), project allowlists and paths, Git repositories for `worktree: true` projects, configured scripts, executor CLI binaries, `git` when a project may use worktrees, and every referenced harness binary on `PATH`. Each item is a named pass/fail check; every failure is a hard failure.
+
+- Without `--json`, prints one line per check (`ok` or `FAIL`, name, detail) and `<passed> of <total> checks passed` on stdout, even when checks fail.
+- With `--json`, prints the report in the `GET /v1/doctor` shape (indented JSON with a trailing newline).
+- Exit `0` when every check passes; exit `1` when any check fails, after printing the report (no `lassie:` error line). Usage errors such as `lassie doctor extra` or `lassie doctor --nope` exit `1` with `lassie: usage: lassie doctor [--json]`.
+- It runs the checker in-process and opens no socket, so it works with the service down or absent.
+- The CLI's `PATH` is the calling shell's `PATH`; a detached service keeps the environment of the shell that ran `lassie up -d`, so the two can disagree. `GET /v1/doctor` shows what the service sees.
+- Script checks verify the path exists, is a regular file, and has at least one executable bit (`mode & 0o111`). They do not prove the script can launch (a wrong shebang still passes).
+- Every referenced harness profile's `type` binary is checked under every executor, including `fake`; a `fake`-executor setup with a referenced `pi` or `claude` profile still needs that binary on `PATH`.
 
 ## Runs
 
@@ -122,5 +134,5 @@ The coordinator session's own vocabulary, one verb per contract operation (see [
 
 - `help`, `--help`, `-h` print the command list.
 - Unknown commands print the error plus a pointer to `lassie help`.
-- `--json` always means "print the raw API response".
-- Exit code 0 on success; errors go to stderr prefixed with `lassie:`.
+- `--json` prints the API response shape; `lassie doctor --json` prints the report in the `GET /v1/doctor` shape, produced locally.
+- Exit code 0 on success; errors go to stderr prefixed with `lassie:`. `lassie doctor` exits `1` on failed checks after printing the report, without a `lassie:` error line.
