@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -108,6 +110,45 @@ func TestShowExternalWorktrees(t *testing.T) {
 	want := "repo set --repo id:repo-1 --external-worktree-visibility show --json"
 	if got := strings.Join(runner.calls[0].args, " "); got != want {
 		t.Errorf("set args = %q, want %q", got, want)
+	}
+}
+
+func TestExecRunnerUsesExistingDirWhenCwdIsGone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("removing the working directory is not portable on Windows")
+	}
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd() error: %v", err)
+	}
+	gone := filepath.Join(t.TempDir(), "gone")
+	if err := os.Mkdir(gone, 0o755); err != nil {
+		t.Fatalf("Mkdir() error: %v", err)
+	}
+	if err := os.Chdir(gone); err != nil {
+		t.Fatalf("Chdir() error: %v", err)
+	}
+	defer func() {
+		if err := os.Chdir(oldwd); err != nil {
+			t.Errorf("restore cwd: %v", err)
+		}
+	}()
+	if err := os.Remove(gone); err != nil {
+		t.Fatalf("Remove() error: %v", err)
+	}
+
+	runner := &execRunner{lookPath: func(string) (string, error) {
+		return "/bin/orca-ide", nil
+	}}
+	cmd, err := runner.command(context.Background(), "repo", "list", "--json")
+	if err != nil {
+		t.Fatalf("command() error: %v", err)
+	}
+	if cmd.Dir == "" {
+		t.Fatal("cmd.Dir is empty; Orca would inherit the removed cwd")
+	}
+	if _, err := os.Stat(cmd.Dir); err != nil {
+		t.Errorf("cmd.Dir %q is not usable: %v", cmd.Dir, err)
 	}
 }
 
