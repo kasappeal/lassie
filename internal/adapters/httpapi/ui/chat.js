@@ -1,18 +1,42 @@
 import { escapeHTML } from "./format.js";
 import { navigateHash } from "./router.js";
-import { state } from "./state.js";
+import { reloadTerminalPrefs, state, terminalOptionsFromPrefs, terminalPrefsListeners } from "./state.js";
 
   // Chat: a real terminal in the browser running the harness from
   // defaults.chat.harness in the project's checkout. Nothing is persisted;
   // leaving the page or ending the chat kills the process.
   let chatSession = null;
+  const openTerminals = new Set();
+
+  export function applyTerminalPrefsToOpenTerminals() {
+    const options = terminalOptionsFromPrefs(state.terminalPrefs);
+    for (const session of Array.from(openTerminals)) {
+      const term = session.term;
+      if (!term || !term.options) continue;
+      for (const key of Object.keys(options)) {
+        if (term.options[key] !== options[key]) {
+          term.options[key] = options[key];
+        }
+      }
+      try { session.fit.fit(); } catch (_) {}
+    }
+  }
+
+  terminalPrefsListeners.add(applyTerminalPrefsToOpenTerminals);
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", (e) => {
+      if (!e || e.key === null || (typeof e.key === "string" && e.key.startsWith("lassie.terminal."))) {
+        reloadTerminalPrefs();
+      }
+    });
+  }
 
   // mountTerminal shows a server-side terminal in host over the WebSocket at
   // wsPath (a path with its query, without cols and rows). It is shared by the
   // chat and by attaching to a run's agent sessions. The returned object's
   // dispose() closes the socket, which ends or detaches the server process.
   function mountTerminal(host, status, wsPath, readyMessage, onEnded) {
-    const term = new Terminal({ cursorBlink: true, fontSize: 13, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", theme: { background: "#0d0f14" } });
+    const term = new Terminal({ ...terminalOptionsFromPrefs(state.terminalPrefs), theme: { background: "#0d0f14" } });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(host);
@@ -25,9 +49,11 @@ import { state } from "./state.js";
     const encoder = new TextEncoder();
     const observer = new ResizeObserver(() => { try { fit.fit(); } catch (_) {} });
     observer.observe(host);
-    const session = { ws, term, observer, closing: false };
+    const session = { ws, term, fit, observer, closing: false };
+    openTerminals.add(session);
     session.dispose = () => {
       session.closing = true;
+      openTerminals.delete(session);
       try { ws.close(); } catch (_) {}
       try { observer.disconnect(); } catch (_) {}
       try { term.dispose(); } catch (_) {}

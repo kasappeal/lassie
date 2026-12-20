@@ -70,6 +70,152 @@
     } catch (_) {}
   }
 
+
+  export const TERMINAL_PREF_DEFAULTS = {
+    fontSize: 13,
+    lineHeight: 1,
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    cursorStyle: "block",
+    cursorBlink: true,
+    scrollback: 1000
+  };
+
+  const TERMINAL_PREF_KEYS = {
+    fontSize: "lassie.terminal.fontSize",
+    lineHeight: "lassie.terminal.lineHeight",
+    fontFamily: "lassie.terminal.fontFamily",
+    cursorStyle: "lassie.terminal.cursorStyle",
+    cursorBlink: "lassie.terminal.cursorBlink",
+    scrollback: "lassie.terminal.scrollback"
+  };
+
+  const TERMINAL_PREF_FIELDS = ["fontSize", "lineHeight", "fontFamily", "cursorStyle", "cursorBlink", "scrollback"];
+
+  export const terminalPrefsListeners = new Set();
+
+  function normalizeTerminalField(field, raw) {
+    if (typeof raw !== "string") return TERMINAL_PREF_DEFAULTS[field];
+    const value = raw.trim();
+    if (field === "fontSize") {
+      if (value === "") return TERMINAL_PREF_DEFAULTS.fontSize;
+      const n = Number(value);
+      if (!Number.isFinite(n)) return TERMINAL_PREF_DEFAULTS.fontSize;
+      return Math.min(32, Math.max(8, Math.round(n)));
+    }
+    if (field === "lineHeight") {
+      if (value === "") return TERMINAL_PREF_DEFAULTS.lineHeight;
+      const n = Number(value);
+      if (!Number.isFinite(n)) return TERMINAL_PREF_DEFAULTS.lineHeight;
+      const clamped = Math.min(2, Math.max(1, n));
+      return Math.round(clamped * 100) / 100;
+    }
+    if (field === "fontFamily") {
+      if (value === "") return TERMINAL_PREF_DEFAULTS.fontFamily;
+      return value.slice(0, 200);
+    }
+    if (field === "cursorStyle") {
+      return value === "block" || value === "underline" || value === "bar" ? value : TERMINAL_PREF_DEFAULTS.cursorStyle;
+    }
+    if (field === "cursorBlink") {
+      if (value === "on") return true;
+      if (value === "off") return false;
+      return TERMINAL_PREF_DEFAULTS.cursorBlink;
+    }
+    if (field === "scrollback") {
+      if (value === "") return TERMINAL_PREF_DEFAULTS.scrollback;
+      const n = Number(value);
+      if (!Number.isFinite(n)) return TERMINAL_PREF_DEFAULTS.scrollback;
+      return Math.min(100000, Math.max(0, Math.round(n)));
+    }
+    return TERMINAL_PREF_DEFAULTS[field];
+  }
+
+  export function normalizeTerminalPrefs(raw) {
+    const source = raw && (typeof raw === "object" || typeof raw === "function") ? raw : {};
+    const out = {};
+    for (const field of TERMINAL_PREF_FIELDS) {
+      let value;
+      try {
+        value = source[field];
+      } catch (_) {
+        value = undefined;
+      }
+      out[field] = normalizeTerminalField(field, value);
+    }
+    return out;
+  }
+
+  export function loadTerminalPrefs() {
+    const raw = {};
+    for (const field of TERMINAL_PREF_FIELDS) {
+      try {
+        raw[field] = localStorage.getItem(TERMINAL_PREF_KEYS[field]);
+      } catch (_) {
+        raw[field] = undefined;
+      }
+    }
+    return normalizeTerminalPrefs(raw);
+  }
+
+  function notifyTerminalPrefsChanged() {
+    for (const listener of Array.from(terminalPrefsListeners)) {
+      try {
+        listener();
+      } catch (_) {}
+    }
+  }
+
+  export function setTerminalPref(key, value) {
+    if (!Object.prototype.hasOwnProperty.call(TERMINAL_PREF_KEYS, key)) return;
+    let raw;
+    if (key === "cursorBlink") {
+      raw = value === true || value === "on" || value === "true" ? "on" : "off";
+    } else if (value === null || value === undefined) {
+      raw = undefined;
+    } else {
+      raw = typeof value === "string" ? value : String(value);
+    }
+    const normalized = normalizeTerminalField(key, raw);
+    state.terminalPrefs = { ...state.terminalPrefs, [key]: normalized };
+    try {
+      if (key === "fontFamily" && (typeof raw !== "string" || raw.trim() === "")) {
+        localStorage.removeItem(TERMINAL_PREF_KEYS[key]);
+      } else if (key === "cursorBlink") {
+        localStorage.setItem(TERMINAL_PREF_KEYS[key], normalized ? "on" : "off");
+      } else {
+        localStorage.setItem(TERMINAL_PREF_KEYS[key], String(normalized));
+      }
+    } catch (_) {}
+    notifyTerminalPrefsChanged();
+  }
+
+  export function resetTerminalPrefs() {
+    for (const field of TERMINAL_PREF_FIELDS) {
+      try {
+        localStorage.removeItem(TERMINAL_PREF_KEYS[field]);
+      } catch (_) {}
+    }
+    state.terminalPrefs = { ...TERMINAL_PREF_DEFAULTS };
+    notifyTerminalPrefsChanged();
+  }
+
+  export function reloadTerminalPrefs() {
+    state.terminalPrefs = loadTerminalPrefs();
+    notifyTerminalPrefsChanged();
+  }
+
+  export function terminalOptionsFromPrefs(prefs) {
+    const p = prefs || TERMINAL_PREF_DEFAULTS;
+    return {
+      cursorBlink: p.cursorBlink,
+      cursorStyle: p.cursorStyle,
+      fontSize: p.fontSize,
+      fontFamily: p.fontFamily,
+      lineHeight: p.lineHeight,
+      scrollback: p.scrollback
+    };
+  }
+
   export const state = {
     runs: [],
     projects: [],
@@ -79,6 +225,7 @@
     runStatuses: new Map(),
     hasLoadedRuns: false,
     theme: loadStoredTheme(),
+    terminalPrefs: loadTerminalPrefs(),
     desktopNotifEnabled: loadDesktopNotifPref(),
     swimLanes: loadStoredSwimLanesPref(),
     selectedRunId: null,
