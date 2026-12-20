@@ -22,7 +22,7 @@ func TestUIRefreshesFromEventStream(t *testing.T) {
 	if strings.Contains(body, "setInterval(pollAll") {
 		t.Errorf("the UI source still polls the API on a timer")
 	}
-	if !strings.Contains(body, "\n  pollAll();\n  connectEventStream();\n") {
+	if !strings.Contains(body, "\n    renderRoute();\n    pollAll();\n    connectEventStream();\n") {
 		t.Errorf("the UI source must fetch the board on load, without waiting for the stream, and connect to it")
 	}
 

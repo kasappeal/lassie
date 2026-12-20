@@ -1658,3 +1658,20 @@ main {
 .dag-attach { align-self: flex-start; margin-top: 4px; padding: 1px 7px; font-size: 11px; line-height: 1.5; }
 .chat-status { flex: none; padding: 6px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); background: var(--surface); }
 .chat-status.error { color: var(--error-text); }
+
+.doctor-panel {
+  max-width: 760px;
+  margin: 48px auto;
+  padding: 20px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.doctor-title { margin: 0 0 14px; font-size: 20px; }
+.doctor-failures { display: flex; flex-direction: column; gap: 10px; }
+.doctor-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; }
+.doctor-name { font-family: var(--mono); font-size: 12px; color: var(--error-text); }
+.doctor-detail { color: var(--text); }
+.doctor-summary { margin: 14px 0 0; color: var(--muted); }
+.doctor-error p { margin: 0; color: var(--error-text); }

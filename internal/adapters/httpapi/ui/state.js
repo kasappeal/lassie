@@ -78,6 +78,7 @@
     eventsByRun: {},
     runStatuses: new Map(),
     hasLoadedRuns: false,
+    doctorFailed: false,
     theme: loadStoredTheme(),
     desktopNotifEnabled: loadDesktopNotifPref(),
     swimLanes: loadStoredSwimLanesPref(),

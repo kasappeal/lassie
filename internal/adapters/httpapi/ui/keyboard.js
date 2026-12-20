@@ -109,6 +109,7 @@ import { closeWorkflowConfirmModal, closeWorkflowNameModal, confirmWorkflowModal
   }
 
   function handleBoardKeydown(e) {
+    if (state.doctorFailed && e.key !== "Escape") return;
     if (e.isComposing) return;
     // Every key typed into a terminal belongs to the program in it: Escape,
     // letters, and Ctrl combinations must not trigger board shortcuts.
