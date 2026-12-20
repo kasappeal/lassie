@@ -126,7 +126,16 @@ func (d *Doctor) coordinatorChecks(cfg domain.Config) []DoctorCheck {
 			continue
 		}
 		promptPath := filepath.Join(configDir, coordinator.PromptFile)
-		if _, err := d.Env.ReadFile(promptPath); err != nil {
+		// Stat first: reading a FIFO or device named by prompt_file would
+		// block or never end, and this runs inside an HTTP handler.
+		info, err := d.Env.Stat(promptPath)
+		if err == nil && !info.Mode().IsRegular() {
+			err = errors.New("not a regular file")
+		}
+		if err == nil {
+			_, err = d.Env.ReadFile(promptPath)
+		}
+		if err != nil {
 			checks = append(checks, DoctorCheck{
 				Name:   "coordinator:" + id,
 				OK:     false,

@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kasappeal/lassie/internal/adapters/httpapi"
 	"github.com/kasappeal/lassie/internal/app"
@@ -166,4 +168,44 @@ func TestDoctorEndpointUnwiredAndMethod(t *testing.T) {
 			t.Errorf("status = %d, want 405", recorder.Code)
 		}
 	})
+}
+
+type blockingDoctor struct {
+	started chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (b *blockingDoctor) Run(ctx context.Context) app.DoctorReport {
+	if b.calls.Add(1) == 1 {
+		close(b.started)
+	}
+	<-b.release
+	return app.DoctorReport{OK: true, Checks: []app.DoctorCheck{{Name: "config.yaml", OK: true, Detail: "ok"}}}
+}
+
+func TestDoctorEndpointSharesConcurrentReviews(t *testing.T) {
+	doctor := &blockingDoctor{started: make(chan struct{}), release: make(chan struct{})}
+	server := newDoctorTestServer(doctor)
+
+	const requests = 5
+	codes := make(chan int, requests)
+	for i := 0; i < requests; i++ {
+		go func() {
+			rec := httptest.NewRecorder()
+			server.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/doctor", nil))
+			codes <- rec.Code
+		}()
+	}
+	<-doctor.started
+	time.Sleep(50 * time.Millisecond)
+	close(doctor.release)
+	for i := 0; i < requests; i++ {
+		if code := <-codes; code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", code)
+		}
+	}
+	if got := doctor.calls.Load(); got != 1 {
+		t.Fatalf("doctor ran %d times for %d overlapping requests, want 1", got, requests)
+	}
 }

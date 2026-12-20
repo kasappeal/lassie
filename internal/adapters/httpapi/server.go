@@ -63,6 +63,8 @@ type Server struct {
 	coordinator    RunCoordinatorAPI
 	reloader       Reloader
 	doctor         Doctor
+	doctorMu       sync.Mutex
+	doctorRun      *doctorFlight
 	events         EventFeed
 	http           *http.Server
 

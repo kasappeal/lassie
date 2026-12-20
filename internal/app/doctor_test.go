@@ -304,6 +304,19 @@ func TestDoctorCheckFailures(t *testing.T) {
 			},
 		},
 		{
+			name: "coordinator prompt is not a regular file",
+			mutate: func(f *doctorFixture) {
+				f.env.files[doctorPromptPath] = fakeDoctorFile{mode: os.ModeNamedPipe | 0o644}
+			},
+			wantFailed: "coordinator:reviewer",
+			wantDetail: `read prompt_file "prompts/reviewer.md": not a regular file`,
+			wantNames: []string{
+				"config.yaml", "coordinator:reviewer", "workflows directory",
+				"workflow:quick-fix", "project:api allowlist", "project:api path",
+				"git", "harness:pi",
+			},
+		},
+		{
 			name: "workflows list error skips workflow and allowlist checks",
 			mutate: func(f *doctorFixture) {
 				f.workflows.listErr = errors.New("list workflows: no such directory")
