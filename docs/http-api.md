@@ -60,7 +60,7 @@ Filters combine: a run must match all of them.
 
 ### `GET /v1/runs/{id}`
 
-Run header (id, state, project, base commit, `source` (omitted when empty), timestamps, task with `id`, `title`, `slug`, `input`), steps with states and summaries, the run's visible `artifacts` (same shape as [`GET /v1/runs/{id}/artifacts`](#get-v1runsidartifacts); `[]` when none; also on every run of `GET /v1/runs`), execution metadata (executor, workspace and session identifiers; the workspace identifier `workspace_id` is empty under `herdr-core`, is the Herdr Desktop space id under `herdr-app` when the window was reachable (non-empty), and step tab ids are persisted as `pane_id.<step>` only when resolved). Each step's `group` is the id of the parallel group the step belongs to, omitted for steps outside a group — the same value the [workflow endpoint](#post-v1runsidworkflow) returns for `steps[].group`. Every `/v1/runs/{id}...` endpoint resolves `{id}` by exact run ID first, then exact task slug (returning the newest run with that slug), or a unique run ID prefix of at least 6 characters.
+Run header (id, state, `attachable` (`true` when the executor supports [attaching a terminal](#get-v1runsidterminalsteptstepcolsnrowsn), omitted otherwise), project, base commit, `source` (omitted when empty), timestamps, task with `id`, `title`, `slug`, `input`), steps with states and summaries, the run's visible `artifacts` (same shape as [`GET /v1/runs/{id}/artifacts`](#get-v1runsidartifacts); `[]` when none; also on every run of `GET /v1/runs`), execution metadata (executor, workspace and session identifiers; the workspace identifier `workspace_id` is empty under `herdr-core`, is the Herdr Desktop space id under `herdr-app` when the window was reachable (non-empty), and step tab ids are persisted as `pane_id.<step>` only when resolved). Each step's `group` is the id of the parallel group the step belongs to, omitted for steps outside a group — the same value the [workflow endpoint](#post-v1runsidworkflow) returns for `steps[].group`. Every `/v1/runs/{id}...` endpoint resolves `{id}` by exact run ID first, then exact task slug (returning the newest run with that slug), or a unique run ID prefix of at least 6 characters.
 
 ### `GET /v1/runs/{id}/events`
 
@@ -451,6 +451,16 @@ A WebSocket carrying a real terminal for a [chat](glossary.md): Lassie starts th
 - Chats are not persisted and write no ledger events. There is no limit on open chats and no idle timeout.
 - Failures happen after the upgrade and arrive as the close reason (status `1008`), because a browser cannot read the body of a failed WebSocket handshake: chat is not configured (`defaults.chat.harness` is unset), the project is unknown, or the harness cannot be launched.
 - The WebSocket handshake checks that the `Origin` matches the `Host`. Like the rest of the API, the endpoint has no authentication.
+
+### `GET /v1/runs/{id}/terminal?step=<step>&cols=<n>&rows=<n>`
+
+A WebSocket attached to one of the run's live agent sessions: the coordinator (no `step`), or the worker of step `<step>`. Lassie runs the executor's attach command in a PTY (`herdr agent attach <session>` under `herdr`, `hc attach <session>` under `herdr-core` and `herdr-app`), using the session name from run metadata (`agent_name`, or `agent_name.<step>`). The frames are the same as for [chat](#get-v1chatterminalprojectnamecolsnrowsn).
+
+- Closing the socket only kills the attach client: the agent keeps running. Verified for both `herdr agent attach` and `hc attach`.
+- Typing is allowed and goes straight to the agent. It is not recorded as a `user_messaged` event; use `POST /v1/runs/{id}/message` or `/answer` when the ledger should record it.
+- `hc attach` allows several viewers on one session. `herdr agent attach` allows one attached client per session: a second one gets Herdr's "already has an attached client" error as its terminal output and the socket closes.
+- Failures arrive as the close reason (status `1008`): the executor does not support attach (`orca`, `fake`), the run does not exist, or the coordinator or step has no live session (the session name is cleared when the agent exits).
+- A run response has `"attachable": true` when the executor supports this; the Web UI shows its `Attach` buttons only then.
 
 ### `GET /assets/xterm/{file}`
 

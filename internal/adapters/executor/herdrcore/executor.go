@@ -99,6 +99,17 @@ func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.Workf
 	return domain.WorkflowStep{ID: stepID}
 }
 
+// Attach returns the command that connects the user's terminal to a session.
+func Attach(session string) []string {
+	return []string{"hc", "attach", session}
+}
+
+// AttachCommand is the command that attaches a terminal to a session. It is
+// also the herdr-app executor's, which composes this one.
+func (e Executor) AttachCommand(session string) ([]string, error) {
+	return Attach(session), nil
+}
+
 // profileLaunch turns a harness profile into the launch arguments: the
 // adapter's flags for model and thinking, then the profile's own args. The
 // profile's type goes to the adapter so that one this executor cannot run

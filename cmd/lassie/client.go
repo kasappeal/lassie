@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kasappeal/lassie/internal/adapters/executor/herdr"
+	"github.com/kasappeal/lassie/internal/adapters/executor/herdrcore"
 	"github.com/kasappeal/lassie/internal/domain"
 )
 
@@ -646,10 +647,30 @@ func runMessageCommand(paths runtimePaths, args []string) error {
 	return nil
 }
 
+// attachCommandFor is the command that attaches the calling terminal to a
+// session, by the executor recorded in the run's metadata. Takeover is a Herdr
+// feature: hc has no equivalent.
+func attachCommandFor(executor, session string, takeover bool) ([]string, error) {
+	switch executor {
+	case domain.ExecutorHerdrcore, domain.ExecutorHerdrapp:
+		if takeover {
+			return nil, fmt.Errorf("--takeover is only supported by the herdr executor, not %s", executor)
+		}
+		return herdrcore.Attach(session), nil
+	default:
+		command := herdr.Attach(session)
+		if takeover {
+			command = append(command, "--takeover")
+		}
+		return command, nil
+	}
+}
+
 // runAttachCommand connects the user's foreground terminal to the run's agent
 // session. Herdr runs can be attached (takeover moves the session out of
-// Herdr's window into the calling terminal); orca runs are rejected because
-// Orca has no attachable session.
+// Herdr's window into the calling terminal), herdr-core and herdr-app runs
+// attach with hc; orca runs are rejected because Orca has no attachable
+// session.
 func runAttachCommand(paths runtimePaths, args []string) error {
 	flags := flag.NewFlagSet("attach", flag.ContinueOnError)
 	takeover := flags.Bool("takeover", false, "move the session out of Herdr's window into this terminal")
@@ -673,9 +694,9 @@ func runAttachCommand(paths runtimePaths, args []string) error {
 		return fmt.Errorf("run %s has no attachable session yet (executor %q)", run.ID, run.Metadata["executor"])
 	}
 
-	command := herdr.Attach(agentName)
-	if *takeover {
-		command = append(command, "--takeover")
+	command, err := attachCommandFor(run.Metadata["executor"], agentName, *takeover)
+	if err != nil {
+		return err
 	}
 	attach := exec.Command(command[0], command[1:]...)
 	attach.Stdin = os.Stdin

@@ -1708,3 +1708,10 @@ func TestRunStepCommandThroughStepScript(t *testing.T) {
 		t.Errorf("submitted command =\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestExecutorAttachCommand(t *testing.T) {
+	got, err := herdr.NewExecutor(herdr.NewClient(&fakeRunner{}), nil, "", domain.Config{}, nil, "", "", "").AttachCommand("lassie-run1-build")
+	if err != nil || !slices.Equal(got, []string{"herdr", "agent", "attach", "lassie-run1-build"}) {
+		t.Errorf("AttachCommand() = %v, %v, want herdr agent attach", got, err)
+	}
+}

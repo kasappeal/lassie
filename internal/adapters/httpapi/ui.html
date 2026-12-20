@@ -1550,6 +1550,9 @@ main {
 .chat-terminal-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #0d0f14; }
 .chat-terminal { flex: 1; min-height: 0; padding: 8px 10px; }
 .chat-terminal .xterm-viewport { background-color: transparent !important; }
+.attach-modal { height: min(86vh, 820px); display: flex; flex-direction: column; }
+.attach-modal .chat-terminal-wrap { border-radius: 0 0 10px 10px; overflow: hidden; }
+.dag-attach { align-self: flex-start; margin-top: 4px; padding: 1px 7px; font-size: 11px; line-height: 1.5; }
 .chat-status { flex: none; padding: 6px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); background: var(--surface); }
 .chat-status.error { color: var(--error-text); }
 .projects-view {
@@ -1858,6 +1861,7 @@ main {
     <div class="drawer-head">
       <span id="drawer-title" class="drawer-title"></span>
       <div class="spacer"></div>
+      <button type="button" id="drawer-attach-btn" title="Open the coordinator's terminal" hidden>Attach</button>
       <button type="button" id="drawer-cancel-btn" class="danger drawer-cancel-btn" aria-label="Cancel Run" title="Cancel Run" hidden>
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
@@ -1888,6 +1892,20 @@ main {
     <div class="modal-body">
       <input type="search" id="chat-project-search" placeholder="Filter projects…" autocomplete="off" aria-label="Filter projects">
       <div id="chat-project-list" class="chat-picker" style="max-width:none;padding:8px 0 0"></div>
+    </div>
+  </div>
+</div>
+
+<div id="attach-modal" class="modal-backdrop" hidden>
+  <div class="run-modal attach-modal" role="dialog" aria-modal="true" aria-label="Agent terminal" aria-labelledby="attach-title">
+    <div class="drawer-head">
+      <span id="attach-title" class="drawer-title"></span>
+      <div class="spacer"></div>
+      <button type="button" id="attach-close-btn" class="ghost" title="Detach (the agent keeps running)">✕</button>
+    </div>
+    <div class="chat-terminal-wrap">
+      <div id="attach-terminal" class="chat-terminal"></div>
+      <div id="attach-status" class="chat-status">Connecting…</div>
     </div>
   </div>
 </div>
@@ -3305,7 +3323,7 @@ main {
     }
   }
 
-  function dagNodeHTML(st, selectedStepId, stepDurations) {
+  function dagNodeHTML(st, selectedStepId, stepDurations, attachSteps) {
     const s = st.status || "pending";
     const isSelected = selectedStepId === st.step_id;
     const attemptHTML = st.attempts && st.attempts > 0
@@ -3326,6 +3344,7 @@ main {
             ${stateIconSVG(s)}
           </div>
           ${timeHTML}
+          ${attachSteps && attachSteps.has(st.step_id) ? `<button type="button" class="dag-attach" data-attach-step="${escapeHTML(st.step_id)}" title="Open this step's terminal">Attach</button>` : ""}
         </div>
       `;
   }
@@ -3367,9 +3386,9 @@ main {
     return "pending";
   }
 
-  function dagUnitHTML(unit, selectedStepId, stepDurations) {
-    if (!unit.group) return dagNodeHTML(unit.steps[0], selectedStepId, stepDurations);
-    const nodes = unit.steps.map(st => dagNodeHTML(st, selectedStepId, stepDurations)).join("");
+  function dagUnitHTML(unit, selectedStepId, stepDurations, attachSteps) {
+    if (!unit.group) return dagNodeHTML(unit.steps[0], selectedStepId, stepDurations, attachSteps);
+    const nodes = unit.steps.map(st => dagNodeHTML(st, selectedStepId, stepDurations, attachSteps)).join("");
     return `
         <div class="dag-branch" data-group="${escapeHTML(unit.group)}">
           <div class="dag-branch-head"><span class="dag-step-id" title="${escapeHTML(unit.group)}">${escapeHTML(unit.group)}</span></div>${nodes}</div>
@@ -3396,9 +3415,12 @@ main {
     const selectedStepId = (state.selectedStepByRun && state.selectedStepByRun[run.id]) || null;
     const stepDurations = computeStepDurations(state.eventsByRun[run.id] || [], Date.now());
     const units = dagUnits(steps);
+    const attachSteps = new Set(run.attachable
+      ? steps.filter(st => run.metadata && run.metadata["agent_name." + st.step_id]).map(st => st.step_id)
+      : []);
     const parts = [];
     units.forEach((unit, idx) => {
-      parts.push(dagUnitHTML(unit, selectedStepId, stepDurations));
+      parts.push(dagUnitHTML(unit, selectedStepId, stepDurations, attachSteps));
       if (idx < units.length - 1) {
         const s = dagUnitStatus(unit);
         const arrowClass = s === "succeeded" ? "done" : (s === "running" ? "active" : "");
@@ -3549,6 +3571,12 @@ main {
     if (titleEl) {
       titleEl.textContent = taskTitle || run.id;
       titleEl.title = taskTitle || run.id;
+    }
+
+    const attachBtn = document.getElementById("drawer-attach-btn");
+    if (attachBtn) {
+      attachBtn.hidden = !(run.attachable && run.metadata && run.metadata.agent_name);
+      attachBtn.dataset.runId = run.id;
     }
 
     const cancelBtn = document.getElementById("drawer-cancel-btn");
@@ -3730,6 +3758,15 @@ main {
           toggleSelectedStep(run.id, node.dataset.stepId);
         }
       });
+    });
+
+    // Attach buttons on step nodes open that step's terminal without selecting the step
+    bodyEl.querySelectorAll("[data-attach-step]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        openAttachModal(run.id, btn.dataset.attachStep);
+      });
+      btn.addEventListener("keydown", e => e.stopPropagation());
     });
 
     // Sync pipeline graph overflow fades and track horizontal scrolling
@@ -4890,14 +4927,63 @@ main {
   // leaving the page or ending the chat kills the process.
   let chatSession = null;
 
+  // mountTerminal shows a server-side terminal in host over the WebSocket at
+  // wsPath (a path with its query, without cols and rows). It is shared by the
+  // chat and by attaching to a run's agent sessions. The returned object's
+  // dispose() closes the socket, which ends or detaches the server process.
+  function mountTerminal(host, status, wsPath, readyMessage, onEnded) {
+    const term = new Terminal({ cursorBlink: true, fontSize: 13, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", theme: { background: "#0d0f14" } });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(host);
+    fit.fit();
+
+    const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+    const sep = wsPath.includes("?") ? "&" : "?";
+    const ws = new WebSocket(`${scheme}://${window.location.host}${wsPath}${sep}cols=${term.cols}&rows=${term.rows}`);
+    ws.binaryType = "arraybuffer";
+    const encoder = new TextEncoder();
+    const observer = new ResizeObserver(() => { try { fit.fit(); } catch (_) {} });
+    observer.observe(host);
+    const session = { ws, term, observer, closing: false };
+    session.dispose = () => {
+      session.closing = true;
+      try { ws.close(); } catch (_) {}
+      try { observer.disconnect(); } catch (_) {}
+      try { term.dispose(); } catch (_) {}
+    };
+
+    let opened = false;
+    ws.onopen = () => {
+      opened = true;
+      if (readyMessage) status.textContent = readyMessage;
+      term.focus();
+    };
+    ws.onmessage = ev => {
+      term.write(typeof ev.data === "string" ? ev.data : new Uint8Array(ev.data));
+    };
+    ws.onclose = ev => {
+      if (session.closing) return;
+      status.hidden = false;
+      status.classList.add("error");
+      if (ev.reason) status.textContent = ev.reason;
+      else status.textContent = opened ? "The session ended." : "Could not open the terminal.";
+      if (onEnded) onEnded();
+    };
+    term.onData(data => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+    });
+    term.onResize(({ cols, rows }) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
+    });
+    return session;
+  }
+
   function closeChatTerminal() {
     const session = chatSession;
     if (!session) return;
     chatSession = null;
-    session.closing = true;
-    try { session.ws.close(); } catch (_) {}
-    try { session.observer.disconnect(); } catch (_) {}
-    try { session.term.dispose(); } catch (_) {}
+    session.dispose();
     const endBtn = document.getElementById("chat-end-btn");
     if (endBtn) endBtn.hidden = true;
   }
@@ -4953,46 +5039,49 @@ main {
     content.innerHTML = `<div class="chat-terminal-wrap"><div id="chat-terminal" class="chat-terminal"></div><div id="chat-status" class="chat-status" hidden></div></div>`;
     const host = document.getElementById("chat-terminal");
     const status = document.getElementById("chat-status");
-    const term = new Terminal({ cursorBlink: true, fontSize: 13, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", theme: { background: "#0d0f14" } });
-    const fit = new FitAddon.FitAddon();
-    term.loadAddon(fit);
-    term.open(host);
-    fit.fit();
-
-    const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-    const url = `${scheme}://${window.location.host}/v1/chat/terminal?project=${encodeURIComponent(project)}&cols=${term.cols}&rows=${term.rows}`;
-    const ws = new WebSocket(url);
-    ws.binaryType = "arraybuffer";
-    const encoder = new TextEncoder();
-    const observer = new ResizeObserver(() => { try { fit.fit(); } catch (_) {} });
-    observer.observe(host);
-    const session = { ws, term, observer, closing: false };
-    chatSession = session;
+    chatSession = mountTerminal(host, status,
+      `/v1/chat/terminal?project=${encodeURIComponent(project)}`,
+      "",
+      () => { if (endBtn) endBtn.hidden = true; });
     if (endBtn) endBtn.hidden = false;
-
-    let opened = false;
-    ws.onopen = () => {
-      opened = true;
-      term.focus();
-    };
-    ws.onmessage = ev => {
-      term.write(typeof ev.data === "string" ? ev.data : new Uint8Array(ev.data));
-    };
-    ws.onclose = ev => {
-      if (session.closing) return;
-      status.hidden = false;
-      status.classList.add("error");
-      if (ev.reason) status.textContent = ev.reason;
-      else status.textContent = opened ? "The chat ended." : "Could not start the chat.";
-      if (endBtn) endBtn.hidden = true;
-    };
-    term.onData(data => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
-    });
-    term.onResize(({ cols, rows }) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
-    });
   }
+
+  // Attach: open a live agent session of a run (the coordinator, or a step's
+  // worker) as a terminal. Closing it only detaches; the agent keeps running.
+  // Typing goes straight to the agent and is not recorded in the run's history.
+  let attachSession = null;
+
+  function closeAttachModal() {
+    if (attachSession) {
+      attachSession.dispose();
+      attachSession = null;
+    }
+    const modal = document.getElementById("attach-modal");
+    if (modal) modal.hidden = true;
+  }
+
+  function openAttachModal(runId, stepId) {
+    if (typeof Terminal === "undefined" || typeof FitAddon === "undefined") return;
+    closeAttachModal();
+    const modal = document.getElementById("attach-modal");
+    const title = document.getElementById("attach-title");
+    const host = document.getElementById("attach-terminal");
+    const status = document.getElementById("attach-status");
+    status.classList.remove("error");
+    status.textContent = "Connecting…";
+    title.textContent = stepId ? `${runId} / ${stepId}` : `${runId} / coordinator`;
+    host.innerHTML = "";
+    modal.hidden = false;
+    const query = stepId ? `?step=${encodeURIComponent(stepId)}` : "";
+    attachSession = mountTerminal(host, status,
+      `/v1/runs/${encodeURIComponent(runId)}/terminal${query}`,
+      "Attached. What you type goes straight to the agent and is not recorded in the run's history. Closing detaches.");
+  }
+
+  const attachCloseBtnEl = document.getElementById("attach-close-btn");
+  if (attachCloseBtnEl) attachCloseBtnEl.addEventListener("click", closeAttachModal);
+  const drawerAttachBtnEl = document.getElementById("drawer-attach-btn");
+  if (drawerAttachBtnEl) drawerAttachBtnEl.addEventListener("click", () => openAttachModal(drawerAttachBtnEl.dataset.runId, ""));
 
   function renderRoute() {
     const route = parseHashRoute(currentLocationHash());
@@ -7294,6 +7383,9 @@ main {
 
   function handleBoardKeydown(e) {
     if (e.isComposing) return;
+    // Every key typed into a terminal belongs to the program in it: Escape,
+    // letters, and Ctrl combinations must not trigger board shortcuts.
+    if (e.target && typeof e.target.closest === "function" && e.target.closest(".xterm")) return;
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "s" || e.key === "S")) {
       const editorEl = document.getElementById("workflow-editor");

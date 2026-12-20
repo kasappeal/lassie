@@ -1478,3 +1478,10 @@ func TestExecutorStepScript(t *testing.T) {
 		}
 	})
 }
+
+func TestExecutorAttachCommandUnsupported(t *testing.T) {
+	executor := orca.NewExecutor(orca.NewClient(&fakeRunner{}), nil, "", domain.Config{}, nil, "", "", "")
+	if _, err := executor.AttachCommand("term_1"); !errors.Is(err, app.ErrAttachUnsupported) {
+		t.Errorf("AttachCommand() error = %v, want ErrAttachUnsupported", err)
+	}
+}
