@@ -16,37 +16,41 @@ type fileLimits struct {
 	MaxParallelRuns *int `yaml:"max_parallel_runs"`
 }
 
+// fileHarness is one entry of the harnesses registry.
+type fileHarness struct {
+	Type     string   `yaml:"type"`
+	Model    string   `yaml:"model"`
+	Thinking string   `yaml:"thinking"`
+	Args     []string `yaml:"args"`
+}
+
 type fileCoordinatorDefaults struct {
-	Harness       string   `yaml:"harness"`
-	HarnessParams []string `yaml:"harness_params"`
-	Model         string   `yaml:"model"`
-	Thinking      string   `yaml:"thinking"`
-	MaxDeaths     *int     `yaml:"max_deaths"`
-	CloseTabs     *bool    `yaml:"close_tabs"`
+	Harness   string `yaml:"harness"`
+	MaxDeaths *int   `yaml:"max_deaths"`
+	CloseTabs *bool  `yaml:"close_tabs"`
+}
+
+type fileChatDefaults struct {
+	Harness string `yaml:"harness"`
 }
 
 type fileDefaults struct {
 	Harness        string                   `yaml:"harness"`
-	HarnessParams  []string                 `yaml:"harness_params"`
 	Executor       string                   `yaml:"executor"`
-	Model          string                   `yaml:"model"`
-	Thinking       string                   `yaml:"thinking"`
 	SetupScript    string                   `yaml:"setup_script"`
 	StepScript     string                   `yaml:"step_script"`
 	TeardownScript string                   `yaml:"teardown_script"`
 	Coordinator    *fileCoordinatorDefaults `yaml:"coordinator"`
+	Chat           *fileChatDefaults        `yaml:"chat"`
 }
 
 // fileCoordinator is one entry of the coordinators registry.
 type fileCoordinator struct {
-	Prompt        string   `yaml:"prompt"`
-	PromptFile    string   `yaml:"prompt_file"`
-	Harness       string   `yaml:"harness"`
-	HarnessParams []string `yaml:"harness_params"`
-	Model         string   `yaml:"model"`
-	Thinking      string   `yaml:"thinking"`
-	MaxDeaths     *int     `yaml:"max_deaths"`
-	CloseTabs     *bool    `yaml:"close_tabs"`
+	Prompt     string `yaml:"prompt"`
+	PromptFile string `yaml:"prompt_file"`
+	Harness    string `yaml:"harness"`
+	MaxDeaths  *int   `yaml:"max_deaths"`
+	CloseTabs  *bool  `yaml:"close_tabs"`
 }
 
 type fileProject struct {
@@ -62,6 +66,7 @@ type fileProject struct {
 type fileConfig struct {
 	Version      int                        `yaml:"version"`
 	Limits       *fileLimits                `yaml:"limits"`
+	Harnesses    map[string]fileHarness     `yaml:"harnesses"`
 	Defaults     fileDefaults               `yaml:"defaults"`
 	Coordinators map[string]fileCoordinator `yaml:"coordinators"`
 	Projects     map[string]fileProject     `yaml:"projects"`
@@ -73,32 +78,28 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		maxParallelRuns = *raw.Limits.MaxParallelRuns
 	}
 
-	harness := raw.Defaults.Harness
-	if harness == "" {
-		harness = domain.DefaultHarness
+	harnesses := make(map[string]domain.HarnessProfile, len(raw.Harnesses))
+	for name, profile := range raw.Harnesses {
+		harnesses[name] = domain.HarnessProfile{
+			Type:     profile.Type,
+			Model:    profile.Model,
+			Thinking: profile.Thinking,
+			Args:     profile.Args,
+		}
 	}
+
 	executor := raw.Defaults.Executor
 	if executor == "" {
 		executor = domain.DefaultExecutor
 	}
 
 	coordinatorDefaults := domain.CoordinatorDefaults{
-		Harness:   domain.DefaultHarness,
-		Model:     raw.Defaults.Model,
-		Thinking:  raw.Defaults.Thinking,
 		MaxDeaths: domain.DefaultMaxCoordinatorDeaths,
 		CloseTabs: domain.DefaultCoordinatorCloseTabs,
 	}
 	if raw.Defaults.Coordinator != nil {
 		if raw.Defaults.Coordinator.Harness != "" {
 			coordinatorDefaults.Harness = raw.Defaults.Coordinator.Harness
-		}
-		coordinatorDefaults.HarnessParams = raw.Defaults.Coordinator.HarnessParams
-		if raw.Defaults.Coordinator.Model != "" {
-			coordinatorDefaults.Model = raw.Defaults.Coordinator.Model
-		}
-		if raw.Defaults.Coordinator.Thinking != "" {
-			coordinatorDefaults.Thinking = raw.Defaults.Coordinator.Thinking
 		}
 		if raw.Defaults.Coordinator.MaxDeaths != nil {
 			coordinatorDefaults.MaxDeaths = *raw.Defaults.Coordinator.MaxDeaths
@@ -114,12 +115,6 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		if harness == "" {
 			harness = coordinatorDefaults.Harness
 		}
-		// Params belong to the harness declared beside them: naming a
-		// harness drops the inherited params.
-		harnessParams := coordinator.HarnessParams
-		if coordinator.Harness == "" && harnessParams == nil {
-			harnessParams = coordinatorDefaults.HarnessParams
-		}
 		maxDeaths := coordinatorDefaults.MaxDeaths
 		if coordinator.MaxDeaths != nil {
 			maxDeaths = *coordinator.MaxDeaths
@@ -128,24 +123,13 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		if coordinator.CloseTabs != nil {
 			closeTabs = *coordinator.CloseTabs
 		}
-		model := coordinator.Model
-		if model == "" {
-			model = coordinatorDefaults.Model
-		}
-		thinking := coordinator.Thinking
-		if thinking == "" {
-			thinking = coordinatorDefaults.Thinking
-		}
 		coordinators[id] = domain.Coordinator{
-			ID:            id,
-			Prompt:        coordinator.Prompt,
-			PromptFile:    coordinator.PromptFile,
-			Harness:       harness,
-			HarnessParams: harnessParams,
-			Model:         model,
-			Thinking:      thinking,
-			MaxDeaths:     maxDeaths,
-			CloseTabs:     closeTabs,
+			ID:         id,
+			Prompt:     coordinator.Prompt,
+			PromptFile: coordinator.PromptFile,
+			Harness:    harness,
+			MaxDeaths:  maxDeaths,
+			CloseTabs:  closeTabs,
 		}
 	}
 
@@ -180,21 +164,25 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		}
 	}
 
+	chat := domain.ChatDefaults{}
+	if raw.Defaults.Chat != nil {
+		chat.Harness = raw.Defaults.Chat.Harness
+	}
+
 	return domain.Config{
 		Version: raw.Version,
 		Limits: domain.Limits{
 			MaxParallelRuns: maxParallelRuns,
 		},
+		Harnesses: harnesses,
 		Defaults: domain.Defaults{
-			Harness:        harness,
-			HarnessParams:  raw.Defaults.HarnessParams,
+			Harness:        raw.Defaults.Harness,
 			Executor:       executor,
-			Model:          raw.Defaults.Model,
-			Thinking:       raw.Defaults.Thinking,
 			SetupScript:    defaultSetupScript,
 			StepScript:     defaultStepScript,
 			TeardownScript: defaultTeardownScript,
 			Coordinator:    coordinatorDefaults,
+			Chat:           chat,
 		},
 		Coordinators: coordinators,
 		Projects:     projects,

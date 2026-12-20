@@ -27,20 +27,16 @@ type Workflow struct {
 }
 
 type WorkflowStep struct {
-	ID      string
-	Type    StepType
-	Harness string
-	// HarnessParams are extra launch arguments for the step's harness. A
-	// step that names its own harness gets only these, never the defaults'.
-	HarnessParams []string
-	Model         string
-	Thinking      string
-	Prompt        string
-	PromptFile    string
-	Title         string
-	Message       string
-	Run           string
-	MaxAttempts   int
+	ID   string
+	Type StepType
+	// Harness names a harness profile from config.yaml.
+	Harness     string
+	Prompt      string
+	PromptFile  string
+	Title       string
+	Message     string
+	Run         string
+	MaxAttempts int
 	// Steps are the children of a parallel group: agent or command steps
 	// that run at the same time. Empty for every other step type.
 	Steps []WorkflowStep
@@ -203,7 +199,7 @@ func validateParallelGroup(group WorkflowStep, base string, seenIDs, previousSte
 		}
 		seenIDs[group.ID] = true
 	}
-	if group.Harness != "" || group.HarnessParams != nil || group.Model != "" || group.Thinking != "" || group.Prompt != "" || group.PromptFile != "" ||
+	if group.Harness != "" || group.Prompt != "" || group.PromptFile != "" ||
 		group.Title != "" || group.Message != "" || group.Run != "" {
 		add(base, "step %q: a parallel group only declares id, type, and steps", group.ID)
 	}
@@ -257,23 +253,14 @@ func validateStep(step WorkflowStep, base, prefix string, seenIDs, previousSteps
 				emit(base+".prompt_file", "step %q: %v", step.ID, err)
 			}
 		}
-		if step.Harness != "" {
-			if err := ValidateHarness(step.Harness, ""); err != nil {
-				emit(base+".harness", "step %q: %v", step.ID, err)
-			} else if err := ValidateHarness(step.Harness, step.Thinking); err != nil {
-				emit(base+".thinking", "step %q: %v", step.ID, err)
-			}
-		} else if step.Thinking != "" && !knownThinkingLevel(step.Thinking) {
-			emit(base+".thinking", "step %q: unsupported thinking level %q", step.ID, step.Thinking)
-		}
 		templateText = step.Prompt
 		templateField = base + ".prompt"
 	case StepTypeApproval:
 		if step.Title == "" {
 			emit(base+".title", "step %q: approval title is required", step.ID)
 		}
-		if step.Harness != "" || step.HarnessParams != nil || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
-			emit(base, "step %q: harness, harness_params, model, thinking, and prompts are only valid for agent steps", step.ID)
+		if step.Harness != "" || step.Prompt != "" || step.PromptFile != "" {
+			emit(base, "step %q: harness and prompts are only valid for agent steps", step.ID)
 		}
 		templateText = step.Message
 		templateField = base + ".message"
@@ -283,8 +270,8 @@ func validateStep(step WorkflowStep, base, prefix string, seenIDs, previousSteps
 		}
 		templateText = step.Run
 		templateField = base + ".run"
-		if step.Harness != "" || step.HarnessParams != nil || step.Model != "" || step.Thinking != "" || step.Prompt != "" || step.PromptFile != "" {
-			emit(base, "step %q: harness, harness_params, model, thinking, and prompts are only valid for agent steps", step.ID)
+		if step.Harness != "" || step.Prompt != "" || step.PromptFile != "" {
+			emit(base, "step %q: harness and prompts are only valid for agent steps", step.ID)
 		}
 	default:
 		emit(base+".type", "step %q: unsupported type %q", step.ID, step.Type)

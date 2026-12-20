@@ -12,15 +12,37 @@ import (
 	"github.com/kasappeal/lassie/internal/domain"
 )
 
+// profiles declares the harness profiles every test config refers to.
+const profiles = `harnesses:
+  pi:
+    type: pi
+  claude:
+    type: claude
+  pi-fast:
+    type: pi
+    model: opencode-go/kimi-k3.1-pro
+    thinking: low
+    args: ["--flag"]
+`
+
+// defaultsYAML is a valid defaults block; tests that need extra defaults
+// fields append to it.
+const defaultsYAML = `defaults:
+  harness: pi
+  coordinator:
+    harness: pi
+`
+
 func TestLoad(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
-limits:
+`+profiles+`limits:
   max_parallel_runs: 4
 defaults:
-  harness: pi
+  harness: pi-fast
   executor: herdr
-  model: opencode-go/kimi-k3.1-pro
+  coordinator:
+    harness: pi
 projects:
   lassie:
     path: /home/kas/Projects/Lassie
@@ -39,8 +61,12 @@ projects:
 	if config.Limits.MaxParallelRuns != 4 {
 		t.Errorf("MaxParallelRuns = %d, want 4", config.Limits.MaxParallelRuns)
 	}
-	if config.Defaults.Model != "opencode-go/kimi-k3.1-pro" {
-		t.Errorf("Model = %q, want configured model", config.Defaults.Model)
+	if config.Defaults.Harness != "pi-fast" {
+		t.Errorf("Harness = %q, want the profile name", config.Defaults.Harness)
+	}
+	fast := config.Harnesses["pi-fast"]
+	if fast.Type != "pi" || fast.Model != "opencode-go/kimi-k3.1-pro" || fast.Thinking != "low" || !slices.Equal(fast.Args, []string{"--flag"}) {
+		t.Errorf("pi-fast profile = %+v, want the configured type, model, thinking, and args", fast)
 	}
 	if len(config.Projects) != 2 {
 		t.Fatalf("len(Projects) = %d, want 2", len(config.Projects))
@@ -54,13 +80,13 @@ projects:
 func TestLoadCoordinators(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
-limits:
+`+profiles+`limits:
   max_parallel_runs: 2
 defaults:
+  harness: pi
   executor: herdr
   coordinator:
-    harness: pi
-    model: opencode-go/kimi-k3.1-pro
+    harness: pi-fast
     max_deaths: 3
 coordinators:
   builder:
@@ -85,16 +111,16 @@ projects:
 	}
 
 	defaults := config.Defaults.Coordinator
-	if defaults.MaxDeaths != 3 || defaults.Harness != "pi" || !defaults.CloseTabs {
-		t.Errorf("coordinator defaults = %+v, want pi harness with max_deaths 3 and close_tabs true", defaults)
+	if defaults.MaxDeaths != 3 || defaults.Harness != "pi-fast" || !defaults.CloseTabs {
+		t.Errorf("coordinator defaults = %+v, want pi-fast harness with max_deaths 3 and close_tabs true", defaults)
 	}
 
 	builder := config.Coordinators["builder"]
 	if builder.PromptFile != "coordinators/builder.md" || builder.Prompt != "" {
 		t.Errorf("builder = %+v, want the prompt_file coordinator", builder)
 	}
-	if builder.Harness != "pi" || builder.Model != "opencode-go/kimi-k3.1-pro" || builder.MaxDeaths != 3 || !builder.CloseTabs {
-		t.Errorf("builder = %+v, want inherited harness, model, max_deaths, and close_tabs", builder)
+	if builder.Harness != "pi-fast" || builder.MaxDeaths != 3 || !builder.CloseTabs {
+		t.Errorf("builder = %+v, want inherited harness, max_deaths, and close_tabs", builder)
 	}
 	inline := config.Coordinators["inline"]
 	if inline.Prompt == "" || inline.Harness != "pi" || inline.MaxDeaths != 5 || inline.CloseTabs {
@@ -119,162 +145,19 @@ projects:
 	}
 }
 
-func TestLoadCoordinatorThinkingDefaults(t *testing.T) {
-	t.Run("defaults.thinking seeds coordinator defaults when defaults.coordinator.thinking is unset", func(t *testing.T) {
-		path := writeConfig(t, `
-version: 1
-defaults:
-  thinking: medium
-coordinators:
-  inherited:
-    prompt: You are a careful manager.
-  explicit:
-    prompt: You are a fast manager.
-    thinking: low
-projects:
-  lassie:
-    path: /home/kas/Projects/Lassie
-`)
-
-		config, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load() unexpected error: %v", err)
-		}
-
-		if got := config.Defaults.Thinking; got != "medium" {
-			t.Errorf("defaults thinking = %q, want %q", got, "medium")
-		}
-		if got := config.Defaults.Coordinator.Thinking; got != "medium" {
-			t.Errorf("coordinator defaults thinking = %q, want %q", got, "medium")
-		}
-		if got := config.Coordinators["inherited"].Thinking; got != "medium" {
-			t.Errorf("inherited thinking = %q, want %q", got, "medium")
-		}
-		if got := config.Coordinators["explicit"].Thinking; got != "low" {
-			t.Errorf("explicit thinking = %q, want %q", got, "low")
-		}
-	})
-
-	t.Run("defaults.coordinator.thinking overrides defaults.thinking and coordinator thinking overrides both", func(t *testing.T) {
-		path := writeConfig(t, `
-version: 1
-defaults:
-  thinking: medium
-  coordinator:
-    model: opencode-go/kimi-k3.1-pro
-    thinking: high
-coordinators:
-  inherited:
-    prompt: You are a careful manager.
-  explicit:
-    prompt: You are a fast manager.
-    thinking: low
-projects:
-  lassie:
-    path: /home/kas/Projects/Lassie
-`)
-
-		config, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load() unexpected error: %v", err)
-		}
-
-		if got := config.Defaults.Thinking; got != "medium" {
-			t.Errorf("defaults thinking = %q, want %q", got, "medium")
-		}
-		if got := config.Defaults.Coordinator.Thinking; got != "high" {
-			t.Errorf("coordinator defaults thinking = %q, want %q", got, "high")
-		}
-		if got := config.Coordinators["inherited"].Thinking; got != "high" {
-			t.Errorf("inherited thinking = %q, want the defaults thinking %q", got, "high")
-		}
-		if got := config.Coordinators["explicit"].Thinking; got != "low" {
-			t.Errorf("explicit thinking = %q, want its own %q", got, "low")
-		}
-	})
-}
-
-func TestLoadCoordinatorModelDefaults(t *testing.T) {
-	t.Run("defaults.model seeds coordinator defaults when defaults.coordinator.model is unset", func(t *testing.T) {
-		path := writeConfig(t, `
-version: 1
-defaults:
-  model: opencode-go/glm-5.3-flash
-coordinators:
-  inherited:
-    prompt: You are a careful manager.
-projects:
-  lassie:
-    path: /home/kas/Projects/Lassie
-`)
-
-		config, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load() unexpected error: %v", err)
-		}
-
-		if got := config.Defaults.Model; got != "opencode-go/glm-5.3-flash" {
-			t.Errorf("defaults model = %q, want %q", got, "opencode-go/glm-5.3-flash")
-		}
-		if got := config.Defaults.Coordinator.Model; got != "opencode-go/glm-5.3-flash" {
-			t.Errorf("coordinator defaults model = %q, want %q", got, "opencode-go/glm-5.3-flash")
-		}
-		if got := config.Coordinators["inherited"].Model; got != "opencode-go/glm-5.3-flash" {
-			t.Errorf("inherited model = %q, want %q", got, "opencode-go/glm-5.3-flash")
-		}
-	})
-
-	t.Run("defaults.coordinator.model overrides defaults.model", func(t *testing.T) {
-		path := writeConfig(t, `
-version: 1
-defaults:
-  model: opencode-go/glm-5.3-flash
-  coordinator:
-    model: opencode-go/kimi-k3.1-pro
-coordinators:
-  inherited:
-    prompt: You are a careful manager.
-  explicit:
-    prompt: You are a fast manager.
-    model: opencode-go/kimi-k2
-projects:
-  lassie:
-    path: /home/kas/Projects/Lassie
-`)
-
-		config, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load() unexpected error: %v", err)
-		}
-
-		if got := config.Defaults.Coordinator.Model; got != "opencode-go/kimi-k3.1-pro" {
-			t.Errorf("coordinator defaults model = %q, want %q", got, "opencode-go/kimi-k3.1-pro")
-		}
-		if got := config.Coordinators["inherited"].Model; got != "opencode-go/kimi-k3.1-pro" {
-			t.Errorf("inherited model = %q, want the defaults coordinator model %q", got, "opencode-go/kimi-k3.1-pro")
-		}
-		if got := config.Coordinators["explicit"].Model; got != "opencode-go/kimi-k2" {
-			t.Errorf("explicit model = %q, want its own %q", got, "opencode-go/kimi-k2")
-		}
-	})
-}
-
-func TestLoadHarnessParams(t *testing.T) {
+func TestLoadCoordinatorHarnessInheritance(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
-defaults:
-  harness_params: ["--worker-flag"]
+`+profiles+`defaults:
+  harness: pi
   coordinator:
-    harness_params: ["--allowedTools", "Bash(lassie coordinator:*)"]
+    harness: pi-fast
 coordinators:
   inherited:
-    prompt: Inherits the defaults.coordinator params.
-  replaced:
-    prompt: Replaces them.
-    harness_params: ["--own"]
-  named-harness:
-    prompt: Names its harness, so it drops the inherited params.
-    harness: pi
+    prompt: Inherits defaults.coordinator.harness.
+  explicit:
+    prompt: Names its own profile.
+    harness: claude
 projects:
   lassie:
     path: /home/kas/Projects/Lassie
@@ -285,30 +168,51 @@ projects:
 		t.Fatalf("Load() unexpected error: %v", err)
 	}
 
-	tests := []struct {
-		name string
-		got  []string
-		want []string
-	}{
-		{"defaults", config.Defaults.HarnessParams, []string{"--worker-flag"}},
-		{"defaults.coordinator does not inherit defaults", config.Defaults.Coordinator.HarnessParams, []string{"--allowedTools", "Bash(lassie coordinator:*)"}},
-		{"coordinator inherits defaults.coordinator", config.Coordinators["inherited"].HarnessParams, []string{"--allowedTools", "Bash(lassie coordinator:*)"}},
-		{"coordinator replaces defaults.coordinator", config.Coordinators["replaced"].HarnessParams, []string{"--own"}},
-		{"coordinator with its own harness drops inherited params", config.Coordinators["named-harness"].HarnessParams, nil},
+	if got := config.Coordinators["inherited"].Harness; got != "pi-fast" {
+		t.Errorf("inherited harness = %q, want defaults.coordinator.harness %q", got, "pi-fast")
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if !slices.Equal(tt.got, tt.want) {
-				t.Errorf("HarnessParams = %q, want %q", tt.got, tt.want)
-			}
-		})
+	if got := config.Coordinators["explicit"].Harness; got != "claude" {
+		t.Errorf("explicit harness = %q, want its own %q", got, "claude")
+	}
+}
+
+func TestLoadChatHarness(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+`+profiles+`defaults:
+  harness: pi
+  coordinator:
+    harness: pi
+  chat:
+    harness: claude
+projects:
+  lassie:
+    path: /lassie
+`)
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	if got := config.Defaults.Chat.Harness; got != "claude" {
+		t.Errorf("Defaults.Chat.Harness = %q, want claude", got)
+	}
+
+	unknown := writeConfig(t, "version: 1\n"+profiles+defaultsYAML+"  chat:\n    harness: nope\nprojects:\n  lassie:\n    path: /lassie\n")
+	if _, err := Load(unknown); err == nil || !strings.Contains(err.Error(), `unknown harness profile "nope"`) {
+		t.Errorf("Load(unknown chat profile) error = %v, want unknown profile", err)
+	}
+
+	unset := writeConfig(t, "version: 1\n"+profiles+defaultsYAML+"projects:\n  lassie:\n    path: /lassie\n")
+	config, err = Load(unset)
+	if err != nil || config.Defaults.Chat.Harness != "" {
+		t.Errorf("Load(no chat) = %q, %v, want chat unconfigured and no error", config.Defaults.Chat.Harness, err)
 	}
 }
 
 func TestLoadWorktreeModes(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
-projects:
+`+profiles+defaultsYAML+`projects:
   default:
     path: /home/kas/Projects/default
   disabled:
@@ -339,8 +243,10 @@ projects:
 func TestLoadCoordinatorCloseTabs(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
-defaults:
+`+profiles+`defaults:
+  harness: pi
   coordinator:
+    harness: pi
     close_tabs: false
 coordinators:
   inherited:
@@ -390,7 +296,10 @@ projects:
 func TestLoadScriptsAndInheritance(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
-defaults:
+`+profiles+`defaults:
+  harness: pi
+  coordinator:
+    harness: pi
   setup_script: scripts/default-setup.sh
   step_script: /opt/lassie/step.sh
   teardown_script: scripts/default-teardown.sh
@@ -450,7 +359,7 @@ projects:
 func TestLoadAppliesDefaults(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
-projects:
+`+profiles+defaultsYAML+`projects:
   lassie:
     path: /home/kas/Projects/Lassie
 `)
@@ -463,14 +372,8 @@ projects:
 	if config.Limits.MaxParallelRuns != domain.DefaultMaxParallelRuns {
 		t.Errorf("MaxParallelRuns = %d, want %d", config.Limits.MaxParallelRuns, domain.DefaultMaxParallelRuns)
 	}
-	if config.Defaults.Harness != domain.DefaultHarness {
-		t.Errorf("Harness = %q, want %q", config.Defaults.Harness, domain.DefaultHarness)
-	}
 	if config.Defaults.Executor != domain.DefaultExecutor {
 		t.Errorf("Executor = %q, want %q", config.Defaults.Executor, domain.DefaultExecutor)
-	}
-	if config.Defaults.Model != "" {
-		t.Errorf("Model = %q, want empty model", config.Defaults.Model)
 	}
 	if config.Defaults.Coordinator.CloseTabs != domain.DefaultCoordinatorCloseTabs {
 		t.Errorf("Coordinator.CloseTabs = %v, want %v", config.Defaults.Coordinator.CloseTabs, domain.DefaultCoordinatorCloseTabs)
@@ -478,40 +381,44 @@ projects:
 	if !config.CloseTabsFor("lassie") {
 		t.Errorf("CloseTabsFor(lassie) = false, want true")
 	}
-	if config.Defaults.Thinking != "" {
-		t.Errorf("Thinking = %q, want empty thinking", config.Defaults.Thinking)
-	}
 }
 
 func TestLoadRejectsInvalidConfig(t *testing.T) {
+	// body is appended to a valid harnesses block and defaults, so each case
+	// breaks one thing.
+	const head = "version: 1\n" + profiles
 	tests := []struct {
 		name    string
 		content string
 	}{
-		{name: "coordinator without prompt", content: "version: 1\ncoordinators:\n  boss:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "coordinator with both prompts", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    prompt_file: boss.md\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "coordinator with absolute prompt_file", content: "version: 1\ncoordinators:\n  boss:\n    prompt_file: /etc/boss.md\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "coordinator max_deaths below one", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    max_deaths: 0\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "invalid defaults.thinking", content: "version: 1\ndefaults:\n  thinking: aggressive\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "invalid defaults.coordinator.thinking", content: "version: 1\ndefaults:\n  coordinator:\n    thinking: aggressive\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "invalid coordinator thinking", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    thinking: aggressive\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "unknown defaults.harness", content: "version: 1\ndefaults:\n  harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "unknown coordinator harness", content: "version: 1\ncoordinators:\n  boss:\n    prompt: hi\n    harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "claude defaults with a pi-only thinking level", content: "version: 1\ndefaults:\n  harness: claude\n  thinking: minimal\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "claude coordinator inherits a pi-only defaults.thinking", content: "version: 1\ndefaults:\n  thinking: off\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "project references unknown coordinator", content: "version: 1\nprojects:\n  lassie:\n    path: /lassie\n    coordinator: boss\n"},
-		{name: "project allowlist with empty name", content: "version: 1\nprojects:\n  lassie:\n    path: /lassie\n    workflows: [\"\"]\n"},
-		{name: "project allowlist with duplicate", content: "version: 1\nprojects:\n  lassie:\n    path: /lassie\n    workflows: [quick-fix, quick-fix]\n"},
+		{name: "coordinator without prompt", content: head + defaultsYAML + "coordinators:\n  boss:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "coordinator with both prompts", content: head + defaultsYAML + "coordinators:\n  boss:\n    prompt: hi\n    prompt_file: boss.md\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "coordinator with absolute prompt_file", content: head + defaultsYAML + "coordinators:\n  boss:\n    prompt_file: /etc/boss.md\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "coordinator max_deaths below one", content: head + defaultsYAML + "coordinators:\n  boss:\n    prompt: hi\n    max_deaths: 0\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "missing harnesses", content: "version: 1\n" + defaultsYAML + "projects:\n  lassie:\n    path: /lassie\n"},
+		{name: "missing defaults.harness", content: head + "defaults:\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "missing defaults.coordinator.harness", content: head + "defaults:\n  harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown defaults.harness profile", content: head + "defaults:\n  harness: codex\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown defaults.coordinator.harness profile", content: head + "defaults:\n  harness: pi\n  coordinator:\n    harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown coordinator harness profile", content: head + defaultsYAML + "coordinators:\n  boss:\n    prompt: hi\n    harness: codex\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "profile with unknown type", content: "version: 1\nharnesses:\n  x:\n    type: codex\ndefaults:\n  harness: x\n  coordinator:\n    harness: x\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "claude profile with a pi-only thinking level", content: "version: 1\nharnesses:\n  x:\n    type: claude\n    thinking: minimal\ndefaults:\n  harness: x\n  coordinator:\n    harness: x\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "removed defaults.model", content: head + "defaults:\n  harness: pi\n  model: x\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "removed coordinator thinking", content: head + defaultsYAML + "coordinators:\n  boss:\n    prompt: hi\n    thinking: low\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "removed harness_params", content: head + "defaults:\n  harness: pi\n  harness_params: [x]\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown executor", content: head + "defaults:\n  harness: pi\n  executor: cloud\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "project references unknown coordinator", content: head + defaultsYAML + "projects:\n  lassie:\n    path: /lassie\n    coordinator: boss\n"},
+		{name: "project allowlist with empty name", content: head + defaultsYAML + "projects:\n  lassie:\n    path: /lassie\n    workflows: [\"\"]\n"},
+		{name: "project allowlist with duplicate", content: head + defaultsYAML + "projects:\n  lassie:\n    path: /lassie\n    workflows: [quick-fix, quick-fix]\n"},
 		{name: "malformed YAML", content: "version: ["},
-		{name: "unknown field", content: "version: 1\nunknown: true\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "unknown field", content: head + defaultsYAML + "unknown: true\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "unsupported version", content: "version: 2\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "missing projects", content: "version: 1\n"},
-		{name: "empty project name", content: "version: 1\nprojects:\n  \"\":\n    path: /lassie\n"},
-		{name: "missing project path", content: "version: 1\nprojects:\n  lassie: {}\n"},
-		{name: "relative project path", content: "version: 1\nprojects:\n  lassie:\n    path: Projects/Lassie\n"},
-		{name: "zero parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: 0\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "negative parallel runs", content: "version: 1\nlimits:\n  max_parallel_runs: -1\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "unknown executor", content: "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "missing projects", content: head + ""},
+		{name: "empty project name", content: head + defaultsYAML + "projects:\n  \"\":\n    path: /lassie\n"},
+		{name: "missing project path", content: head + defaultsYAML + "projects:\n  lassie: {}\n"},
+		{name: "relative project path", content: head + defaultsYAML + "projects:\n  lassie:\n    path: Projects/Lassie\n"},
+		{name: "zero parallel runs", content: head + defaultsYAML + "limits:\n  max_parallel_runs: 0\nprojects:\n  lassie:\n    path: /lassie\n"},
+		{name: "negative parallel runs", content: head + defaultsYAML + "limits:\n  max_parallel_runs: -1\nprojects:\n  lassie:\n    path: /lassie\n"},
 	}
 
 	for _, tt := range tests {
@@ -525,7 +432,7 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 }
 
 func TestLoadClaudeUnderHerdrCore(t *testing.T) {
-	path := writeConfig(t, "version: 1\ndefaults:\n  executor: herdr-core\n  harness: claude\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n")
+	path := writeConfig(t, "version: 1\n"+profiles+"defaults:\n  executor: herdr-core\n  harness: claude\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n")
 	if _, err := Load(path); err != nil {
 		t.Fatalf("Load() error = %v, want claude accepted under herdr-core", err)
 	}
@@ -534,9 +441,8 @@ func TestLoadClaudeUnderHerdrCore(t *testing.T) {
 func TestLoadClaudeHarness(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
-defaults:
+`+profiles+`defaults:
   harness: claude
-  thinking: high
   coordinator:
     harness: claude
 projects:
@@ -555,7 +461,7 @@ projects:
 func TestLoadClaudeHarnessUnderOrca(t *testing.T) {
 	path := writeConfig(t, `
 version: 1
-defaults:
+`+profiles+`defaults:
   executor: orca
   harness: claude
   coordinator:
@@ -575,7 +481,7 @@ projects:
 
 func TestLoadAcceptsConfiguredExecutors(t *testing.T) {
 	for _, executor := range []string{domain.ExecutorFake, domain.ExecutorHerdr, domain.ExecutorHerdrcore, domain.ExecutorOrca} {
-		path := writeConfig(t, fmt.Sprintf("version: 1\ndefaults:\n  executor: %s\nprojects:\n  lassie:\n    path: /lassie\n", executor))
+		path := writeConfig(t, fmt.Sprintf("version: 1\n%sdefaults:\n  harness: pi\n  executor: %s\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n", profiles, executor))
 
 		config, err := Load(path)
 		if err != nil {
@@ -588,7 +494,7 @@ func TestLoadAcceptsConfiguredExecutors(t *testing.T) {
 }
 
 func TestLoadRejectsUnknownExecutorNamingAllExecutors(t *testing.T) {
-	path := writeConfig(t, "version: 1\ndefaults:\n  executor: cloud\nprojects:\n  lassie:\n    path: /lassie\n")
+	path := writeConfig(t, "version: 1\n"+profiles+"defaults:\n  harness: pi\n  executor: cloud\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n")
 	_, err := Load(path)
 	if err == nil {
 		t.Fatal("Load() error = nil, want the unknown-executor rejection")

@@ -1,4 +1,5 @@
 import "./board.js";
+import "./chat.js";
 import "./components.js";
 import "./composers.js";
 import "./drawer.js";

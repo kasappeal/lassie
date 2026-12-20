@@ -9,7 +9,6 @@ import (
 
 const (
 	DefaultMaxParallelRuns      = 2
-	DefaultHarness              = "pi"
 	DefaultExecutor             = "fake"
 	DefaultMaxCoordinatorDeaths = 2
 	DefaultCoordinatorCloseTabs = true
@@ -31,6 +30,7 @@ const (
 type Config struct {
 	Version      int
 	Limits       Limits
+	Harnesses    map[string]HarnessProfile
 	Defaults     Defaults
 	Coordinators map[string]Coordinator
 	Projects     map[string]Project
@@ -40,27 +40,48 @@ type Limits struct {
 	MaxParallelRuns int
 }
 
+// HarnessProfile is a named way to launch an agent: the harness type that
+// selects the launch adapter, plus the model, thinking level, and extra launch
+// arguments. Every harness field in the configuration and in workflows names
+// a profile.
+type HarnessProfile struct {
+	Type     string
+	Model    string
+	Thinking string
+	Args     []string
+}
+
+// Profile returns the harness profile with the given name.
+func (c Config) Profile(name string) (HarnessProfile, error) {
+	profile, ok := c.Harnesses[name]
+	if !ok {
+		return HarnessProfile{}, fmt.Errorf("unknown harness profile %q", name)
+	}
+	return profile, nil
+}
+
 type Defaults struct {
 	Harness        string
-	HarnessParams  []string
 	Executor       string
-	Model          string
-	Thinking       string
 	SetupScript    string
 	StepScript     string
 	TeardownScript string
 	Coordinator    CoordinatorDefaults
+	Chat           ChatDefaults
+}
+
+// ChatDefaults configures the Web UI's chat terminal. An empty Harness means
+// chat is not configured.
+type ChatDefaults struct {
+	Harness string
 }
 
 // CoordinatorDefaults are the inherited values for every declared
 // coordinator; the loader applies them, so domain code sees resolved fields.
 type CoordinatorDefaults struct {
-	Harness       string
-	HarnessParams []string
-	Model         string
-	Thinking      string
-	MaxDeaths     int
-	CloseTabs     bool
+	Harness   string
+	MaxDeaths int
+	CloseTabs bool
 }
 
 // Coordinator is a named manager persona. A project references one by ID;
@@ -73,13 +94,8 @@ type Coordinator struct {
 	Prompt     string
 	PromptFile string
 	Harness    string
-	// HarnessParams are resolved by the loader: a coordinator that names its
-	// own harness gets only its own params, never defaults.coordinator's.
-	HarnessParams []string
-	Model         string
-	Thinking      string
-	MaxDeaths     int
-	CloseTabs     bool
+	MaxDeaths  int
+	CloseTabs  bool
 }
 
 type Project struct {
@@ -127,13 +143,39 @@ func (c Config) CloseTabsFor(project string) bool {
 	return c.Defaults.Coordinator.CloseTabs
 }
 
-// coordinatorThinking resolves a coordinator's thinking level the way the
-// executor does: its own level, or defaults.thinking.
-func (c Config) coordinatorThinking(thinking string) string {
-	if thinking != "" {
-		return thinking
+// checkProfile rejects a harness profile name that is not configured.
+func (c Config) checkProfile(where, name string) error {
+	if _, err := c.Profile(name); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
 	}
-	return c.Defaults.Thinking
+	return nil
+}
+
+// ProfileNames returns the names of the configured harness profiles, sorted.
+func (c Config) ProfileNames() []string {
+	names := make([]string, 0, len(c.Harnesses))
+	for name := range c.Harnesses {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// CheckWorkflowHarnesses reports the steps of a workflow whose harness is not
+// a configured profile. Workflow validation cannot see config.yaml, so this
+// runs wherever a workflow meets a configuration.
+func (c Config) CheckWorkflowHarnesses(steps []WorkflowStep) error {
+	for _, step := range steps {
+		if step.Harness != "" {
+			if _, err := c.Profile(step.Harness); err != nil {
+				return fmt.Errorf("step %q: %w", step.ID, err)
+			}
+		}
+		if err := c.CheckWorkflowHarnesses(step.Steps); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c Config) Validate() error {
@@ -142,6 +184,17 @@ func (c Config) Validate() error {
 	}
 	if c.Limits.MaxParallelRuns < 1 {
 		return fmt.Errorf("max_parallel_runs must be at least 1, got %d", c.Limits.MaxParallelRuns)
+	}
+	if len(c.Harnesses) == 0 {
+		return fmt.Errorf("harnesses: at least one harness profile is required")
+	}
+	for name, profile := range c.Harnesses {
+		if name == "" {
+			return fmt.Errorf("harnesses: profile name is required")
+		}
+		if err := ValidateHarness(profile.Type, profile.Thinking); err != nil {
+			return fmt.Errorf("harness profile %q: %w", name, err)
+		}
 	}
 	if c.Defaults.Harness == "" {
 		return fmt.Errorf("default harness is required")
@@ -154,8 +207,13 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("default executor must be %q, %q, %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca, c.Defaults.Executor)
 	}
-	if err := ValidateHarness(c.Defaults.Harness, c.Defaults.Thinking); err != nil {
-		return fmt.Errorf("defaults: %w", err)
+	if err := c.checkProfile("defaults", c.Defaults.Harness); err != nil {
+		return err
+	}
+	if c.Defaults.Chat.Harness != "" {
+		if err := c.checkProfile("default chat", c.Defaults.Chat.Harness); err != nil {
+			return err
+		}
 	}
 	if len(c.Projects) == 0 {
 		return fmt.Errorf("at least one project is required")
@@ -163,10 +221,8 @@ func (c Config) Validate() error {
 	if c.Defaults.Coordinator.Harness == "" {
 		return fmt.Errorf("default coordinator harness is required")
 	}
-	// A coordinator's thinking level falls back to defaults.thinking, so the
-	// level its harness receives is checked, not only the declared one.
-	if err := ValidateHarness(c.Defaults.Coordinator.Harness, c.coordinatorThinking(c.Defaults.Coordinator.Thinking)); err != nil {
-		return fmt.Errorf("default coordinator: %w", err)
+	if err := c.checkProfile("default coordinator", c.Defaults.Coordinator.Harness); err != nil {
+		return err
 	}
 	if c.Defaults.Coordinator.MaxDeaths < 1 {
 		return fmt.Errorf("default coordinator max_deaths must be at least 1, got %d", c.Defaults.Coordinator.MaxDeaths)
@@ -184,8 +240,8 @@ func (c Config) Validate() error {
 		if coordinator.Harness == "" {
 			return fmt.Errorf("coordinator %q: harness is required", id)
 		}
-		if err := ValidateHarness(coordinator.Harness, c.coordinatorThinking(coordinator.Thinking)); err != nil {
-			return fmt.Errorf("coordinator %q: %w", id, err)
+		if err := c.checkProfile(fmt.Sprintf("coordinator %q", id), coordinator.Harness); err != nil {
+			return err
 		}
 		if coordinator.MaxDeaths < 1 {
 			return fmt.Errorf("coordinator %q: max_deaths must be at least 1, got %d", id, coordinator.MaxDeaths)

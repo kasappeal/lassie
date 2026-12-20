@@ -192,6 +192,19 @@ type StepAgentSpawner interface {
 	StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (StepSession, error)
 }
 
+// ErrAttachUnsupported is returned by an executor whose sessions cannot be
+// attached from outside its own tool.
+var ErrAttachUnsupported = errors.New("attach is not supported by this executor")
+
+// SessionAttacher returns the command that connects a terminal to a live agent
+// session by its name (the run's `agent_name` for the coordinator, or
+// `agent_name.<step>` for a step worker). Closing the command's terminal must
+// only detach the client, never stop the agent. An executor without
+// attachable sessions returns ErrAttachUnsupported.
+type SessionAttacher interface {
+	AttachCommand(session string) ([]string, error)
+}
+
 // StepSession identifies an agent session spawned for one step.
 type StepSession struct {
 	AgentName   string

@@ -1,3 +1,4 @@
+import { closeChatTerminal, openChatTerminal } from "./chat.js";
 import { renderDrawer } from "./drawer.js";
 import { renderAll } from "./events.js";
 import { loadProjectCatalog, loadProjectDetail, openProjectConfirmModal, projectHasUnsavedChanges, renderProjectDetailLoading, renderProjectListPage } from "./projects.js";
@@ -23,6 +24,13 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
       } catch (_) {}
       if (name) return { kind: "project-detail", name };
     }
+    if (path.startsWith("chat/")) {
+      let name = path.slice("chat/".length);
+      try {
+        name = decodeURIComponent(name);
+      } catch (_) {}
+      if (name) return { kind: "chat-terminal", name };
+    }
     if (path === "workflows" || path === "workflows/") return { kind: "workflows", name: null };
     if (path.startsWith("workflows/")) {
       let name = path.slice("workflows/".length);
@@ -38,6 +46,7 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
     if (!route) return "#/";
     if (route.kind === "projects") return "#/projects";
     if (route.kind === "project-detail") return `#/projects/${encodeURIComponent(route.name || "")}`;
+    if (route.kind === "chat-terminal") return `#/chat/${encodeURIComponent(route.name || "")}`;
     if (route.kind === "workflows") return "#/workflows";
     if (route.kind === "workflow-detail") return `#/workflows/${encodeURIComponent(route.name || "")}`;
     return "#/";
@@ -48,6 +57,9 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
     const isBoard = !kind || kind === "board";
     const isWorkflows = kind === "workflows" || kind === "workflow-detail";
     const isProjects = kind === "projects" || kind === "project-detail";
+    const isChat = kind === "chat-terminal";
+    const chatView = document.getElementById("chat-view");
+    if (chatView) chatView.hidden = !isChat;
     const boardView = document.getElementById("board-view");
     const workflowsView = document.getElementById("workflows-view");
     const projectsView = document.getElementById("projects-view");
@@ -103,6 +115,7 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
       state.workflowSearchQuery = "";
       state.projectSearchQuery = "";
     }
+    closeChatTerminal();
     syncRouteVisibility(route);
     updateWorkflowsMenuButton();
     updateProjectsMenuButton();
@@ -117,6 +130,10 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
     state.selectedRunId = null;
     state.lastDrawerSig = "";
     renderDrawer();
+    if (route.kind === "chat-terminal") {
+      openChatTerminal(route.name);
+      return;
+    }
     if (route.kind === "projects") {
       state.pendingNewProject = null;
       state.projectEditor = null;

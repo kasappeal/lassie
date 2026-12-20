@@ -57,6 +57,11 @@ func newStore(t *testing.T) *sqlite.Store {
 func executorProjects() domain.Config {
 	return domain.Config{
 		Version: 1,
+		Harnesses: map[string]domain.HarnessProfile{
+			"pi":     {Type: "pi"},
+			"claude": {Type: "claude"},
+		},
+		Defaults: domain.Defaults{Harness: "pi"},
 		Projects: map[string]domain.Project{
 			"lassie": {Name: "lassie", Path: "/project"},
 			"demo":   {Name: "demo", Path: "/project"},
@@ -567,13 +572,15 @@ func TestStartStepAgent(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
-			{ID: "implement", Type: domain.StepTypeAgent, Model: "demo/model", Thinking: "high"},
+			{ID: "implement", Type: domain.StepTypeAgent, Harness: "tuned"},
 		}}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1-implement"),
 			terminalResponse("lassie-run1-implement", true),
 		}}
-		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		tuned := coordinatorProjects()
+		tuned.Harnesses["tuned"] = domain.HarnessProfile{Type: "pi", Model: "demo/model", Thinking: "high"}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), tuned, testCatalog(), "", "sock", "lassie")
 		session, err := executor.StartStepAgent(ctx, run, "implement")
 		if err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
@@ -592,6 +599,22 @@ func TestStartStepAgent(t *testing.T) {
 		}
 	})
 
+	t.Run("an unknown profile is refused before spawning", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Harness: "nope"},
+		}}
+		runner := &fakeRunner{}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err == nil || !strings.Contains(err.Error(), `unknown harness profile "nope"`) {
+			t.Fatalf("StartStepAgent() error = %v, want the unknown profile refused", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("calls = %v, want nothing launched", runner.calls)
+		}
+	})
+
 	t.Run("a harness without an adapter is refused, not replaced by pi", func(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
@@ -599,7 +622,9 @@ func TestStartStepAgent(t *testing.T) {
 			{ID: "implement", Type: domain.StepTypeAgent, Harness: "codex"},
 		}}
 		runner := &fakeRunner{}
-		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		noAdapter := coordinatorProjects()
+		noAdapter.Harnesses["codex"] = domain.HarnessProfile{Type: "codex"}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), noAdapter, testCatalog(), "", "sock", "lassie")
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err == nil || !strings.Contains(err.Error(), `harness "codex"`) {
 			t.Fatalf("StartStepAgent() error = %v, want the codex harness refused", err)
 		}
@@ -612,13 +637,15 @@ func TestStartStepAgent(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
-			{ID: "implement", Type: domain.StepTypeAgent, Harness: "claude", Model: "opus", Thinking: "high"},
+			{ID: "implement", Type: domain.StepTypeAgent, Harness: "claude-opus"},
 		}}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1-implement"),
 			terminalResponse("lassie-run1-implement", true),
 		}}
-		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		opus := coordinatorProjects()
+		opus.Harnesses["claude-opus"] = domain.HarnessProfile{Type: "claude", Model: "opus", Thinking: "high"}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), opus, testCatalog(), "", "sock", "lassie")
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
 		}
@@ -673,25 +700,27 @@ func TestStartStepAgent(t *testing.T) {
 		}
 	})
 
-	t.Run("harness params follow the launch flags", func(t *testing.T) {
+	t.Run("profile args follow the launch flags", func(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
-			{ID: "implement", Type: domain.StepTypeAgent, Thinking: "high"},
+			{ID: "implement", Type: domain.StepTypeAgent},
 		}}
 		runner := &fakeRunner{responses: []response{
 			runResponse("lassie-run1-implement"),
 			terminalResponse("lassie-run1-implement", true),
 		}}
 		projects := coordinatorProjects()
-		projects.Defaults.HarnessParams = []string{"--worker"}
-		projects.Defaults.Coordinator.HarnessParams = []string{"--coordinator"}
+		projects.Harnesses["worker"] = domain.HarnessProfile{Type: "pi", Thinking: "high", Args: []string{"--worker"}}
+		projects.Harnesses["coord"] = domain.HarnessProfile{Type: "pi", Args: []string{"--coordinator"}}
+		projects.Defaults.Harness = "worker"
+		projects.Defaults.Coordinator.Harness = "coord"
 		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), projects, testCatalog(), "", "sock", "lassie")
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
 		}
 		if got := strings.Join(runner.calls[0].args, " "); !strings.HasSuffix(got, harnessProgram("pi")+" --thinking high --worker") {
-			t.Errorf("spawn args = %q, want the defaults' params after the launch flags", got)
+			t.Errorf("spawn args = %q, want the profile's args after the launch flags", got)
 		}
 		_, args, err := executor.coordinatorLaunchArgs(run)
 		if err != nil {
@@ -830,10 +859,12 @@ func TestStartStepAgent(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
-			{ID: "implement", Type: domain.StepTypeAgent, Thinking: "aggressive"},
+			{ID: "implement", Type: domain.StepTypeAgent, Harness: "bad"},
 		}}
 		runner := &fakeRunner{}
-		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		badProjects := coordinatorProjects()
+		badProjects.Harnesses["bad"] = domain.HarnessProfile{Type: "pi", Thinking: "aggressive"}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), badProjects, testCatalog(), "", "sock", "lassie")
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err == nil || !strings.Contains(err.Error(), "implement") || !strings.Contains(err.Error(), "aggressive") {
 			t.Fatalf("StartStepAgent() error = %v, want step and rejected level", err)
 		}
@@ -1099,3 +1130,11 @@ func TestNameHelpers(t *testing.T) {
 }
 
 var _ app.RunExecutor = Executor{}
+
+func TestExecutorAttachCommand(t *testing.T) {
+	executor := NewExecutor(NewClient(&fakeRunner{}), nil, "", domain.Config{}, nil, "", "", "")
+	got, err := executor.AttachCommand("lassie-run1-build")
+	if err != nil || strings.Join(got, " ") != "hc attach lassie-run1-build" {
+		t.Errorf("AttachCommand() = %v, %v, want hc attach", got, err)
+	}
+}

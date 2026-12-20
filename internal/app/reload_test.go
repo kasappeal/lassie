@@ -20,7 +20,7 @@ func TestConfigSource(t *testing.T) {
 		Version: 1,
 		Limits:  domain.Limits{MaxParallelRuns: 1},
 		Defaults: domain.Defaults{
-			Model: "model-v1",
+			Harness: "profile-v1",
 		},
 		Projects: map[string]domain.Project{
 			"alpha": {Name: "alpha", Path: "/alpha"},
@@ -30,7 +30,7 @@ func TestConfigSource(t *testing.T) {
 		Version: 1,
 		Limits:  domain.Limits{MaxParallelRuns: 4},
 		Defaults: domain.Defaults{
-			Model: "model-v2",
+			Harness: "profile-v2",
 		},
 		Projects: map[string]domain.Project{
 			"alpha": {Name: "alpha", Path: "/alpha-v2"},
@@ -39,43 +39,43 @@ func TestConfigSource(t *testing.T) {
 	}
 
 	source := app.NewConfigSource(initial)
-	if got := source.Current().Defaults.Model; got != "model-v1" {
-		t.Fatalf("Current().Defaults.Model = %q, want model-v1", got)
+	if got := source.Current().Defaults.Harness; got != "profile-v1" {
+		t.Fatalf("Current().Defaults.Harness = %q, want profile-v1", got)
 	}
 
 	// Snapshot pins the config at first use for run-1.
 	snap1 := source.Snapshot("run-1")
-	if snap1.Defaults.Model != "model-v1" || snap1.Projects["alpha"].Path != "/alpha" {
+	if snap1.Defaults.Harness != "profile-v1" || snap1.Projects["alpha"].Path != "/alpha" {
 		t.Fatalf("Snapshot(run-1) = %+v, want initial config", snap1)
 	}
 
 	// Replace updates Current() without altering run-1's pinned snapshot.
 	source.Replace(updated)
-	if got := source.Current().Defaults.Model; got != "model-v2" {
-		t.Fatalf("Current() after Replace = %q, want model-v2", got)
+	if got := source.Current().Defaults.Harness; got != "profile-v2" {
+		t.Fatalf("Current() after Replace = %q, want profile-v2", got)
 	}
-	if got := source.Snapshot("run-1").Defaults.Model; got != "model-v1" {
-		t.Fatalf("Snapshot(run-1) after Replace = %q, want pinned model-v1", got)
+	if got := source.Snapshot("run-1").Defaults.Harness; got != "profile-v1" {
+		t.Fatalf("Snapshot(run-1) after Replace = %q, want pinned profile-v1", got)
 	}
 	if got := source.Snapshot("run-1").Projects["alpha"].Path; got != "/alpha" {
 		t.Fatalf("Snapshot(run-1) project path = %q, want /alpha", got)
 	}
 
 	// A new run snapshots the updated config.
-	if got := source.Snapshot("run-2").Defaults.Model; got != "model-v2" {
-		t.Fatalf("Snapshot(run-2) = %q, want model-v2", got)
+	if got := source.Snapshot("run-2").Defaults.Harness; got != "profile-v2" {
+		t.Fatalf("Snapshot(run-2) = %q, want profile-v2", got)
 	}
 
 	// Release drops the pinned snapshot; subsequent Snapshot captures Current().
 	source.Release("run-1")
-	if got := source.Snapshot("run-1").Defaults.Model; got != "model-v2" {
-		t.Fatalf("Snapshot(run-1) after Release = %q, want current model-v2", got)
+	if got := source.Snapshot("run-1").Defaults.Harness; got != "profile-v2" {
+		t.Fatalf("Snapshot(run-1) after Release = %q, want current profile-v2", got)
 	}
 
 	// Set is an alias for Replace.
 	source.Set(initial)
-	if got := source.Current().Defaults.Model; got != "model-v1" {
-		t.Fatalf("Current() after Set = %q, want model-v1", got)
+	if got := source.Current().Defaults.Harness; got != "profile-v1" {
+		t.Fatalf("Current() after Set = %q, want profile-v1", got)
 	}
 }
 
@@ -110,9 +110,15 @@ steps:
     prompt: Fix {{ task.input }}
 `)
 		writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
 limits:
   max_parallel_runs: 2
 defaults:
+  harness: pi
+  coordinator:
+    harness: pi
   executor: fake
 projects:
   alpha:
@@ -142,9 +148,15 @@ steps:
     run: echo {{ project.name }}
 `)
 		writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
 limits:
   max_parallel_runs: 4
 defaults:
+  harness: pi
+  coordinator:
+    harness: pi
   executor: fake
 coordinators:
   lead:
@@ -186,7 +198,7 @@ projects:
 			{
 				name: "syntax error in config.yaml",
 				mutate: func(t *testing.T, configPath, _ string) {
-					writeFile(t, configPath, "version: 1\nprojects: [broken\n")
+					writeFile(t, configPath, "version: 1\nharnesses:\n  pi:\n    type: pi\ndefaults:\n  harness: pi\n  coordinator:\n    harness: pi\nprojects: [broken\n")
 				},
 				wantErr: "decode config",
 			},
@@ -194,6 +206,13 @@ projects:
 				name: "unknown coordinator referenced by project",
 				mutate: func(t *testing.T, configPath, _ string) {
 					writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
+defaults:
+  harness: pi
+  coordinator:
+    harness: pi
 projects:
   alpha:
     path: /alpha
@@ -206,6 +225,13 @@ projects:
 				name: "missing coordinator prompt_file",
 				mutate: func(t *testing.T, configPath, _ string) {
 					writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
+defaults:
+  harness: pi
+  coordinator:
+    harness: pi
 coordinators:
   lead:
     prompt_file: missing-persona.md
@@ -221,7 +247,13 @@ projects:
 				name: "executor change rejected",
 				mutate: func(t *testing.T, configPath, _ string) {
 					writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
 defaults:
+  harness: pi
+  coordinator:
+    harness: pi
   executor: herdr
 projects:
   alpha:
@@ -245,6 +277,21 @@ steps:
 				wantErr: `workflow "broken"`,
 			},
 			{
+				name: "workflow step names an unknown harness profile",
+				mutate: func(t *testing.T, _, workflowsDir string) {
+					writeFile(t, filepath.Join(workflowsDir, "unknown-profile.yaml"), `version: 1
+name: unknown-profile
+description: Names a profile that does not exist.
+steps:
+  - id: implement
+    type: agent
+    harness: no-such-profile
+    prompt: Fix it
+`)
+				},
+				wantErr: `unknown harness profile "no-such-profile"`,
+			},
+			{
 				name: "missing workflow step prompt_file",
 				mutate: func(t *testing.T, _, workflowsDir string) {
 					writeFile(t, filepath.Join(workflowsDir, "missing-prompt.yaml"), `version: 1
@@ -262,6 +309,13 @@ steps:
 				name: "project allowlist names missing workflow",
 				mutate: func(t *testing.T, configPath, _ string) {
 					writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
+defaults:
+  harness: pi
+  coordinator:
+    harness: pi
 projects:
   alpha:
     path: /alpha
@@ -281,6 +335,13 @@ steps:
     prompt: Fix {{ task.input }}
 `)
 					writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
+defaults:
+  harness: pi
+  coordinator:
+    harness: pi
 projects:
   alpha:
     path: /alpha
@@ -333,9 +394,15 @@ steps:
     prompt: Fix {{ task.input }}
 `)
 		writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
 limits:
   max_parallel_runs: 1
 defaults:
+  harness: pi
+  coordinator:
+    harness: pi
   executor: fake
 projects:
   demo:
@@ -399,9 +466,15 @@ projects:
 
 		// Reload with max_parallel_runs: 2 and a changed setup_script.
 		writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
 limits:
   max_parallel_runs: 2
 defaults:
+  harness: pi
+  coordinator:
+    harness: pi
   executor: fake
 projects:
   demo:
@@ -420,9 +493,15 @@ projects:
 
 		// Lower max_parallel_runs back to 1 while both runs are running: neither run is killed.
 		writeFile(t, configPath, `version: 1
+harnesses:
+  pi:
+    type: pi
 limits:
   max_parallel_runs: 1
 defaults:
+  harness: pi
+  coordinator:
+    harness: pi
   executor: fake
 projects:
   demo:

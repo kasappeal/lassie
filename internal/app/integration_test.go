@@ -26,8 +26,15 @@ func TestMilestoneOneWorkflowToPersistentRun(t *testing.T) {
 	configPath := filepath.Join(directory, "config.yaml")
 	configContent := fmt.Sprintf(`
 version: 1
+harnesses:
+  pi:
+    type: pi
 limits:
   max_parallel_runs: 3
+defaults:
+  harness: pi
+  coordinator:
+    harness: pi
 projects:
   lassie:
     path: %q

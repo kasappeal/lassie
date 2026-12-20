@@ -107,6 +107,7 @@
     workflowCatalogError: "",
     workflowSearchQuery: "",
     workflowEditor: null,
+    harnessProfiles: null,
     pendingNewWorkflow: null,
     workflowConfirmAction: null,
     workflowNameModalAction: null,

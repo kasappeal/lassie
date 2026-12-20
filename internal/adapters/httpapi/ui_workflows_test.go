@@ -36,9 +36,9 @@ func TestUIWorkflowPagesMarkup(t *testing.T) {
 		`Changes apply to new runs only.`,
 		`workflow-step-prompt-highlight`,
 		`workflow-validation-summary`,
-		`Harness params`,
-		`data-workflow-field="harness_params"`,
-		`function workflowHarnessParamsFromText`,
+		`Harness profile`,
+		`data-workflow-field="harness"`,
+		`function workflowHarnessOptionsHTML`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("GET / body is missing %q", want)
@@ -192,8 +192,8 @@ const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1)
 const state = {
   workflowEditor: {
     steps: [
-      { id: "review", type: "agent", harness: "herdr", model: "gpt", thinking: "high", prompt: "Review {{ task.input }}", prompt_file: "", title: "", message: "", run: "", max_attempts: 2, steps: [] },
-      { id: "review-copy", type: "command", harness: "", model: "", thinking: "", prompt: "", prompt_file: "", title: "", message: "", run: "echo hi", max_attempts: 1, steps: [] }
+      { id: "review", type: "agent", harness: "claude-sonnet", prompt: "Review {{ task.input }}", prompt_file: "", title: "", message: "", run: "", max_attempts: 2, steps: [] },
+      { id: "review-copy", type: "command", harness: "", prompt: "", prompt_file: "", title: "", message: "", run: "echo hi", max_attempts: 1, steps: [] }
     ],
     selectedStepPath: "0",
     dirty: false,
@@ -214,7 +214,7 @@ const original = state.workflowEditor.steps[0];
 const copy = state.workflowEditor.steps[1];
 assert(copy !== original, "duplicated step must be a copy");
 assert(copy.id === "review-copy-2", "duplicated step id must be adjusted past existing ids: " + copy.id);
-for (const field of ["type", "harness", "model", "thinking", "prompt", "prompt_file", "title", "message", "run", "max_attempts"]) {
+for (const field of ["type", "harness", "prompt", "prompt_file", "title", "message", "run", "max_attempts"]) {
   assert(copy[field] === original[field], "duplicated step field " + field + " does not match original");
 }
 assert(state.workflowEditor.selectedStepPath === "1", "duplicated step must be selected");
@@ -228,118 +228,39 @@ assert(state.workflowEditor.serverErrors.length === 0, "duplication must clear s
 	}
 }
 
-func TestUIWorkflowEditorEditsHarnessParams(t *testing.T) {
+func TestUIWorkflowEditorHarnessProfileDropdown(t *testing.T) {
 	body := uiBody(t)
-	panelSource, err := extractJSFunction(body, "workflowStepPanelHTML")
-	if err != nil {
-		t.Fatalf("extract workflowStepPanelHTML: %v", err)
-	}
-	if count := strings.Count(panelSource, `data-workflow-field="harness_params"`); count != 1 {
-		t.Fatalf("workflowStepPanelHTML has %d harness_params fields, want 1", count)
-	}
-	agentBranch := strings.Index(panelSource, `if (type === "agent") {`)
-	thinking := strings.Index(panelSource, `data-workflow-field="thinking"`)
-	harnessParams := strings.Index(panelSource, `data-workflow-field="harness_params"`)
-	agentMaxAttempts := strings.Index(panelSource[agentBranch:], "${maxAttemptsField}")
-	if agentMaxAttempts >= 0 {
-		agentMaxAttempts += agentBranch
-	}
-	commandBranch := strings.Index(panelSource, `else if (type === "command")`)
-	if agentBranch < 0 || thinking < 0 || agentMaxAttempts < 0 || commandBranch < 0 {
-		t.Fatalf("workflowStepPanelHTML missing expected agent/command markers")
-	}
-	if !(agentBranch < thinking && thinking < harnessParams && harnessParams < agentMaxAttempts && harnessParams < commandBranch) {
-		t.Fatalf("harness_params field placement wrong: agent=%d thinking=%d harness=%d maxAttempts=%d command=%d", agentBranch, thinking, harnessParams, agentMaxAttempts, commandBranch)
-	}
-
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not found in PATH; skipping JS execution check")
 	}
-	var fnSources []string
-	for _, fnName := range []string{
-		"cloneWorkflowStep", "workflowHarnessParamsText", "workflowHarnessParamsFromText",
-		"getStepAtPath", "markWorkflowDirty", "handleWorkflowFieldEdit", "buildWorkflowStepPayload",
-		"escapeHTML", "stepBarePath", "stepFieldPath", "workflowFieldErrorHTML",
-		"workflowTypeOptionsHTML", "workflowStepPanelHTML",
-	} {
-		src, err := extractJSFunction(body, fnName)
-		if err != nil {
-			t.Fatalf("extract %s: %v", fnName, err)
-		}
-		fnSources = append(fnSources, src)
+	src, err := extractJSFunction(body, "workflowHarnessOptionsHTML")
+	if err != nil {
+		t.Fatalf("extract workflowHarnessOptionsHTML: %v", err)
 	}
-	script := strings.Join(fnSources, "\n") + `
+	script := `
+const escapeHTML = v => String(v);
+const state = { harnessProfiles: { default: "pi-deepseek", harnesses: [{ name: "claude-sonnet" }, { name: "pi-deepseek" }] } };
+` + src + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
-const WORKFLOW_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const renderComposerMarkdownHTML = text => String(text || "");
-let pipelineRenders = 0;
-let validationUpdates = 0;
-function renderWorkflowPipeline() { pipelineRenders++; }
-function updateWorkflowValidationUI() { validationUpdates++; }
-function renderWorkflowDetailBody() {}
-
-assert(workflowHarnessParamsText(["--x", "y"]) === "--x\ny", "list maps to newline text");
-assert(workflowHarnessParamsText(null) === "", "null maps to empty text");
-assert(workflowHarnessParamsText([]) === "", "empty list maps to empty text");
-assert(JSON.stringify(workflowHarnessParamsFromText("  --a \n\n b  \r\n")) === '["--a","b"]', "text splits, trims, drops empty lines");
-assert(workflowHarnessParamsFromText("   \n\t\r\n") === null, "whitespace-only text maps to null");
-
-const other = cloneWorkflowStep({ id: "other", type: "agent", prompt: "Other", harness_params: ["--keep"] });
-const editing = cloneWorkflowStep({ id: "review", type: "agent", prompt: "Review", harness_params: ["--old"] });
-const state = {
-  workflowEditor: {
-    steps: [editing, other],
-    selectedStepPath: "0",
-    dirty: false,
-    serverErrors: [{ field: "steps[0].harness_params", message: "stale" }]
-  }
-};
-
-handleWorkflowFieldEdit({ dataset: { workflowField: "harness_params" }, value: "  --a \n\n b  \r\n" });
-assert(JSON.stringify(editing.harness_params) === '["--a","b"]', "edit sets list: " + JSON.stringify(editing.harness_params));
-assert(state.workflowEditor.dirty === true, "edit must mark editor dirty");
-assert(state.workflowEditor.serverErrors.length === 0, "edit must clear stale server errors");
-assert(pipelineRenders === 1 && validationUpdates === 1, "edit must refresh pipeline and validation without full panel re-render");
-assert(JSON.stringify(other.harness_params) === '["--keep"]', "other step must not be affected");
-assert(JSON.stringify(buildWorkflowStepPayload(editing).harness_params) === '["--a","b"]', "payload carries edited list");
-
-handleWorkflowFieldEdit({ dataset: { workflowField: "harness_params" }, value: " \n\t\r\n" });
-assert(editing.harness_params === null, "empty text maps to null: " + JSON.stringify(editing.harness_params));
-assert(!("harness_params" in buildWorkflowStepPayload(editing)), "empty text must not send harness_params");
-
-const untouched = cloneWorkflowStep({ id: "keep-empty", type: "agent", prompt: "Keep", harness_params: [] });
-const untouchedState = {
-  workflowEditor: { steps: [untouched], selectedStepPath: "0", dirty: false, serverErrors: [] }
-};
-assert(JSON.stringify(buildWorkflowStepPayload(untouchedState.workflowEditor.steps[0]).harness_params) === "[]", "untouched [] stays [] and stays in payload");
-
-const panels = {
-  agent: { id: "a", type: "agent", prompt: "Do it", harness_params: ["--x"] },
-  command: { id: "c", type: "command", run: "echo hi", max_attempts: 1 },
-  approval: { id: "p", type: "approval", title: "OK?", message: "Proceed", max_attempts: 1 },
-  parallel: { id: "g", type: "parallel", steps: [], max_attempts: 0 }
-};
-for (const [type, step] of Object.entries(panels)) {
-  const html = workflowStepPanelHTML({ steps: [step], selectedStepPath: "0" });
-  const hasField = html.includes('data-workflow-field="harness_params"');
-  assert(hasField === (type === "agent"), type + " panel harness_params visibility wrong: " + hasField);
-  if (type === "agent") {
-    assert(html.includes("Harness params"), "agent panel must label Harness params");
-    assert(html.includes("One launch argument per line"), "agent panel must show hint");
-    assert(html.includes("--x"), "agent panel must show existing params");
-    assert(html.includes('data-error-field="steps[0].harness_params"'), "agent panel must show field error slot");
-  }
-}
+const none = workflowHarnessOptionsHTML("");
+assert(none.includes('<option value="" selected>default (pi-deepseek)</option>'), "empty value selects the default: " + none);
+assert(none.includes('>claude-sonnet</option>') && none.includes('>pi-deepseek</option>'), "lists the profiles: " + none);
+const picked = workflowHarnessOptionsHTML("claude-sonnet");
+assert(picked.includes('<option value="claude-sonnet" selected>'), "selects the step's profile: " + picked);
+const unknown = workflowHarnessOptionsHTML("old-profile");
+assert(unknown.includes('value="old-profile" selected>old-profile (not available)'), "keeps an unlisted value selectable: " + unknown);
+state.harnessProfiles = null;
+assert(workflowHarnessOptionsHTML("").includes('>default</option>'), "works before the profiles load");
 `
 	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("workflow harness_params editor JS check failed: %v\n%s", err, string(out))
+		t.Fatalf("harness dropdown JS check failed: %v\n%s", err, string(out))
 	}
 }
 
-func TestUIWorkflowEditorKeepsHarnessParams(t *testing.T) {
+func TestUIWorkflowEditorKeepsHarnessProfile(t *testing.T) {
 	body := uiBody(t)
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
@@ -355,21 +276,18 @@ func TestUIWorkflowEditorKeepsHarnessParams(t *testing.T) {
 	}
 	script := strings.Join(fnSources, "\n") + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
-const loaded = cloneWorkflowStep({ id: "review", type: "agent", prompt: "Review", harness_params: ["--x", "y"] });
+const loaded = cloneWorkflowStep({ id: "review", type: "agent", prompt: "Review", harness: "claude-sonnet" });
 const payload = buildWorkflowStepPayload(loaded);
-assert(JSON.stringify(payload.harness_params) === '["--x","y"]', "an agent step must send back its harness_params: " + JSON.stringify(payload));
-const cleared = buildWorkflowStepPayload(cloneWorkflowStep({ id: "fix", type: "agent", prompt: "Fix", harness_params: [] }));
-assert(Array.isArray(cleared.harness_params) && cleared.harness_params.length === 0, "an explicit empty list must survive");
-const inherited = buildWorkflowStepPayload(cloneWorkflowStep({ id: "check", type: "agent", prompt: "Check", harness_params: null }));
-assert(!("harness_params" in inherited), "a step without params must not send any");
-const switched = cloneWorkflowStep({ id: "test", type: "agent", prompt: "Test", harness_params: ["--x"] });
+assert(payload.harness === "claude-sonnet", "an agent step must send back its harness profile: " + JSON.stringify(payload));
+assert(!("model" in payload) && !("thinking" in payload) && !("harness_params" in payload), "removed fields must not be sent: " + JSON.stringify(payload));
+const switched = cloneWorkflowStep({ id: "test", type: "agent", prompt: "Test", harness: "claude-sonnet" });
 switched.type = "command";
 normalizeWorkflowStepForType(switched, false);
-assert(switched.harness_params === null, "switching to a command step must clear harness_params");
+assert(switched.harness === "", "switching to a command step must clear the harness profile");
 `
 	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("workflow harness_params JS check failed: %v\n%s", err, string(out))
+		t.Fatalf("workflow harness profile JS check failed: %v\n%s", err, string(out))
 	}
 }

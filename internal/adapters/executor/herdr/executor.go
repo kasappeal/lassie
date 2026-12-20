@@ -89,33 +89,35 @@ func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.Workf
 	return domain.WorkflowStep{ID: stepID}
 }
 
-// stepLaunch resolves a step's harness and launch arguments: the step's own
-// values, with the configured default harness, model, and thinking level as
-// fallbacks. The default harness params apply only to a step that names no
-// harness and declares no params of its own.
+// AttachCommand is the command that attaches a terminal to a session.
+func (e Executor) AttachCommand(session string) ([]string, error) {
+	return Attach(session), nil
+}
+
+// stepLaunch resolves a step's harness type and launch arguments from its
+// harness profile: the step's own, or defaults.harness.
 func (e Executor) stepLaunch(run domain.TaskRun, definition domain.WorkflowStep) (string, []string, error) {
 	cfg := e.configForRun(run.ID)
-	harness := definition.Harness
-	if harness == "" {
-		harness = cfg.Defaults.Harness
+	name := definition.Harness
+	if name == "" {
+		name = cfg.Defaults.Harness
 	}
-	model := definition.Model
-	if model == "" {
-		model = cfg.Defaults.Model
-	}
-	thinking := definition.Thinking
-	if thinking == "" {
-		thinking = cfg.Defaults.Thinking
-	}
-	harnessParams := definition.HarnessParams
-	if definition.Harness == "" && harnessParams == nil {
-		harnessParams = cfg.Defaults.HarnessParams
-	}
-	args, err := HarnessLaunchArgs(harness, model, thinking)
+	return profileLaunch(cfg, name)
+}
+
+// profileLaunch turns a harness profile into the harness type and the launch
+// arguments: the adapter's flags for model and thinking, then the profile's
+// own args.
+func profileLaunch(cfg domain.Config, name string) (string, []string, error) {
+	profile, err := cfg.Profile(name)
 	if err != nil {
 		return "", nil, err
 	}
-	return harness, append(args, harnessParams...), nil
+	args, err := HarnessLaunchArgs(profile.Type, profile.Model, profile.Thinking)
+	if err != nil {
+		return "", nil, err
+	}
+	return profile.Type, append(args, profile.Args...), nil
 }
 
 func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
@@ -800,27 +802,13 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, at
 // arguments; the built-in persona runs on the configured defaults.
 func (e Executor) coordinatorLaunch(run domain.TaskRun) (string, []string, error) {
 	cfg := e.configForRun(run.ID)
-	harness := cfg.Defaults.Coordinator.Harness
-	model, thinking := cfg.Defaults.Coordinator.Model, cfg.Defaults.Coordinator.Thinking
-	harnessParams := cfg.Defaults.Coordinator.HarnessParams
+	name := cfg.Defaults.Coordinator.Harness
 	if project, ok := cfg.Projects[run.Project]; ok && project.Coordinator != "" {
 		if coordinator, ok := cfg.Coordinators[project.Coordinator]; ok {
-			harness = coordinator.Harness
-			model = coordinator.Model
-			harnessParams = coordinator.HarnessParams
-			if coordinator.Thinking != "" {
-				thinking = coordinator.Thinking
-			}
+			name = coordinator.Harness
 		}
 	}
-	if thinking == "" {
-		thinking = cfg.Defaults.Thinking
-	}
-	args, err := HarnessLaunchArgs(harness, model, thinking)
-	if err != nil {
-		return "", nil, err
-	}
-	return harness, append(args, harnessParams...), nil
+	return profileLaunch(cfg, name)
 }
 
 // CoordinatorReplacedEvent records a coordinator death in the ledger.

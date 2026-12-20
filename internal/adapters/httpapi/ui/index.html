@@ -17,6 +17,9 @@
   } catch (_) {}
 })();
 </script>
+<link rel="stylesheet" href="/assets/xterm/xterm.css">
+<script src="/assets/xterm/xterm.js"></script>
+<script src="/assets/xterm/addon-fit.js"></script>
 <link rel="stylesheet" href="/ui/styles.css">
 </head>
 <body>
@@ -125,6 +128,7 @@
       </div>
     </div>
 
+    <button type="button" id="chat-btn" class="primary" aria-label="New chat" title="Chat about a project"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
     <button type="button" id="new-run-btn" class="primary" aria-label="New Run" title="New Run">+</button>
   </div>
 </header>
@@ -151,6 +155,23 @@
         </div>
       </div>
       <div id="workflows-content" class="workflows-content"></div>
+    </div>
+    <div id="chat-view" class="chat-view" hidden>
+      <div class="page-head">
+        <div class="page-title-block">
+          <div class="page-kicker" id="chat-page-kicker">Chat</div>
+          <h1 class="page-title" id="chat-page-title">Chat</h1>
+        </div>
+        <div class="page-head-actions">
+          <button type="button" id="chat-end-btn" class="danger drawer-cancel-btn" aria-label="End chat" title="End chat" hidden>
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="chat-content" class="chat-content" style="flex:1;min-height:0;display:flex;flex-direction:column;"></div>
     </div>
     <div id="projects-view" class="projects-view" hidden>
       <div class="page-head">
@@ -180,6 +201,7 @@
     <div class="drawer-head">
       <span id="drawer-title" class="drawer-title"></span>
       <div class="spacer"></div>
+      <button type="button" id="drawer-attach-btn" title="Open the coordinator's terminal" hidden>Attach</button>
       <button type="button" id="drawer-cancel-btn" class="danger drawer-cancel-btn" aria-label="Cancel Run" title="Cancel Run" hidden>
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
@@ -198,6 +220,33 @@
       <button type="button" id="drawer-close-btn" class="ghost" title="Close (Esc)">✕</button>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
+  </div>
+</div>
+
+<div id="chat-project-modal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="chat-project-title">
+    <div class="modal-head">
+      <span id="chat-project-title">Chat about a project</span>
+      <button type="button" id="chat-project-close-btn" class="ghost">✕</button>
+    </div>
+    <div class="modal-body">
+      <input type="search" id="chat-project-search" placeholder="Filter projects…" autocomplete="off" aria-label="Filter projects">
+      <div id="chat-project-list" class="chat-picker" style="max-width:none;padding:8px 0 0"></div>
+    </div>
+  </div>
+</div>
+
+<div id="attach-modal" class="modal-backdrop" hidden>
+  <div class="run-modal attach-modal" role="dialog" aria-modal="true" aria-label="Agent terminal" aria-labelledby="attach-title">
+    <div class="drawer-head">
+      <span id="attach-title" class="drawer-title"></span>
+      <div class="spacer"></div>
+      <button type="button" id="attach-close-btn" class="ghost" title="Detach (the agent keeps running)">✕</button>
+    </div>
+    <div class="chat-terminal-wrap">
+      <div id="attach-terminal" class="chat-terminal"></div>
+      <div id="attach-status" class="chat-status">Connecting…</div>
+    </div>
   </div>
 </div>
 

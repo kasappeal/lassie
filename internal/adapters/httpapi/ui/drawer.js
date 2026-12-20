@@ -1,3 +1,4 @@
+import { openAttachModal } from "./chat.js";
 import { renderArtifactsHTML, renderDrawerTopBadgesHTML, renderTaskPromptHTML, stateIconSVG, statusBadgeHTML } from "./components.js";
 import { handleFailedRerunKeydown, handleRunningMessageKeydown, handleWaitingAnswerKeydown, syncFailedRerunComposer, syncRunningMessageComposer, syncWaitingAnswerComposer } from "./composers.js";
 import { pollAll, selectRun } from "./events.js";
@@ -6,7 +7,7 @@ import { drawerEl, state } from "./state.js";
 import { showToast } from "./toast.js";
 
 
-  function dagNodeHTML(st, selectedStepId, stepDurations) {
+  function dagNodeHTML(st, selectedStepId, stepDurations, attachSteps) {
     const s = st.status || "pending";
     const isSelected = selectedStepId === st.step_id;
     const attemptHTML = st.attempts && st.attempts > 0
@@ -27,6 +28,7 @@ import { showToast } from "./toast.js";
             ${stateIconSVG(s)}
           </div>
           ${timeHTML}
+          ${attachSteps && attachSteps.has(st.step_id) ? `<button type="button" class="dag-attach" data-attach-step="${escapeHTML(st.step_id)}" title="Open this step's terminal">Attach</button>` : ""}
         </div>
       `;
   }
@@ -68,9 +70,9 @@ import { showToast } from "./toast.js";
     return "pending";
   }
 
-  function dagUnitHTML(unit, selectedStepId, stepDurations) {
-    if (!unit.group) return dagNodeHTML(unit.steps[0], selectedStepId, stepDurations);
-    const nodes = unit.steps.map(st => dagNodeHTML(st, selectedStepId, stepDurations)).join("");
+  function dagUnitHTML(unit, selectedStepId, stepDurations, attachSteps) {
+    if (!unit.group) return dagNodeHTML(unit.steps[0], selectedStepId, stepDurations, attachSteps);
+    const nodes = unit.steps.map(st => dagNodeHTML(st, selectedStepId, stepDurations, attachSteps)).join("");
     return `
         <div class="dag-branch" data-group="${escapeHTML(unit.group)}">
           <div class="dag-branch-head"><span class="dag-step-id" title="${escapeHTML(unit.group)}">${escapeHTML(unit.group)}</span></div>${nodes}</div>
@@ -97,9 +99,12 @@ import { showToast } from "./toast.js";
     const selectedStepId = (state.selectedStepByRun && state.selectedStepByRun[run.id]) || null;
     const stepDurations = computeStepDurations(state.eventsByRun[run.id] || [], Date.now());
     const units = dagUnits(steps);
+    const attachSteps = new Set(run.attachable
+      ? steps.filter(st => run.metadata && run.metadata["agent_name." + st.step_id]).map(st => st.step_id)
+      : []);
     const parts = [];
     units.forEach((unit, idx) => {
-      parts.push(dagUnitHTML(unit, selectedStepId, stepDurations));
+      parts.push(dagUnitHTML(unit, selectedStepId, stepDurations, attachSteps));
       if (idx < units.length - 1) {
         const s = dagUnitStatus(unit);
         const arrowClass = s === "succeeded" ? "done" : (s === "running" ? "active" : "");
@@ -250,6 +255,12 @@ import { showToast } from "./toast.js";
     if (titleEl) {
       titleEl.textContent = taskTitle || run.id;
       titleEl.title = taskTitle || run.id;
+    }
+
+    const attachBtn = document.getElementById("drawer-attach-btn");
+    if (attachBtn) {
+      attachBtn.hidden = !(run.attachable && run.metadata && run.metadata.agent_name);
+      attachBtn.dataset.runId = run.id;
     }
 
     const cancelBtn = document.getElementById("drawer-cancel-btn");
@@ -431,6 +442,15 @@ import { showToast } from "./toast.js";
           toggleSelectedStep(run.id, node.dataset.stepId);
         }
       });
+    });
+
+    // Attach buttons on step nodes open that step's terminal without selecting the step
+    bodyEl.querySelectorAll("[data-attach-step]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        openAttachModal(run.id, btn.dataset.attachStep);
+      });
+      btn.addEventListener("keydown", e => e.stopPropagation());
     });
 
     // Sync pipeline graph overflow fades and track horizontal scrolling

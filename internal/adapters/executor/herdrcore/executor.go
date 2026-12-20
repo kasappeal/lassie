@@ -99,25 +99,30 @@ func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.Workf
 	return domain.WorkflowStep{ID: stepID}
 }
 
-// stepSettings resolves a step's harness settings: the step's own values,
-// with the configured default model and thinking level as fallbacks. The
-// default harness params apply only to a step that names no harness and
-// declares no params of its own.
-func (e Executor) stepSettings(run domain.TaskRun, definition domain.WorkflowStep) (string, string, []string) {
-	cfg := e.configForRun(run.ID)
-	model := definition.Model
-	if model == "" {
-		model = cfg.Defaults.Model
+// Attach returns the command that connects the user's terminal to a session.
+func Attach(session string) []string {
+	return []string{"hc", "attach", session}
+}
+
+// AttachCommand is the command that attaches a terminal to a session. It is
+// also the herdr-app executor's, which composes this one.
+func (e Executor) AttachCommand(session string) ([]string, error) {
+	return Attach(session), nil
+}
+
+// profileLaunch turns a harness profile into the harness type and the launch
+// arguments: the adapter's flags for model and thinking, then the profile's
+// own args.
+func profileLaunch(cfg domain.Config, name string) (string, []string, error) {
+	profile, err := cfg.Profile(name)
+	if err != nil {
+		return "", nil, err
 	}
-	thinking := definition.Thinking
-	if thinking == "" {
-		thinking = cfg.Defaults.Thinking
+	args, err := HarnessLaunchArgs(profile.Type, profile.Model, profile.Thinking)
+	if err != nil {
+		return "", nil, err
 	}
-	harnessParams := definition.HarnessParams
-	if definition.Harness == "" && harnessParams == nil {
-		harnessParams = cfg.Defaults.HarnessParams
-	}
-	return model, thinking, harnessParams
+	return profile.Type, append(args, profile.Args...), nil
 }
 
 func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
@@ -722,29 +727,13 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, at
 // launch arguments; the built-in persona runs on the configured defaults.
 func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) (string, []string, error) {
 	cfg := e.configForRun(run.ID)
-	harness := cfg.Defaults.Coordinator.Harness
-	model, thinking := cfg.Defaults.Coordinator.Model, cfg.Defaults.Coordinator.Thinking
-	harnessParams := cfg.Defaults.Coordinator.HarnessParams
+	name := cfg.Defaults.Coordinator.Harness
 	if project, ok := cfg.Projects[run.Project]; ok && project.Coordinator != "" {
 		if coordinator, ok := cfg.Coordinators[project.Coordinator]; ok {
-			harness = coordinator.Harness
-			model = coordinator.Model
-			harnessParams = coordinator.HarnessParams
-			if coordinator.Thinking != "" {
-				thinking = coordinator.Thinking
-			}
+			name = coordinator.Harness
 		}
 	}
-	if thinking == "" {
-		thinking = cfg.Defaults.Thinking
-	}
-	// The harness goes to the adapter so that one this executor cannot run
-	// fails here instead of silently starting pi.
-	args, err := HarnessLaunchArgs(harness, model, thinking)
-	if err != nil {
-		return "", nil, err
-	}
-	return harness, append(args, harnessParams...), nil
+	return profileLaunch(cfg, name)
 }
 
 // CoordinatorReplacedEvent records a coordinator death in the ledger.
@@ -778,16 +767,15 @@ func outcomeFromRun(run domain.TaskRun) app.ExecutionOutcome {
 // coordinator service, which persists them before the briefing is sent.
 func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID string) (app.StepSession, error) {
 	definition := e.stepDefinition(run, stepID)
-	model, thinking, harnessParams := e.stepSettings(run, definition)
-	harness := definition.Harness
-	if harness == "" {
-		harness = e.configForRun(run.ID).Defaults.Harness
+	cfg := e.configForRun(run.ID)
+	profileName := definition.Harness
+	if profileName == "" {
+		profileName = cfg.Defaults.Harness
 	}
-	launchArgs, err := HarnessLaunchArgs(harness, model, thinking)
+	harness, launchArgs, err := profileLaunch(cfg, profileName)
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("resolve launch settings for step %q: %w", stepID, err)
 	}
-	launchArgs = append(launchArgs, harnessParams...)
 
 	runDir := e.stepRunDir(run)
 	agentName := stepAgentName(run.ID, stepID, stepAttemptsFor(run, stepID))
@@ -872,11 +860,8 @@ func scriptCommandLine(vars []envVar, script, program string, launchArgs []strin
 	return strings.Join(parts, " ")
 }
 
-// harnessProgram resolves the executable of a harness kind (pi when empty).
+// harnessProgram resolves the executable of a harness kind.
 func harnessProgram(kind string) string {
-	if kind == "" {
-		kind = domain.DefaultHarness
-	}
 	if path, err := exec.LookPath(kind); err == nil {
 		return path
 	}

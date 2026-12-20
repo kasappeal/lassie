@@ -110,6 +110,9 @@ import { closeWorkflowConfirmModal, closeWorkflowNameModal, confirmWorkflowModal
 
   function handleBoardKeydown(e) {
     if (e.isComposing) return;
+    // Every key typed into a terminal belongs to the program in it: Escape,
+    // letters, and Ctrl combinations must not trigger board shortcuts.
+    if (e.target && typeof e.target.closest === "function" && e.target.closest(".xterm")) return;
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "s" || e.key === "S")) {
       const editorEl = document.getElementById("workflow-editor");
@@ -151,6 +154,12 @@ import { closeWorkflowConfirmModal, closeWorkflowNameModal, confirmWorkflowModal
       if (isKeybindingsModalOpen()) {
         e.preventDefault();
         closeKeybindingsModal();
+        return;
+      }
+      const chatProjectModal = document.getElementById("chat-project-modal");
+      if (chatProjectModal && !chatProjectModal.hidden) {
+        e.preventDefault();
+        chatProjectModal.hidden = true;
         return;
       }
       if (isNewRunModalOpen()) {

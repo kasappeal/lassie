@@ -51,7 +51,7 @@ flowchart TB
 
 - A background **service** owns all state (SQLite: runs, steps, events) and talks to agents through an **executor port**. Today's executor drives [Herdr](https://herdr.dev) and [pi](https://github.com/badlogic/pi-mono); the port is the seam for other environments.
 - A thin **CLI** over a Unix socket is the only interface you touch: `lassie run`, `ps`, `status`, `events`, `attach`, `answer`, `cancel`, `delete` — plus the embedded web UI served on `http://0.0.0.0:8765` while the service is up.
-- **Per-step model and thinking level** are part of the workflow schema; every step gets its own worker session, launched with that step's model and thinking level.
+- **Harness profiles** name how an agent is launched (harness type, model, thinking level, extra arguments); any step can pick one, and every step gets its own worker session launched with its profile.
 
 The full walkthrough, from submission to settlement and including executors (Herdr) and harnesses (pi, Claude), is in [How it works](docs/how-it-works.md).
 

@@ -9,8 +9,6 @@ import { showToast } from "./toast.js";
 
 
   const WORKFLOW_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-  const WORKFLOW_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-  const CLAUDE_THINKING_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
   export function workflowHasUnsavedChanges() {
     return Boolean(state.workflowEditor && state.workflowEditor.dirty);
@@ -21,15 +19,6 @@ import { showToast } from "./toast.js";
     if (!editor) return;
     editor.dirty = true;
     editor.serverErrors = [];
-  }
-
-  function workflowHarnessParamsText(params) {
-    return Array.isArray(params) ? params.join("\n") : "";
-  }
-
-  function workflowHarnessParamsFromText(text) {
-    const lines = String(text || "").split("\n").map(line => line.trim()).filter(line => line !== "");
-    return lines.length ? lines : null;
   }
 
   function cloneWorkflowStep(step) {
@@ -46,10 +35,6 @@ import { showToast } from "./toast.js";
       id: src.id || "",
       type,
       harness: src.harness || "",
-      // Edited as text in the agent panel; an unedited [] is preserved as loaded.
-      harness_params: Array.isArray(src.harness_params) ? src.harness_params.slice() : null,
-      model: src.model || "",
-      thinking: src.thinking || "",
       prompt: src.prompt || "",
       prompt_file: src.prompt_file || "",
       title: src.title || "",
@@ -123,9 +108,6 @@ import { showToast } from "./toast.js";
       id,
       type: stepType,
       harness: "",
-      harness_params: null,
-      model: "",
-      thinking: "",
       prompt: "",
       prompt_file: "",
       title: "",
@@ -162,9 +144,6 @@ import { showToast } from "./toast.js";
         step.title = "";
         step.message = "";
         step.harness = "";
-        step.harness_params = null;
-        step.model = "";
-        step.thinking = "";
         step.max_attempts = 0;
         if (!Array.isArray(step.steps)) step.steps = [];
         return;
@@ -180,18 +159,12 @@ import { showToast } from "./toast.js";
       step.prompt = "";
       step.prompt_file = "";
       step.harness = "";
-      step.harness_params = null;
-      step.model = "";
-      step.thinking = "";
       step.title = "";
       step.message = "";
     } else if (step.type === "approval") {
       step.prompt = "";
       step.prompt_file = "";
       step.harness = "";
-      step.harness_params = null;
-      step.model = "";
-      step.thinking = "";
       step.run = "";
     }
   }
@@ -275,17 +248,14 @@ import { showToast } from "./toast.js";
         const hasFile = String(step.prompt_file || "") !== "";
         if (hasPrompt === hasFile) add(field("prompt"), ownPrefix + "exactly one of prompt or prompt_file is required");
         if (/^\//.test(step.prompt_file || "") || /^[A-Za-z]:[\\/]/.test(step.prompt_file || "")) add(field("prompt_file"), ownPrefix + "prompt_file must be relative to the workflow file");
-        if (step.harness && step.harness !== "pi" && step.harness !== "claude") add(field("harness"), ownPrefix + `unsupported harness "${step.harness}"`);
-        if (step.thinking && !WORKFLOW_THINKING_LEVELS.includes(step.thinking)) add(field("thinking"), ownPrefix + `unsupported thinking level "${step.thinking}" (harness pi accepts off, minimal, low, medium, high, xhigh, max)`);
-        else if (step.harness === "claude" && step.thinking && !CLAUDE_THINKING_LEVELS.includes(step.thinking)) add(field("thinking"), ownPrefix + `unsupported thinking level "${step.thinking}" (harness claude accepts low, medium, high, xhigh, max)`);
         validateTemplate(step.prompt, field("prompt"), ownPrefix);
       } else if (type === "approval") {
         if (String(step.title || "") === "") add(field("title"), ownPrefix + "approval title is required");
-        if (step.harness || step.model || step.thinking || step.prompt || step.prompt_file) add(base, ownPrefix + "harness, model, thinking, and prompts are only valid for agent steps");
+        if (step.harness || step.prompt || step.prompt_file) add(base, ownPrefix + "harness and prompts are only valid for agent steps");
         validateTemplate(step.message, field("message"), ownPrefix);
       } else if (type === "command") {
         if (String(step.run || "") === "") add(field("run"), ownPrefix + "command run value is required");
-        if (step.harness || step.model || step.thinking || step.prompt || step.prompt_file) add(base, ownPrefix + "harness, model, thinking, and prompts are only valid for agent steps");
+        if (step.harness || step.prompt || step.prompt_file) add(base, ownPrefix + "harness and prompts are only valid for agent steps");
         validateTemplate(step.run, field("run"), ownPrefix);
       } else {
         add(field("type"), ownPrefix + `unsupported type "${type}"`);
@@ -305,7 +275,7 @@ import { showToast } from "./toast.js";
         if (seen.has(step.id)) add(stepFieldPath(path, "id"), ownPrefix + "duplicate id");
         seen.add(step.id);
       }
-      if (step.harness || step.model || step.thinking || step.prompt || step.prompt_file || step.title || step.message || step.run) {
+      if (step.harness || step.prompt || step.prompt_file || step.title || step.message || step.run) {
         add(base, ownPrefix + "a parallel group only declares id, type, and steps");
       }
       if (Number(step.max_attempts) > 0) add(stepFieldPath(path, "max_attempts"), ownPrefix + "max_attempts belongs on the group's children, not on the group");
@@ -379,7 +349,7 @@ import { showToast } from "./toast.js";
 
   function workflowStepSearchText(step) {
     if (!step) return "";
-    const parts = [step.id, step.type, step.harness, step.model, step.thinking, step.prompt, step.prompt_file, step.title, step.message, step.run];
+    const parts = [step.id, step.type, step.harness, step.prompt, step.prompt_file, step.title, step.message, step.run];
     (step.steps || []).forEach(child => parts.push(workflowStepSearchText(child)));
     return parts.filter(Boolean).join(" ").toLowerCase();
   }
@@ -525,25 +495,13 @@ import { showToast } from "./toast.js";
             </div>
             ${workflowFieldErrorHTML(field("prompt"))}
           </div>`;
-      const thinkingOptions = [""].concat(WORKFLOW_THINKING_LEVELS).map(level => `<option value="${level}"${level === (step.thinking || "") ? " selected" : ""}>${level || "default"}</option>`).join("");
       fieldsHTML = `
         ${promptModeField}
         ${promptField}
         <div class="workflow-field">
-          <label for="wf-step-model">Model</label>
-          <input id="wf-step-model" type="text" data-workflow-field="model" value="${escapeHTML(step.model || "")}" placeholder="OpenCode Go (default)" autocomplete="off">
-          ${workflowFieldErrorHTML(field("model"))}
-        </div>
-        <div class="workflow-field">
-          <label for="wf-step-thinking">Thinking</label>
-          <select id="wf-step-thinking" data-workflow-field="thinking">${thinkingOptions}</select>
-          ${workflowFieldErrorHTML(field("thinking"))}
-        </div>
-        <div class="workflow-field">
-          <label for="wf-step-harness-params">Harness params</label>
-          <textarea id="wf-step-harness-params" data-workflow-field="harness_params" rows="3" placeholder="--flag&#10;value" autocomplete="off" spellcheck="false">${escapeHTML(workflowHarnessParamsText(step.harness_params))}</textarea>
-          <div class="hint">One launch argument per line, added after Lassie's own flags. Empty inherits defaults.harness_params unless the step sets its own harness.</div>
-          ${workflowFieldErrorHTML(field("harness_params"))}
+          <label for="wf-step-harness">Harness profile</label>
+          <select id="wf-step-harness" data-workflow-field="harness">${workflowHarnessOptionsHTML(step.harness || "")}</select>
+          ${workflowFieldErrorHTML(field("harness"))}
         </div>
         ${maxAttemptsField}
       `;
@@ -764,10 +722,36 @@ import { showToast } from "./toast.js";
   }
 
   let workflowDetailRequest = 0;
+  // Harness profiles the executor can run, for the step editor's dropdown.
+  // The step's current value stays selectable even when it is not listed, so
+  // opening a step never silently changes it.
+  function workflowHarnessOptionsHTML(current) {
+    const info = state.harnessProfiles || { default: "", harnesses: [] };
+    const names = info.harnesses.map(h => h.name);
+    if (current && !names.includes(current)) names.push(current);
+    const defaultLabel = info.default ? `default (${info.default})` : "default";
+    const options = [`<option value=""${current === "" ? " selected" : ""}>${escapeHTML(defaultLabel)}</option>`];
+    names.forEach(name => {
+      const known = info.harnesses.some(h => h.name === name);
+      options.push(`<option value="${escapeHTML(name)}"${name === current ? " selected" : ""}>${escapeHTML(known ? name : name + " (not available)")}</option>`);
+    });
+    return options.join("");
+  }
+
+  async function loadHarnessProfiles() {
+    try {
+      state.harnessProfiles = await fetchJSON("/v1/harnesses");
+      if (state.routeKind === "workflow-detail" && state.workflowEditor) renderWorkflowDetailPage();
+    } catch (_) {
+      // The dropdown still offers the default and the step's current value.
+    }
+  }
+
   export async function loadWorkflowDetail(name) {
     const request = ++workflowDetailRequest;
     if (state.pendingNewWorkflow && state.pendingNewWorkflow.name === name) {
       const pending = state.pendingNewWorkflow;
+      loadHarnessProfiles();
       state.workflowEditor = makeWorkflowEditorFromData({
         name: pending.name,
         description: pending.description || "",
@@ -784,6 +768,7 @@ import { showToast } from "./toast.js";
       return;
     }
     renderWorkflowDetailLoading(name);
+    loadHarnessProfiles();
     try {
       const res = await fetch(`/v1/workflows/${encodeURIComponent(name)}`, { headers: { "Accept": "application/json" } });
       const data = await res.json().catch(() => ({}));
@@ -808,9 +793,6 @@ import { showToast } from "./toast.js";
     const payload = { id: step.id || "", type };
     if (type === "agent") {
       payload.harness = step.harness || "";
-      if (Array.isArray(step.harness_params)) payload.harness_params = step.harness_params;
-      payload.model = step.model || "";
-      payload.thinking = step.thinking || "";
       payload.prompt = step.prompt || "";
       payload.prompt_file = step.prompt_file || "";
       payload.max_attempts = Number(step.max_attempts);
@@ -1233,8 +1215,6 @@ import { showToast } from "./toast.js";
     if (field === "max_attempts") {
       const raw = target.value;
       step.max_attempts = raw === "" ? 0 : Number(raw);
-    } else if (field === "harness_params") {
-      step.harness_params = workflowHarnessParamsFromText(target.value);
     } else {
       step[field] = target.value;
     }

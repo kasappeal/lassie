@@ -68,6 +68,11 @@ func containsAll(args []string, want []string) bool {
 func executorProjects() domain.Config {
 	return domain.Config{
 		Version: 1,
+		Harnesses: map[string]domain.HarnessProfile{
+			"pi":     {Type: "pi"},
+			"claude": {Type: "claude"},
+		},
+		Defaults: domain.Defaults{Harness: "pi"},
 		Projects: map[string]domain.Project{
 			"lassie": {Name: "lassie", Path: "/project"},
 			"demo":   {Name: "demo", Path: "/project"},
@@ -407,9 +412,8 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			}
 		}
 		cfg := coordinatorProjects()
-		cfg.Defaults.Coordinator.Harness = "claude"
-		cfg.Defaults.Coordinator.Model = "claude-opus-5-5"
-		cfg.Defaults.Coordinator.Thinking = "medium"
+		cfg.Harnesses["claude-opus"] = domain.HarnessProfile{Type: "claude", Model: "claude-opus-5-5", Thinking: "medium"}
+		cfg.Defaults.Coordinator.Harness = "claude-opus"
 		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), cfg, testCatalog(), "", "sock", "lassie")
 
 		if _, err := executor.Execute(ctx, mustRun(t, store, "run-1"), "/project"); err != nil {
@@ -609,14 +613,14 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 	})
 
-	t.Run("launches with the step's model and thinking settings", func(t *testing.T) {
+	t.Run("launches with the step's harness profile", func(t *testing.T) {
 		store, dir := openStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Workflow = domain.WorkflowSnapshot{
 			Version: 1,
 			Name:    "quick-fix",
 			Steps: []domain.WorkflowStep{
-				{ID: "implement", Type: domain.StepTypeAgent, Model: "opencode-go/kimi-k3.1-pro", Thinking: "high"},
+				{ID: "implement", Type: domain.StepTypeAgent, Harness: "kimi"},
 			},
 		}
 		runner := &fakeRunner{responses: []response{
@@ -626,7 +630,9 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			waitSatisfied(),
 			okResponse(),
 		}}
-		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		kimiProjects := coordinatorProjects()
+		kimiProjects.Harnesses["kimi"] = domain.HarnessProfile{Type: "pi", Model: "opencode-go/kimi-k3.1-pro", Thinking: "high"}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), kimiProjects, testCatalog(), "", "sock", "lassie")
 
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
@@ -638,13 +644,13 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 	})
 
-	t.Run("launches with the default harness params after the launch flags", func(t *testing.T) {
+	t.Run("launches with the profile args after the launch flags", func(t *testing.T) {
 		store, dir := openStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Workflow = domain.WorkflowSnapshot{
 			Version: 1,
 			Name:    "quick-fix",
-			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Thinking: "high"}},
+			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent}},
 		}
 		runner := &fakeRunner{responses: []response{
 			workspaceHit("repo-1::/project", "repo-1"),
@@ -654,7 +660,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			okResponse(),
 		}}
 		projects := coordinatorProjects()
-		projects.Defaults.HarnessParams = []string{"--allowedTools", "Bash(go test:*)"}
+		projects.Harnesses["worker"] = domain.HarnessProfile{Type: "pi", Thinking: "high", Args: []string{"--allowedTools", "Bash(go test:*)"}}
+		projects.Defaults.Harness = "worker"
 		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
 
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
@@ -677,9 +684,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			},
 		}
 		cfg := coordinatorProjects()
-		cfg.Defaults.Harness = "claude"
-		cfg.Defaults.Model = "claude-sonnet-5-5"
-		cfg.Defaults.Thinking = "high"
+		cfg.Harnesses["claude-sonnet"] = domain.HarnessProfile{Type: "claude", Model: "claude-sonnet-5-5", Thinking: "high"}
+		cfg.Defaults.Harness = "claude-sonnet"
 		runner := &fakeRunner{responses: []response{
 			workspaceHit("repo-1::/project", "repo-1"),
 			terminalCreate("term_w1"),
@@ -705,10 +711,12 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		run.Workflow = domain.WorkflowSnapshot{
 			Version: 1,
 			Name:    "quick-fix",
-			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Thinking: "aggressive"}},
+			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Harness: "bad"}},
 		}
 		runner := &fakeRunner{}
-		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		badProjects := coordinatorProjects()
+		badProjects.Harnesses["bad"] = domain.HarnessProfile{Type: "pi", Thinking: "aggressive"}
+		executor := orca.NewExecutor(orca.NewClient(runner), store, filepath.Join(dir, "artifacts"), badProjects, testCatalog(), "", "sock", "lassie")
 
 		_, err := executor.StartStepAgent(ctx, run, "implement")
 		if err == nil {
@@ -1336,6 +1344,7 @@ func TestExecutorStepScript(t *testing.T) {
 
 	projectsWithStepScript := func() domain.Config {
 		cfg := executorProjects()
+		cfg.Defaults.Coordinator.Harness = "pi"
 		project := cfg.Projects["demo"]
 		project.StepScript = "/project/.lassie/step.sh"
 		cfg.Projects["demo"] = project
@@ -1468,4 +1477,11 @@ func TestExecutorStepScript(t *testing.T) {
 			t.Errorf("submitted command =\n%s\nwant\n%s", submission, want)
 		}
 	})
+}
+
+func TestExecutorAttachCommandUnsupported(t *testing.T) {
+	executor := orca.NewExecutor(orca.NewClient(&fakeRunner{}), nil, "", domain.Config{}, nil, "", "", "")
+	if _, err := executor.AttachCommand("term_1"); !errors.Is(err, app.ErrAttachUnsupported) {
+		t.Errorf("AttachCommand() error = %v, want ErrAttachUnsupported", err)
+	}
 }

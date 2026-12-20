@@ -938,7 +938,7 @@ func TestEmbeddedUIServer(t *testing.T) {
 		if err := os.MkdirAll(projectDir, 0o755); err != nil {
 			t.Fatalf("create project dir: %v", err)
 		}
-		configYAML := fmt.Sprintf("version: 1\nprojects:\n  lassie:\n    path: %q\n", projectDir)
+		configYAML := fmt.Sprintf("version: 1\nharnesses:\n  pi:\n    type: pi\ndefaults:\n  harness: pi\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: %q\n", projectDir)
 		if err := os.WriteFile(paths.configPath, []byte(configYAML), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
@@ -1035,7 +1035,7 @@ func TestEmbeddedUIServer(t *testing.T) {
 		if err := os.MkdirAll(projectDir, 0o755); err != nil {
 			t.Fatalf("create project dir: %v", err)
 		}
-		configYAML := fmt.Sprintf("version: 1\nprojects:\n  lassie:\n    path: %q\n", projectDir)
+		configYAML := fmt.Sprintf("version: 1\nharnesses:\n  pi:\n    type: pi\ndefaults:\n  harness: pi\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: %q\n", projectDir)
 		if err := os.WriteFile(paths.configPath, []byte(configYAML), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
@@ -1327,5 +1327,28 @@ func TestAttachRejectsOrcaRun(t *testing.T) {
 	}
 	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
 		t.Errorf("herdr was spawned for an orca run (marker stat err = %v)", statErr)
+	}
+}
+
+func TestAttachCommandFor(t *testing.T) {
+	tests := []struct {
+		name, executor string
+		takeover       bool
+		want           string
+		wantErr        bool
+	}{
+		{"herdr", "herdr", false, "herdr agent attach s1", false},
+		{"herdr takeover", "herdr", true, "herdr agent attach s1 --takeover", false},
+		{"herdr-core", "herdr-core", false, "hc attach s1", false},
+		{"herdr-app", "herdr-app", false, "hc attach s1", false},
+		{"herdr-core takeover is rejected", "herdr-core", true, "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := attachCommandFor(tt.executor, "s1", tt.takeover)
+			if (err != nil) != tt.wantErr || strings.Join(got, " ") != tt.want {
+				t.Errorf("attachCommandFor() = %q, %v, want %q (error %v)", got, err, tt.want, tt.wantErr)
+			}
+		})
 	}
 }

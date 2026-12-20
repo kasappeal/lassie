@@ -144,8 +144,9 @@ func (f *fakeActiveRunCounter) CountActiveRunsByProject(ctx context.Context, pro
 
 func validProjectEditorConfig(projectPath, configPath string) domain.Config {
 	return domain.Config{
-		Version: 1,
-		Limits:  domain.Limits{MaxParallelRuns: 2},
+		Version:   1,
+		Limits:    domain.Limits{MaxParallelRuns: 2},
+		Harnesses: map[string]domain.HarnessProfile{"pi": {Type: "pi"}},
 		Defaults: domain.Defaults{
 			Harness:        "pi",
 			Executor:       "fake",

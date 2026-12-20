@@ -100,8 +100,10 @@ func (fakeWorkflows) List() ([]string, error) {
 
 func testProjects() domain.Config {
 	return domain.Config{
-		Version: 1,
+		Version:   1,
+		Harnesses: map[string]domain.HarnessProfile{"pi": {Type: "pi"}},
 		Defaults: domain.Defaults{
+			Harness:     "pi",
 			Coordinator: domain.CoordinatorDefaults{MaxDeaths: 1, Harness: "pi"},
 		},
 		Projects: map[string]domain.Project{
