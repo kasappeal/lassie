@@ -443,7 +443,9 @@ Keyboard shortcuts on the board (suppressed during IME composition, when `Ctrl`/
 
 ### `GET /v1/chat/terminal?project=<name>&cols=<n>&rows=<n>`
 
-A WebSocket carrying a real terminal for a [chat](glossary.md): Lassie starts the `defaults.chat.harness` profile's harness (the launch adapter's `--model`, `--thinking`/`--effort`, then the profile's `args`) in the named project's checkout (its `path`, not a worktree), in a PTY, as a direct child of the service. This works under any executor and does not go through Herdr, Orca, or the project's `step_script`.
+A WebSocket carrying a real terminal for a [chat](glossary.md): Lassie starts the `defaults.chat.harness` profile's harness (the launch adapter's `--model`, `--thinking`/`--effort`, `--append-system-prompt` with the chat instructions, then the profile's `args`) in the named project's checkout (its `path`, not a worktree), in a PTY, as a direct child of the service. This works under any executor and does not go through Herdr, Orca, or the project's `step_script`.
+
+- The process environment is the service's, with `PATH` prefixed by the directory of the running `lassie` binary, `LASSIE_BIN` set to its path, `LASSIE_RUN_ID` removed, and `TERM=xterm-256color`. The chat instructions tell the agent it may use the `lassie` CLI to inspect runs and, only after the user confirms, to submit one. That confirmation is an instruction in the agent's system prompt, not something the API enforces; see [`defaults.chat.harness`](configuration.md#field-reference).
 
 - Binary frames carry the terminal's input (client to server) and output (server to client).
 - A text frame `{"type":"resize","cols":N,"rows":N}` resizes the terminal. `cols` and `rows` in the query set the initial size (default 80x24).

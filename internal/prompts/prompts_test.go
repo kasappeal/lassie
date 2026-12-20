@@ -35,5 +35,19 @@ func TestEmbeddedPrompts(t *testing.T) {
 	if strings.Contains(protocol, "{{") {
 		t.Errorf("protocol placeholders must be substituted, got %.120q", protocol)
 	}
+}
 
+func TestChatProtocol(t *testing.T) {
+	chat := ChatProtocol()
+	if chat == "" {
+		t.Fatal("ChatProtocol() is empty")
+	}
+	for _, fragment := range []string{"lassie run", "$LASSIE_BIN", "explicitly said yes"} {
+		if !strings.Contains(chat, fragment) {
+			t.Errorf("chat protocol missing %q", fragment)
+		}
+	}
+	if strings.Contains(chat, "{{") {
+		t.Errorf("chat protocol has unexpanded placeholder: %.120q", chat)
+	}
 }

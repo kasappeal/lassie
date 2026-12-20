@@ -49,10 +49,10 @@ func (s *Server) handleChatTerminal(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.ParseUint(r.URL.Query().Get("rows"), 10, 16); err == nil {
 		size.Rows = uint16(n)
 	}
-	if s.chatLaunchArgs == nil {
-		serveTerminal(w, r, nil, "", size, errors.New("chat is not enabled on this server"))
+	if s.chat == nil {
+		serveTerminal(w, r, nil, "", nil, size, errors.New("chat is not enabled on this server"))
 		return
 	}
-	argv, dir, err := app.ChatCommand(s.currentConfig(), r.URL.Query().Get("project"), s.chatLaunchArgs)
-	serveTerminal(w, r, argv, dir, size, err)
+	session, err := app.ChatCommand(s.currentConfig(), r.URL.Query().Get("project"), *s.chat)
+	serveTerminal(w, r, session.Argv, session.Dir, session.Env, size, err)
 }

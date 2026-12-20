@@ -34,7 +34,7 @@ type resizeMessage struct {
 // closes when the process exits. Failures after the upgrade are sent as the
 // close reason, since a browser cannot read an HTTP error from a failed
 // WebSocket handshake.
-func serveTerminal(w http.ResponseWriter, r *http.Request, argv []string, dir string, size terminalSize, startErr error) {
+func serveTerminal(w http.ResponseWriter, r *http.Request, argv []string, dir string, env []string, size terminalSize, startErr error) {
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return // Accept already replied
@@ -47,7 +47,10 @@ func serveTerminal(w http.ResponseWriter, r *http.Request, argv []string, dir st
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	if env == nil {
+		env = os.Environ()
+	}
+	cmd.Env = append(env, "TERM=xterm-256color")
 	if size.Cols == 0 || size.Rows == 0 {
 		size = terminalSize{Cols: 80, Rows: 24}
 	}

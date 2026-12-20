@@ -52,7 +52,7 @@ type Server struct {
 	projectEditor  *app.ProjectEditor
 	projects       domain.Config
 	config         *app.ConfigSource
-	chatLaunchArgs app.LaunchArgsFunc
+	chat           *app.ChatLauncher
 	attacher       app.SessionAttacher
 	starter        RunStarter
 	coordinator    RunCoordinatorAPI
@@ -163,10 +163,10 @@ func (s *Server) attachable() bool {
 	return err == nil
 }
 
-// SetChatLaunchArgs enables the chat terminal. The function is the launch
-// adapter that turns a profile's model and thinking level into flags.
-func (s *Server) SetChatLaunchArgs(launchArgs app.LaunchArgsFunc) {
-	s.chatLaunchArgs = launchArgs
+// SetChat enables the chat terminal with the given launch adapters and service
+// binary.
+func (s *Server) SetChat(chat app.ChatLauncher) {
+	s.chat = &chat
 }
 
 func (s *Server) currentConfig() domain.Config {
