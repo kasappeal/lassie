@@ -223,6 +223,26 @@ Reload `config.yaml`, coordinator `prompt_file` references, and every workflow f
 
 `200` with the reload summary (sorted project and workflow names, active `max_parallel_runs`) · `400` when `config.yaml`, any coordinator `prompt_file`, any workflow file or step `prompt_file`, any project allowlist entry, or an unsupported `defaults.executor` change fails validation (with `{"error": "..."}`, leaving the previous configuration active) · `503` when reload is not wired on the server.
 
+### `GET /v1/doctor`
+
+Reviews the whole setup and returns one report with the same checks and shape as [`lassie doctor --json`](cli.md#lassie-doctor---json): `config.yaml`, coordinator prompt files, workflows and allowlists, project paths and Git repositories, configured scripts, executor binaries, `git`, and harness binaries. Always `200`, whether or not checks fail; a non-`200` response means the review could not run.
+
+```json
+{
+  "ok": false,
+  "checks": [
+    {"name": "config.yaml", "ok": true, "detail": "/home/u/.config/lassie/config.yaml"},
+    {"name": "workflow:broken", "ok": false, "detail": "step \"plan\": unknown harness profile \"gpt\""}
+  ]
+}
+```
+
+- `ok` is `true` iff every check passes.
+- `checks` is always an array, never `null`, and never empty (the `config.yaml` check is always present), in fixed order: `config.yaml`; `coordinator:<id>`; `workflows directory`; `workflow:<name>`; `project:<name> allowlist`; `project:<name> path`; `project:<name> git repository`; `script:defaults.<field>` and `script:projects.<name>.<field>`; `executor:<binary>`; `git`; `harness:<type>`.
+- Each check has exactly `name`, `ok`, and a non-empty `detail` (the reason on failure, or a short factual note on success).
+- It checks the config on disk with the same loader as the CLI, not the service's active in-memory config, and runs once per request under the request context. The binaries are looked up on the service's `PATH`, which can differ from the CLI's; `defaults.executor` is bound when the service starts, so a disk change to it is reported against the disk value and reload would refuse that change.
+- `503` with `{"error": "config doctor is not enabled"}` when no doctor is wired. `POST /v1/doctor` is not routed (`405`).
+
 ### `GET /v1/harnesses`
 
 The harness profiles from `config.yaml`, sorted by name, and the default profile. Always `200`.
