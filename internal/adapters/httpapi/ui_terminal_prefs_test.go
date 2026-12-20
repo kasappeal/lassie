@@ -256,6 +256,7 @@ const chat = await import("./chat.js");
 const state = await import("./state.js");
 
 assert.ok(Array.isArray(windowListeners.storage) && windowListeners.storage.length > 0, "storage listener must be registered");
+assert.equal(typeof chat.applyTerminalPrefsToOpenTerminals, "function", "applyTerminalPrefsToOpenTerminals must be exported");
 
 chat.openAttachModal("run-1", "");
 assert.equal(terminalInstances.length, 1);
@@ -307,6 +308,9 @@ storageMap.set("lassie.terminal.cursorBlink", "off");
 for (const fn of windowListeners.storage) fn({ key: "lassie.terminal.cursorStyle" });
 assert.equal(terminalInstances[0].options.cursorStyle, "underline");
 assert.equal(terminalInstances[0].options.cursorBlink, false);
+state.state.terminalPrefs = { ...state.state.terminalPrefs, cursorStyle: "bar" };
+chat.applyTerminalPrefsToOpenTerminals();
+assert.equal(terminalInstances[0].options.cursorStyle, "bar", "exported apply updates open terminals directly");
 process.exit(0);
 `
 	runNodeScript(t, dir, "terminal_prefs_chat.mjs", script, "{}")

@@ -53,6 +53,17 @@ func TestUISettingsRoutesAndTabs(t *testing.T) {
 	if strings.Contains(body, `"#/projects`) || strings.Contains(body, `"#/workflows`) {
 		t.Error("UI source still has old #/projects or #/workflows string literals")
 	}
+	for _, want := range []string{
+		`export const PROJECTS_HASH = "#/settings/projects";`,
+		`export const WORKFLOWS_HASH = "#/settings/workflows";`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("UI source missing %q", want)
+		}
+	}
+	if !strings.Contains(body, "document.getElementById(\"settings-btn\").addEventListener(\"click\", () => {\n    navigateHash(\"#/settings/projects\");\n  });") {
+		t.Error("gear button click handler must navigate to #/settings/projects")
+	}
 	projectsJS := uiFile(t, "projects.js")
 	for _, want := range []string{"PROJECTS_HASH", "projectHash"} {
 		if !strings.Contains(projectsJS, want) {
@@ -67,7 +78,7 @@ func TestUISettingsRoutesAndTabs(t *testing.T) {
 	}
 
 	var fnSources []string
-	for _, fnName := range []string{"parseSettingsRoute", "parseHashRoute", "routeHash", "canonicalHash", "canonicalizeLocationHash", "handleHashChange"} {
+	for _, fnName := range []string{"projectHash", "workflowHash", "parseSettingsRoute", "parseHashRoute", "routeHash", "canonicalHash", "canonicalizeLocationHash", "handleHashChange"} {
 		src, err := extractJSFunction(body, fnName)
 		if err != nil {
 			t.Fatalf("extract %s: %v", fnName, err)
@@ -86,8 +97,13 @@ func TestUISettingsRoutesAndTabs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("extract renderSettingsView: %v", err)
 	}
-	script := tabsConst + "\n" + tabFloor + "\n" + strings.Join(fnSources, "\n") + `
+	script := `const PROJECTS_HASH = "#/settings/projects";
+const WORKFLOWS_HASH = "#/settings/workflows";
+` + tabsConst + "\n" + tabFloor + "\n" + strings.Join(fnSources, "\n") + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+assert(projectHash("my proj") === "#/settings/projects/my%20proj", "projectHash encodes name");
+assert(projectHash("") === "#/settings/projects/", "projectHash empty name");
+assert(workflowHash("my wf") === "#/settings/workflows/my%20wf", "workflowHash encodes name");
 
 // Route/canonicalisation table: canonical, legacy, empty names, unknown settings and trailing junk.
 const samples = [
@@ -161,6 +177,7 @@ handleHashChange();
 assert(replaceCalls.length === 1 && replaceCalls[0] === "#/settings/projects", "legacy clean replaceState");
 assert(rendered.length === 1 && rendered[0] === "#/settings/projects", "legacy clean renderRoute");
 assert(confirmCalls.length === 0, "legacy clean no confirm");
+assert(state.appliedHash === "#/settings/projects", "appliedHash holds canonical hash");
 
 // b. legacy hash to same page as appliedHash with dirty editor: no confirm, no loop.
 currentHash = "#/projects"; state.appliedHash = "#/settings/projects"; dirtyWorkflow = true;

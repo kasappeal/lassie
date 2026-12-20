@@ -110,6 +110,17 @@ func TestUIHeaderMarkupAndCSS(t *testing.T) {
 	if !strings.Contains(body, "#crumb-detail-label { max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }") {
 		t.Error("missing narrow-width crumb truncation rule")
 	}
+	if !strings.Contains(body, ".crumbs { min-width: 0; }") {
+		t.Error("missing narrow-width .crumbs shrink rule")
+	}
+	for _, want := range []string{
+		".board-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }",
+		".board-toolbar { flex: none; padding: 10px 14px 0; display: flex; }",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("styles.css missing board wrapper rule %q", want)
+		}
+	}
 
 	for _, want := range []string{
 		`<button type="button" id="settings-btn" class="icon-btn"`,
