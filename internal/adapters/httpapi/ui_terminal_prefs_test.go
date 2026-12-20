@@ -344,3 +344,177 @@ func TestTerminalPrefsDocs(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalPrefsSettingsMarkup(t *testing.T) {
+	body := uiBody(t)
+	start := strings.Index(body, `id="settings-terminal-panel"`)
+	if start < 0 {
+		t.Fatal("GET / body missing #settings-terminal-panel")
+	}
+	end := start + strings.Index(body[start:], `</section>`)
+	panel := body[start:end]
+	for _, want := range []string{
+		`<input type="number" id="terminal-font-size" min="8" max="32" step="1" placeholder="13">`,
+		`<input type="number" id="terminal-line-height" min="1" max="2" step="0.05" placeholder="1">`,
+		`<input type="text" id="terminal-font-family" maxlength="200" placeholder="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">`,
+		`<select id="terminal-cursor-style">`,
+		`<option value="block">Block</option>`,
+		`<option value="underline">Underline</option>`,
+		`<option value="bar">Bar</option>`,
+		`<button type="button" id="terminal-cursor-blink" aria-pressed="true">On</button>`,
+		`<input type="number" id="terminal-scrollback" min="0" max="100000" step="1" placeholder="1000">`,
+		`<button type="button" id="terminal-reset-btn">Reset to defaults</button>`,
+		`default 13`, `default 1`, `default Block`, `default On`, `default 1000`,
+	} {
+		if !strings.Contains(panel, want) {
+			t.Errorf("#settings-terminal-panel missing %q", want)
+		}
+	}
+}
+
+func TestTerminalPrefsSettingsForm(t *testing.T) {
+	dir, _ := copyUIModules(t)
+	script := chatHarnessPreamble + `
+function makeControl(id, tagName) {
+  const attrs = {};
+  const listeners = {};
+  return {
+    id, tagName, value: "", textContent: "", attrs, listeners,
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k] === undefined ? null : attrs[k]; },
+    removeAttribute(k) { attrs[k] = null; }
+  };
+}
+const fontSize = makeControl("terminal-font-size", "INPUT");
+const lineHeight = makeControl("terminal-line-height", "INPUT");
+const fontFamily = makeControl("terminal-font-family", "INPUT");
+const cursorStyle = makeControl("terminal-cursor-style", "SELECT");
+const cursorBlink = makeControl("terminal-cursor-blink", "BUTTON");
+const scrollback = makeControl("terminal-scrollback", "INPUT");
+const resetBtn = makeControl("terminal-reset-btn", "BUTTON");
+const controls = {
+  "terminal-font-size": fontSize,
+  "terminal-line-height": lineHeight,
+  "terminal-font-family": fontFamily,
+  "terminal-cursor-style": cursorStyle,
+  "terminal-cursor-blink": cursorBlink,
+  "terminal-scrollback": scrollback,
+  "terminal-reset-btn": resetBtn
+};
+for (const [id, el] of Object.entries(controls)) elements[id] = el;
+function fire(el, type) {
+  for (const fn of (el.listeners[type] || [])) fn({ target: el });
+}
+
+const settings = await import("./settings.js");
+const state = await import("./state.js");
+const defaults = state.TERMINAL_PREF_DEFAULTS;
+
+settings.renderSettingsView({ kind: "settings-terminal", name: null });
+assert.equal(fontSize.value, "13");
+assert.equal(lineHeight.value, "1");
+assert.equal(fontFamily.value, defaults.fontFamily);
+assert.equal(cursorStyle.value, "block");
+assert.equal(cursorBlink.getAttribute("aria-pressed"), "true");
+assert.equal(cursorBlink.textContent, "On");
+assert.equal(scrollback.value, "1000");
+
+fontSize.value = "99";
+fire(fontSize, "change");
+assert.equal(state.state.terminalPrefs.fontSize, 32);
+assert.equal(storageMap.get("lassie.terminal.fontSize"), "32");
+assert.equal(fontSize.value, "32", "clamped font size must be written back");
+
+lineHeight.value = "0.2";
+fire(lineHeight, "change");
+assert.equal(state.state.terminalPrefs.lineHeight, 1);
+assert.equal(storageMap.get("lassie.terminal.lineHeight"), "1");
+assert.equal(lineHeight.value, "1");
+lineHeight.value = "1.567";
+fire(lineHeight, "change");
+assert.equal(state.state.terminalPrefs.lineHeight, 1.57);
+assert.equal(storageMap.get("lassie.terminal.lineHeight"), "1.57");
+assert.equal(lineHeight.value, "1.57");
+
+fontFamily.value = "Fira Code";
+fire(fontFamily, "change");
+assert.equal(state.state.terminalPrefs.fontFamily, "Fira Code");
+assert.equal(storageMap.get("lassie.terminal.fontFamily"), "Fira Code");
+assert.equal(fontFamily.value, "Fira Code");
+fontFamily.value = "   ";
+fire(fontFamily, "change");
+assert.equal(state.state.terminalPrefs.fontFamily, defaults.fontFamily);
+assert.equal(storageMap.has("lassie.terminal.fontFamily"), false, "empty font family removes key");
+assert.equal(fontFamily.value, defaults.fontFamily);
+
+cursorStyle.value = "underline";
+fire(cursorStyle, "input");
+assert.equal(state.state.terminalPrefs.cursorStyle, "underline");
+assert.equal(storageMap.get("lassie.terminal.cursorStyle"), "underline");
+cursorStyle.value = "triangle";
+fire(cursorStyle, "input");
+assert.equal(state.state.terminalPrefs.cursorStyle, "block");
+assert.equal(cursorStyle.value, "block");
+
+fire(cursorBlink, "click");
+assert.equal(state.state.terminalPrefs.cursorBlink, false);
+assert.equal(storageMap.get("lassie.terminal.cursorBlink"), "off");
+assert.equal(cursorBlink.getAttribute("aria-pressed"), "false");
+assert.equal(cursorBlink.textContent, "Off");
+fire(cursorBlink, "click");
+assert.equal(state.state.terminalPrefs.cursorBlink, true);
+assert.equal(storageMap.get("lassie.terminal.cursorBlink"), "on");
+assert.equal(cursorBlink.getAttribute("aria-pressed"), "true");
+assert.equal(cursorBlink.textContent, "On");
+
+scrollback.value = "999999";
+fire(scrollback, "change");
+assert.equal(state.state.terminalPrefs.scrollback, 100000);
+assert.equal(storageMap.get("lassie.terminal.scrollback"), "100000");
+assert.equal(scrollback.value, "100000");
+scrollback.value = "-10";
+fire(scrollback, "change");
+assert.equal(state.state.terminalPrefs.scrollback, 0);
+assert.equal(scrollback.value, "0");
+
+for (const key of ["lassie.terminal.fontSize", "lassie.terminal.lineHeight", "lassie.terminal.fontFamily", "lassie.terminal.cursorStyle", "lassie.terminal.cursorBlink", "lassie.terminal.scrollback"]) {
+  storageMap.set(key, key === "lassie.terminal.fontFamily" ? "Fira Code" : key === "lassie.terminal.cursorStyle" ? "bar" : key === "lassie.terminal.cursorBlink" ? "off" : "20");
+}
+state.reloadTerminalPrefs();
+assert.equal(fontSize.value, "20");
+assert.equal(cursorStyle.value, "bar");
+assert.equal(cursorBlink.getAttribute("aria-pressed"), "false");
+fire(resetBtn, "click");
+assert.deepEqual(state.state.terminalPrefs, defaults);
+for (const key of ["lassie.terminal.fontSize", "lassie.terminal.lineHeight", "lassie.terminal.fontFamily", "lassie.terminal.cursorStyle", "lassie.terminal.cursorBlink", "lassie.terminal.scrollback"]) {
+  assert.equal(storageMap.has(key), false, "Reset must remove " + key);
+}
+assert.equal(fontSize.value, "13");
+assert.equal(lineHeight.value, "1");
+assert.equal(fontFamily.value, defaults.fontFamily);
+assert.equal(cursorStyle.value, "block");
+assert.equal(cursorBlink.getAttribute("aria-pressed"), "true");
+assert.equal(cursorBlink.textContent, "On");
+assert.equal(scrollback.value, "1000");
+
+// Another browser tab changes a stored preference: the storage event reloads and refreshes the form.
+storageMap.set("lassie.terminal.fontSize", "24");
+for (const fn of windowListeners.storage) fn({ key: "lassie.terminal.fontSize" });
+assert.equal(fontSize.value, "24");
+assert.equal(state.state.terminalPrefs.fontSize, 24);
+process.exit(0);
+`
+	runNodeScript(t, dir, "terminal_prefs_settings_form.mjs", script, "{}")
+}
+
+func TestTerminalPrefsDocsMentionsSettingsTab(t *testing.T) {
+	data, err := os.ReadFile("../../../docs/glossary.md")
+	if err != nil {
+		t.Fatalf("read glossary: %v", err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "Settings Terminal tab") {
+		t.Error("docs/glossary.md Terminal preferences entry must reference the Settings Terminal tab")
+	}
+}

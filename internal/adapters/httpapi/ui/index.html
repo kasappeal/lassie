@@ -158,6 +158,55 @@
         </section>
         <section id="settings-terminal-panel" class="settings-panel" hidden>
           <h2 class="settings-panel-title">Terminal</h2>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <label class="settings-row-label" for="terminal-font-size">Font size</label>
+              <span class="settings-row-hint">Integer from 8 to 32 · default 13</span>
+            </div>
+            <input type="number" id="terminal-font-size" min="8" max="32" step="1" placeholder="13">
+          </div>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <label class="settings-row-label" for="terminal-line-height">Line height</label>
+              <span class="settings-row-hint">1 to 2, step 0.05 · default 1</span>
+            </div>
+            <input type="number" id="terminal-line-height" min="1" max="2" step="0.05" placeholder="1">
+          </div>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <label class="settings-row-label" for="terminal-font-family">Font family</label>
+              <span class="settings-row-hint">A non-empty CSS font-family, up to 200 characters</span>
+            </div>
+            <input type="text" id="terminal-font-family" maxlength="200" placeholder="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+          </div>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <label class="settings-row-label" for="terminal-cursor-style">Cursor style</label>
+              <span class="settings-row-hint">Block, Underline, or Bar · default Block</span>
+            </div>
+            <select id="terminal-cursor-style">
+              <option value="block">Block</option>
+              <option value="underline">Underline</option>
+              <option value="bar">Bar</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <span class="settings-row-label">Cursor blink</span>
+              <span class="settings-row-hint">Blink the terminal cursor · default On</span>
+            </div>
+            <button type="button" id="terminal-cursor-blink" aria-pressed="true">On</button>
+          </div>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <label class="settings-row-label" for="terminal-scrollback">Scrollback</label>
+              <span class="settings-row-hint">Integer from 0 to 100000 · default 1000</span>
+            </div>
+            <input type="number" id="terminal-scrollback" min="0" max="100000" step="1" placeholder="1000">
+          </div>
+          <div class="settings-row settings-row-actions">
+            <button type="button" id="terminal-reset-btn">Reset to defaults</button>
+          </div>
         </section>
         <section id="settings-keybindings-panel" class="settings-panel" hidden>
           <h2 class="settings-panel-title">Keybindings</h2>

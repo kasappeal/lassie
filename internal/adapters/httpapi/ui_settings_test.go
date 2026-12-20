@@ -214,6 +214,7 @@ let notifCalls = 0;
 let swimCalls = 0;
 function updateDesktopNotifButton() { notifCalls++; }
 function updateSwimLanesButton() { swimCalls++; }
+function refreshTerminalPrefsForm() {}
 const cases = [
   ["projects", "projects"], ["project-detail", "projects"],
   ["workflows", "workflows"], ["workflow-detail", "workflows"],
