@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -65,10 +66,11 @@ func failureDetail(stderr, stdout []byte) string {
 	return env.Error.Code + ": " + env.Error.Message
 }
 
-// Output runs Orca through exec.CommandContext after resolving the binary
-// once. Exiting commands include Orca's failure detail in the returned
-// message because it describes the problem better than exit codes.
-func (r *execRunner) Output(ctx context.Context, args ...string) (string, error) {
+// command returns the Orca CLI command with a working directory the child can
+// start in. A valid Lassie working directory is kept so relative paths behave
+// as before; when it has been removed (for example, the worktree the service
+// was started from), Orca's Node CLI fails at startup, so use a stable one.
+func (r *execRunner) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	r.once.Do(func() {
 		lookPath := r.lookPath
 		if lookPath == nil {
@@ -77,9 +79,27 @@ func (r *execRunner) Output(ctx context.Context, args ...string) (string, error)
 		r.binary, r.err = resolveBinary(lookPath)
 	})
 	if r.err != nil {
-		return "", r.err
+		return nil, r.err
 	}
 	cmd := exec.CommandContext(ctx, r.binary, args...)
+	if cwd, err := os.Getwd(); err == nil {
+		cmd.Dir = cwd
+	} else if runtime.GOOS == "windows" && os.Getenv("SystemRoot") != "" {
+		cmd.Dir = os.Getenv("SystemRoot")
+	} else {
+		cmd.Dir = string(os.PathSeparator)
+	}
+	return cmd, nil
+}
+
+// Output runs Orca through exec.CommandContext after resolving the binary
+// once. Exiting commands include Orca's failure detail in the returned
+// message because it describes the problem better than exit codes.
+func (r *execRunner) Output(ctx context.Context, args ...string) (string, error) {
+	cmd, err := r.command(ctx, args...)
+	if err != nil {
+		return "", err
+	}
 	output, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
