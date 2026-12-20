@@ -52,24 +52,51 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
     return "#/";
   }
 
+  function crumbsForRoute(route) {
+    if (!route || !route.kind || route.kind === "board") return [];
+    if (route.kind === "chat-terminal") return ["Chat", route.name || ""];
+    return ["Settings"];
+  }
+
+  function renderHeaderCrumbs(route) {
+    const crumbs = crumbsForRoute(route);
+    const sectionLi = document.getElementById("crumb-section");
+    const sectionLabel = document.getElementById("crumb-section-label");
+    const detailLi = document.getElementById("crumb-detail");
+    const detailLabel = document.getElementById("crumb-detail-label");
+    if (sectionLi) {
+      sectionLi.hidden = crumbs.length < 1;
+      if (typeof sectionLi.removeAttribute === "function") sectionLi.removeAttribute("aria-current");
+    }
+    if (sectionLabel && crumbs.length >= 1) sectionLabel.textContent = crumbs[0];
+    if (detailLi) {
+      detailLi.hidden = crumbs.length < 2;
+      if (typeof detailLi.removeAttribute === "function") detailLi.removeAttribute("aria-current");
+    }
+    if (detailLabel && crumbs.length >= 2) detailLabel.textContent = crumbs[1];
+    const last = crumbs.length >= 2 ? detailLi : (crumbs.length === 1 ? sectionLi : null);
+    if (last && typeof last.setAttribute === "function") last.setAttribute("aria-current", "page");
+  }
+
   function syncRouteVisibility(route) {
     const kind = route ? route.kind : "board";
     const isBoard = !kind || kind === "board";
     const isWorkflows = kind === "workflows" || kind === "workflow-detail";
     const isProjects = kind === "projects" || kind === "project-detail";
     const isChat = kind === "chat-terminal";
-    const chatView = document.getElementById("chat-view");
-    if (chatView) chatView.hidden = !isChat;
-    const boardView = document.getElementById("board-view");
-    const workflowsView = document.getElementById("workflows-view");
-    const projectsView = document.getElementById("projects-view");
-    if (boardView) boardView.hidden = !isBoard;
-    if (workflowsView) workflowsView.hidden = !isWorkflows;
-    if (projectsView) projectsView.hidden = !isProjects;
-    for (const id of ["project-filter", "board-search", "new-run-btn"]) {
+    const isSettings = isProjects || isWorkflows;
+    const setHidden = (id, hidden) => {
       const el = document.getElementById(id);
-      if (el) el.hidden = !isBoard;
-    }
+      if (el) el.hidden = hidden;
+    };
+    setHidden("board-page", !isBoard);
+    setHidden("board-view", !isBoard);
+    setHidden("header-tools", !isBoard);
+    setHidden("view-close-btn", isBoard);
+    setHidden("settings-view", !isSettings);
+    setHidden("chat-view", !isChat);
+    setHidden("workflows-view", !isWorkflows);
+    setHidden("projects-view", !isProjects);
   }
 
   export function updateWorkflowsMenuButton() {
@@ -117,6 +144,7 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
     }
     closeChatTerminal();
     syncRouteVisibility(route);
+    renderHeaderCrumbs(route);
     updateWorkflowsMenuButton();
     updateProjectsMenuButton();
     if (route.kind === "board") {

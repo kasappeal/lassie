@@ -52,7 +52,7 @@ func TestUIProjectsMarkup(t *testing.T) {
 	}
 }
 
-func TestUIProjectsHideBoardControls(t *testing.T) {
+func TestUIProjectsPagesHideBoardControls(t *testing.T) {
 	body := uiBody(t)
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
@@ -62,44 +62,44 @@ func TestUIProjectsHideBoardControls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("extract syncRouteVisibility: %v", err)
 	}
+	if strings.Contains(fnSource, "board-search") {
+		t.Error("syncRouteVisibility must not toggle the legacy board-search control")
+	}
 	script := fnSource + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
-const elements = {
-  "board-view": { hidden: false },
-  "workflows-view": { hidden: true },
-  "projects-view": { hidden: true },
-  "project-filter": { hidden: false },
-  "board-search": { hidden: false },
-  "new-run-btn": { hidden: false }
-};
+const ids = ["board-page", "board-view", "header-tools", "view-close-btn", "settings-view", "chat-view", "projects-view", "workflows-view"];
+const elements = {};
+for (const id of ids) elements[id] = { hidden: false };
 const document = {
   getElementById(id) { return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null; }
 };
 syncRouteVisibility({ kind: "projects", name: null });
-assert(elements["board-view"].hidden === true, "projects route must hide #board-view");
+assert(elements["board-page"].hidden === true, "projects route must hide #board-page");
+assert(elements["header-tools"].hidden === true, "projects route must hide #header-tools");
+assert(elements["view-close-btn"].hidden === false, "projects route must show #view-close-btn");
+assert(elements["settings-view"].hidden === false, "projects route must show #settings-view");
+assert(elements["chat-view"].hidden === true, "projects route must hide #chat-view");
 assert(elements["projects-view"].hidden === false, "projects route must show #projects-view");
 assert(elements["workflows-view"].hidden === true, "projects route must hide #workflows-view");
-for (const id of ["project-filter", "board-search", "new-run-btn"]) {
-  assert(elements[id].hidden === true, "projects route must hide #" + id);
-}
 syncRouteVisibility({ kind: "project-detail", name: "alpha" });
 assert(elements["projects-view"].hidden === false, "project detail route must show #projects-view");
-assert(elements["board-view"].hidden === true, "project detail route must hide #board-view");
-assert(elements["project-filter"].hidden === true, "project detail route must hide #project-filter");
+assert(elements["board-page"].hidden === true, "project detail route must hide #board-page");
+assert(elements["header-tools"].hidden === true, "project detail route must hide #header-tools");
+assert(elements["view-close-btn"].hidden === false, "project detail route must show #view-close-btn");
 syncRouteVisibility({ kind: "workflows", name: null });
 assert(elements["workflows-view"].hidden === false, "workflows route must show #workflows-view");
 assert(elements["projects-view"].hidden === true, "workflows route must hide #projects-view");
 syncRouteVisibility({ kind: "board", name: null });
-assert(elements["board-view"].hidden === false, "board route must show #board-view");
+assert(elements["board-page"].hidden === false, "board route must show #board-page");
+assert(elements["header-tools"].hidden === false, "board route must show #header-tools");
+assert(elements["view-close-btn"].hidden === true, "board route must hide #view-close-btn");
+assert(elements["settings-view"].hidden === true, "board route must hide #settings-view");
 assert(elements["projects-view"].hidden === true, "board route must hide #projects-view");
-for (const id of ["project-filter", "board-search", "new-run-btn"]) {
-  assert(elements[id].hidden === false, "board route must show #" + id);
-}
 `
 	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("project route visibility JS check failed: %v\n%s", err, string(out))
+		t.Fatalf("Projects route visibility JS check failed: %v\n%s", err, string(out))
 	}
 }
 

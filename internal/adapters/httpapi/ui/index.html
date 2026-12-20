@@ -25,40 +25,31 @@
 <body>
 
 <header class="top">
-  <a class="brand" href="#/">
-    <img src="/favicon.svg" alt="" aria-hidden="true">
-    <span>Lassie</span>
-  </a>
-
-  <button type="button" id="waiting-badge" class="notif-badge" title="Filter runs waiting for your input">
-    <span class="notif-dot"></span>
-    <span id="waiting-badge-text">0 waiting</span>
-  </button>
-
+  <nav class="crumbs" aria-label="Breadcrumb">
+    <ol>
+      <li><a class="brand" href="#/"><img src="/favicon.svg" alt="" aria-hidden="true"><span>Lassie</span></a></li>
+      <li id="crumb-section" hidden><span id="crumb-section-label"></span></li>
+      <li id="crumb-detail" hidden><span id="crumb-detail-label"></span></li>
+    </ol>
+  </nav>
   <div class="spacer"></div>
-
-  <div class="tools">
+  <div class="tools" id="header-tools">
     <span id="sync-indicator" class="sync-status" title="Live updates from the event stream">
       <span class="sync-dot"></span>
       <span id="sync-text">Live</span>
     </span>
 
+    <button type="button" id="waiting-badge" class="notif-badge" title="Filter runs waiting for your input">
+      <span class="notif-dot"></span>
+      <span id="waiting-badge-text">0 waiting</span>
+    </button>
+
     <select id="project-filter" aria-label="Filter by project">
       <option value="">All projects</option>
     </select>
 
-    <div class="search" id="board-search">
-      <span class="sicon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
-        </svg>
-      </span>
-      <input type="search" id="search-input" placeholder="Filter ID, workflow, task…" autocomplete="off">
-      <kbd>/</kbd>
-    </div>
-
     <div class="settings-menu" id="settings-menu">
-      <button type="button" id="settings-btn" class="settings-btn" aria-haspopup="true" aria-expanded="false" aria-controls="settings-dropdown" aria-label="Settings" title="Settings">
+      <button type="button" id="settings-btn" class="icon-btn" aria-label="Settings" title="Settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3"/>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -128,14 +119,28 @@
       </div>
     </div>
 
-    <button type="button" id="chat-btn" class="primary" aria-label="New chat" title="Chat about a project"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
-    <button type="button" id="new-run-btn" class="primary" aria-label="New Run" title="New Run">+</button>
+    <button type="button" id="chat-btn" class="primary icon-btn" aria-label="New chat" title="Chat about a project"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+    <button type="button" id="new-run-btn" class="primary icon-btn" aria-label="New Run" title="New Run"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </div>
+  <button type="button" id="view-close-btn" hidden>Close</button>
 </header>
 
 <main>
   <div class="workspace">
-    <div id="board-view"></div>
+    <div id="board-page" class="board-page">
+      <div id="board-toolbar" class="board-toolbar">
+        <div class="search" id="board-search">
+          <span class="sicon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+          </span>
+          <input type="search" id="search-input" placeholder="Filter ID, workflow, task…" autocomplete="off">
+          <kbd>/</kbd>
+        </div>
+      </div>
+      <div id="board-view"></div>
+    </div>
     <div id="workflows-view" class="workflows-view" hidden>
       <div class="page-head">
         <div class="page-title-block">
@@ -157,20 +162,6 @@
       <div id="workflows-content" class="workflows-content"></div>
     </div>
     <div id="chat-view" class="chat-view" hidden>
-      <div class="page-head">
-        <div class="page-title-block">
-          <div class="page-kicker" id="chat-page-kicker">Chat</div>
-          <h1 class="page-title" id="chat-page-title">Chat</h1>
-        </div>
-        <div class="page-head-actions">
-          <button type="button" id="chat-end-btn" class="danger drawer-cancel-btn" aria-label="End chat" title="End chat" hidden>
-            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
-              <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-          </button>
-        </div>
-      </div>
       <div id="chat-content" class="chat-content" style="flex:1;min-height:0;display:flex;flex-direction:column;"></div>
     </div>
     <div id="projects-view" class="projects-view" hidden>

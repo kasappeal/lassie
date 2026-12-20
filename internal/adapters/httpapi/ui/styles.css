@@ -260,6 +260,16 @@ header.top {
   z-index: 5;
   flex-wrap: wrap;
 }
+header.top :is(button, select, input, .notif-badge) { height: 32px; box-sizing: border-box; }
+header.top button { padding: 0 12px; justify-content: center; line-height: 1; white-space: nowrap; }
+header.top .icon-btn { width: 32px; padding: 0; }
+header.top .icon-btn svg { display: block; width: 16px; height: 16px; flex: none; }
+
+.crumbs { display: flex; align-items: center; min-width: 0; }
+.crumbs ol { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.crumbs li { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.crumbs li + li::before { content: "›"; color: var(--faint); }
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -277,7 +287,6 @@ header.top {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
   padding: 0 10px;
   border-radius: 999px;
   font-size: 12px;
@@ -441,6 +450,8 @@ main {
 }
 
 /* Board View */
+.board-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.board-toolbar { flex: none; padding: 10px 14px 0; display: flex; }
 #board-view {
   flex: 1;
   display: flex;
@@ -804,6 +815,11 @@ main {
   border-radius: 5px;
   background: var(--surface-2);
   font-size: 12px;
+}
+@media (max-width: 640px) {
+  .crumbs { min-width: 0; }
+  .crumbs ol { min-width: 0; }
+  #crumb-detail-label { max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-width: 640px) {
   .drawer-top-badges > .chip.slug,

@@ -1,6 +1,7 @@
 import { copyTextToClipboard } from "./components.js";
 import { renderAll, selectRun } from "./events.js";
 import { escapeHTML } from "./format.js";
+import { navigateHash } from "./router.js";
 import { saveDesktopNotifPref, saveStoredProjectFilter, saveStoredSwimLanesPref, saveStoredTheme, state } from "./state.js";
 import { showToast } from "./toast.js";
 
@@ -202,6 +203,10 @@ import { showToast } from "./toast.js";
     }
   }
 
+  export function handleViewClose() {
+    navigateHash("#/");
+  }
+
   // Event Listeners
   const settingsMenuEl = document.getElementById("settings-menu");
   document.getElementById("settings-btn").addEventListener("click", (e) => {
@@ -306,6 +311,9 @@ import { showToast } from "./toast.js";
     state.lastBoardSig = "";
     renderAll();
   });
+
+  const viewCloseBtnEl = document.getElementById("view-close-btn");
+  if (viewCloseBtnEl) viewCloseBtnEl.addEventListener("click", handleViewClose);
 
   document.getElementById("theme-toggle-btn").addEventListener("click", () => {
     toggleTheme();

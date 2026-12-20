@@ -90,8 +90,6 @@ import { reloadTerminalPrefs, state, terminalOptionsFromPrefs, terminalPrefsList
     if (!session) return;
     chatSession = null;
     session.dispose();
-    const endBtn = document.getElementById("chat-end-btn");
-    if (endBtn) endBtn.hidden = true;
   }
 
   // The Chat button opens the chat on the project the board is filtered to,
@@ -134,9 +132,6 @@ import { reloadTerminalPrefs, state, terminalOptionsFromPrefs, terminalPrefsList
 
   export function openChatTerminal(project) {
     const content = document.getElementById("chat-content");
-    const title = document.getElementById("chat-page-title");
-    const endBtn = document.getElementById("chat-end-btn");
-    if (title) title.textContent = project;
     if (!content) return;
     if (typeof Terminal === "undefined" || typeof FitAddon === "undefined") {
       content.innerHTML = `<div class="chat-picker"><div class="chat-status error">The terminal could not be loaded.</div></div>`;
@@ -147,9 +142,7 @@ import { reloadTerminalPrefs, state, terminalOptionsFromPrefs, terminalPrefsList
     const status = document.getElementById("chat-status");
     chatSession = mountTerminal(host, status,
       `/v1/chat/terminal?project=${encodeURIComponent(project)}`,
-      "",
-      () => { if (endBtn) endBtn.hidden = true; });
-    if (endBtn) endBtn.hidden = false;
+      "");
   }
 
   // Attach: open a live agent session of a run (the coordinator, or a step's
@@ -191,8 +184,6 @@ import { reloadTerminalPrefs, state, terminalOptionsFromPrefs, terminalPrefsList
 
   const chatBtnEl = document.getElementById("chat-btn");
   if (chatBtnEl) chatBtnEl.addEventListener("click", startChat);
-  const chatEndBtnEl = document.getElementById("chat-end-btn");
-  if (chatEndBtnEl) chatEndBtnEl.addEventListener("click", () => navigateHash("#/"));
   if (chatProjectModalEl) {
     document.getElementById("chat-project-close-btn").addEventListener("click", closeChatProjectModal);
     chatProjectModalEl.addEventListener("click", e => {

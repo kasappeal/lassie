@@ -586,11 +586,12 @@ func TestServerRoutes(t *testing.T) {
 			"confirmDeleteRun",
 			"handleBoardKeydown",
 			`[data-theme="light"]`,
+			`id="board-page"`,
+			`id="header-tools"`,
+			`id="view-close-btn"`,
 			`id="settings-btn"`,
+			`class="icon-btn"`,
 			`id="settings-dropdown"`,
-			`aria-haspopup="true"`,
-			`aria-expanded="false"`,
-			`aria-controls="settings-dropdown"`,
 			`id="theme-toggle-btn"`,
 			`id="keybindings-btn"`,
 			`id="keybindings-modal"`,
@@ -637,6 +638,10 @@ func TestServerRoutes(t *testing.T) {
 			"window.confirm",
 			`>Cancel Run</button>`,
 			"requires coordinated run",
+			`id="chat-end-btn"`,
+			`id="chat-page-title"`,
+			`id="chat-page-kicker"`,
+			`>End chat</button>`,
 		} {
 			if strings.Contains(body, unwanted) {
 				t.Errorf("GET / body unexpectedly contains %q", unwanted)
@@ -650,21 +655,18 @@ func TestServerRoutes(t *testing.T) {
 			t.Errorf("expected new-run-project and new-run-workflow to be grouped inside .field-row before #new-run-input")
 		}
 
-		toolsStart := strings.Index(body, `<div class="tools">`)
+		toolsStart := strings.Index(body, `<div class="tools" id="header-tools">`)
 		headerEnd := strings.Index(body, `</header>`)
 		if toolsStart < 0 || headerEnd < 0 || headerEnd <= toolsStart {
-			t.Fatalf("GET / body missing <div class=\"tools\"> inside <header>")
+			t.Fatalf("GET / body missing <div class=\"tools\" id=\"header-tools\"> inside <header>")
 		}
 		toolsHTML := body[toolsStart:headerEnd]
 		toolIDs := []string{
 			`id="sync-indicator"`,
+			`id="waiting-badge"`,
 			`id="project-filter"`,
-			`id="search-input"`,
 			`id="settings-btn"`,
-			`id="settings-dropdown"`,
-			`id="desktop-notif-btn"`,
-			`id="theme-toggle-btn"`,
-			`id="keybindings-btn"`,
+			`id="chat-btn"`,
 			`id="new-run-btn"`,
 		}
 		prevIdx := -1
@@ -677,14 +679,6 @@ func TestServerRoutes(t *testing.T) {
 				t.Errorf("tools section order invalid: expected %s after previous tool item in %s", toolID, toolsHTML)
 			}
 			prevIdx = idx
-		}
-		dropdownStart := strings.Index(toolsHTML, `id="settings-dropdown"`)
-		newRunBtnIdx := strings.Index(toolsHTML, `id="new-run-btn"`)
-		notifBtnIdx := strings.Index(toolsHTML, `id="desktop-notif-btn"`)
-		themeBtnIdx := strings.Index(toolsHTML, `id="theme-toggle-btn"`)
-		keybindingsBtnIdx := strings.Index(toolsHTML, `id="keybindings-btn"`)
-		if dropdownStart < 0 || notifBtnIdx < dropdownStart || themeBtnIdx < notifBtnIdx || keybindingsBtnIdx < themeBtnIdx || newRunBtnIdx < keybindingsBtnIdx {
-			t.Errorf("expected #desktop-notif-btn, #theme-toggle-btn, and #keybindings-btn inside #settings-dropdown before #new-run-btn")
 		}
 
 		t.Run("p and Shift+P roll the project filter with wrap-around", func(t *testing.T) {
