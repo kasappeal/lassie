@@ -259,7 +259,7 @@ func (d *Doctor) projectChecks(ctx context.Context, cfg domain.Config, gitOK boo
 		if project.WorktreeMode() != domain.WorktreeAlways || !pathOK || !gitOK {
 			continue
 		}
-		gitCheck := DoctorCheck{
+		repoCheck := DoctorCheck{
 			Name:   "project:" + name + " git repository",
 			OK:     true,
 			Detail: "ok",
@@ -268,10 +268,10 @@ func (d *Doctor) projectChecks(ctx context.Context, cfg domain.Config, gitOK boo
 		_, err = d.Git.Inspect(inspectCtx, project.Path)
 		cancel()
 		if err != nil {
-			gitCheck.OK = false
-			gitCheck.Detail = err.Error()
+			repoCheck.OK = false
+			repoCheck.Detail = err.Error()
 		}
-		checks = append(checks, gitCheck)
+		checks = append(checks, repoCheck)
 	}
 	return checks
 }
@@ -365,8 +365,10 @@ func (d *Doctor) executorChecks(executor, goos string) []DoctorCheck {
 // hard-coded in internal/adapters/executor/herdr/client.go,
 // internal/adapters/executor/herdrcore/client.go,
 // internal/adapters/executor/herdrapp/runner.go, and
-// internal/adapters/executor/orca/client.go; TestExecutorBinaries pins the
-// copy so it cannot drift.
+// internal/adapters/executor/orca/client.go. The app layer cannot import the
+// adapters, so TestExecutorBinaries pins this table's contents, not the
+// adapters': changing a binary name there means updating this table and that
+// test together.
 func executorBinaries(executor, goos string) [][]string {
 	switch executor {
 	case domain.ExecutorHerdr:

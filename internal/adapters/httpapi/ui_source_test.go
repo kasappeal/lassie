@@ -62,28 +62,9 @@ func TestUIDoctorGateSource(t *testing.T) {
 		}
 	}
 
-	entries, err := os.ReadDir("ui")
-	if err != nil {
-		t.Fatalf("read ui directory: %v", err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".js") {
-			continue
-		}
-		source := uiFile(t, entry.Name())
-		for lineNo, line := range strings.Split(source, "\n") {
-			if line == "" || line[0] == ' ' || line[0] == '\t' {
-				continue
-			}
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*") {
-				continue
-			}
-			if strings.HasPrefix(trimmed, "await ") || strings.Contains(trimmed, " await ") {
-				t.Errorf("%s:%d has top-level await: %s", entry.Name(), lineNo+1, line)
-			}
-		}
-	}
+	// Top-level await is caught by TestUIModulesLoadInNode (an unsettled
+	// top-level await fails the import); module bodies are indented, so a
+	// textual scan cannot tell it from await inside a function.
 
 	router := uiFile(t, "router.js")
 	for _, name := range []string{"renderRoute", "handleHashChange"} {
