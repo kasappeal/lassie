@@ -46,7 +46,8 @@ type Client struct {
 // Status is the program's OSC 7501 root record as hc nests it in a terminal.
 // hc run --bg shortens it to the bare state word, so decoding accepts both.
 type Status struct {
-	State string `json:"state"`
+	State   string `json:"state"`
+	Message string `json:"msg"`
 }
 
 func (s *Status) UnmarshalJSON(data []byte) error {

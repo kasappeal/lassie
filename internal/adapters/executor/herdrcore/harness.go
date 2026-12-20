@@ -10,6 +10,8 @@ func HarnessLaunchArgs(kind, model, thinking string) ([]string, error) {
 	switch kind {
 	case "", "pi":
 		return piLaunchArgs(model, thinking)
+	case "claude":
+		return claudeLaunchArgs(model, thinking)
 	default:
 		return nil, fmt.Errorf("harness %q has no launch adapter", kind)
 	}
@@ -30,6 +32,24 @@ func piLaunchArgs(model, thinking string) ([]string, error) {
 			args = append(args, "--thinking", thinking)
 		default:
 			return nil, fmt.Errorf("pi does not accept thinking level %q", thinking)
+		}
+	}
+	return args, nil
+}
+
+// claudeLaunchArgs builds Claude Code's launch arguments. The thinking level
+// becomes Claude's effort level, which has no "off" or "minimal".
+func claudeLaunchArgs(model, thinking string) ([]string, error) {
+	var args []string
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if thinking != "" {
+		switch thinking {
+		case "low", "medium", "high", "xhigh", "max":
+			args = append(args, "--effort", thinking)
+		default:
+			return nil, fmt.Errorf("claude does not accept thinking level %q", thinking)
 		}
 	}
 	return args, nil
