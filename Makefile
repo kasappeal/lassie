@@ -16,4 +16,4 @@ check:
 install:
 	go mod download
 	mkdir -p $(HOME)/.local/bin
-	go build -o $(HOME)/.local/bin/lassie ./cmd/lassie
+	go build -ldflags="-s -w" -o $(HOME)/.local/bin/lassie ./cmd/lassie
