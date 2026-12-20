@@ -67,6 +67,13 @@ type Defaults struct {
 	StepScript     string
 	TeardownScript string
 	Coordinator    CoordinatorDefaults
+	Chat           ChatDefaults
+}
+
+// ChatDefaults configures the Web UI's chat terminal. An empty Harness means
+// chat is not configured.
+type ChatDefaults struct {
+	Harness string
 }
 
 // CoordinatorDefaults are the inherited values for every declared
@@ -220,6 +227,13 @@ func (c Config) Validate() error {
 	}
 	if err := c.checkProfile("defaults", c.Defaults.Harness); err != nil {
 		return err
+	}
+	if c.Defaults.Chat.Harness != "" {
+		// Chat runs as a direct child of the service, so the executor's
+		// harness limits do not apply: the profile only has to exist.
+		if _, err := c.Profile(c.Defaults.Chat.Harness); err != nil {
+			return fmt.Errorf("default chat: %w", err)
+		}
 	}
 	if len(c.Projects) == 0 {
 		return fmt.Errorf("at least one project is required")

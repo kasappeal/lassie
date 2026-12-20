@@ -176,6 +176,39 @@ projects:
 	}
 }
 
+func TestLoadChatHarness(t *testing.T) {
+	path := writeConfig(t, `
+version: 1
+`+profiles+`defaults:
+  harness: pi
+  coordinator:
+    harness: pi
+  chat:
+    harness: claude
+projects:
+  lassie:
+    path: /lassie
+`)
+	config, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	if got := config.Defaults.Chat.Harness; got != "claude" {
+		t.Errorf("Defaults.Chat.Harness = %q, want claude", got)
+	}
+
+	unknown := writeConfig(t, "version: 1\n"+profiles+defaultsYAML+"  chat:\n    harness: nope\nprojects:\n  lassie:\n    path: /lassie\n")
+	if _, err := Load(unknown); err == nil || !strings.Contains(err.Error(), `unknown harness profile "nope"`) {
+		t.Errorf("Load(unknown chat profile) error = %v, want unknown profile", err)
+	}
+
+	unset := writeConfig(t, "version: 1\n"+profiles+defaultsYAML+"projects:\n  lassie:\n    path: /lassie\n")
+	config, err = Load(unset)
+	if err != nil || config.Defaults.Chat.Harness != "" {
+		t.Errorf("Load(no chat) = %q, %v, want chat unconfigured and no error", config.Defaults.Chat.Harness, err)
+	}
+}
+
 func TestLoadWorktreeModes(t *testing.T) {
 	path := writeConfig(t, `
 version: 1

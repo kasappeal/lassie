@@ -3,6 +3,8 @@ module github.com/kasappeal/lassie
 go 1.27.3
 
 require (
+	github.com/coder/websocket v1.8.17
+	github.com/creack/pty v1.1.24
 	github.com/google/uuid v1.6.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.61.1

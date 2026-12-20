@@ -30,6 +30,10 @@ type fileCoordinatorDefaults struct {
 	CloseTabs *bool  `yaml:"close_tabs"`
 }
 
+type fileChatDefaults struct {
+	Harness string `yaml:"harness"`
+}
+
 type fileDefaults struct {
 	Harness        string                   `yaml:"harness"`
 	Executor       string                   `yaml:"executor"`
@@ -37,6 +41,7 @@ type fileDefaults struct {
 	StepScript     string                   `yaml:"step_script"`
 	TeardownScript string                   `yaml:"teardown_script"`
 	Coordinator    *fileCoordinatorDefaults `yaml:"coordinator"`
+	Chat           *fileChatDefaults        `yaml:"chat"`
 }
 
 // fileCoordinator is one entry of the coordinators registry.
@@ -159,6 +164,11 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 		}
 	}
 
+	chat := domain.ChatDefaults{}
+	if raw.Defaults.Chat != nil {
+		chat.Harness = raw.Defaults.Chat.Harness
+	}
+
 	return domain.Config{
 		Version: raw.Version,
 		Limits: domain.Limits{
@@ -172,6 +182,7 @@ func (raw fileConfig) domainConfig(configDir string) domain.Config {
 			StepScript:     defaultStepScript,
 			TeardownScript: defaultTeardownScript,
 			Coordinator:    coordinatorDefaults,
+			Chat:           chat,
 		},
 		Coordinators: coordinators,
 		Projects:     projects,

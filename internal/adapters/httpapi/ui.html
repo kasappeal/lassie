@@ -17,6 +17,9 @@
   } catch (_) {}
 })();
 </script>
+<link rel="stylesheet" href="/assets/xterm/xterm.css">
+<script src="/assets/xterm/xterm.js"></script>
+<script src="/assets/xterm/addon-fit.js"></script>
 <style>
 :root {
   --bg: #0d0f14;
@@ -1533,6 +1536,20 @@ main {
 .workflow-prompt-input { overflow-y: auto; resize: vertical; }
 .workflow-detail-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--faint); }
 /* Projects catalog and editor */
+.chat-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.chat-picker { display: flex; flex-direction: column; gap: 8px; max-width: 520px; padding: 16px 18px; overflow-y: auto; }
+.chat-picker button { text-align: left; }
+.chat-terminal-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #0d0f14; }
+.chat-terminal { flex: 1; min-height: 0; padding: 8px 10px; }
+.chat-terminal .xterm-viewport { background-color: transparent !important; }
+.chat-status { flex: none; padding: 6px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); background: var(--surface); }
+.chat-status.error { color: var(--error-text); }
 .projects-view {
   flex: 1;
   min-height: 0;
@@ -1766,6 +1783,7 @@ main {
       </div>
     </div>
 
+    <button type="button" id="chat-btn" aria-label="New chat" title="Talk to an agent about a project">Chat</button>
     <button type="button" id="new-run-btn" class="primary" aria-label="New Run" title="New Run">+</button>
   </div>
 </header>
@@ -1792,6 +1810,18 @@ main {
         </div>
       </div>
       <div id="workflows-content" class="workflows-content"></div>
+    </div>
+    <div id="chat-view" class="chat-view" hidden>
+      <div class="page-head">
+        <div class="page-title-block">
+          <div class="page-kicker" id="chat-page-kicker">Explore</div>
+          <h1 class="page-title" id="chat-page-title">Chat</h1>
+        </div>
+        <div class="page-head-actions">
+          <button type="button" id="chat-end-btn" hidden>End chat</button>
+        </div>
+      </div>
+      <div id="chat-content" class="chat-content" style="flex:1;min-height:0;display:flex;flex-direction:column;"></div>
     </div>
     <div id="projects-view" class="projects-view" hidden>
       <div class="page-head">
@@ -3974,6 +4004,14 @@ main {
       } catch (_) {}
       if (name) return { kind: "project-detail", name };
     }
+    if (path === "chat" || path === "chat/") return { kind: "chat", name: null };
+    if (path.startsWith("chat/")) {
+      let name = path.slice("chat/".length);
+      try {
+        name = decodeURIComponent(name);
+      } catch (_) {}
+      if (name) return { kind: "chat-terminal", name };
+    }
     if (path === "workflows" || path === "workflows/") return { kind: "workflows", name: null };
     if (path.startsWith("workflows/")) {
       let name = path.slice("workflows/".length);
@@ -3989,6 +4027,8 @@ main {
     if (!route) return "#/";
     if (route.kind === "projects") return "#/projects";
     if (route.kind === "project-detail") return `#/projects/${encodeURIComponent(route.name || "")}`;
+    if (route.kind === "chat") return "#/chat";
+    if (route.kind === "chat-terminal") return `#/chat/${encodeURIComponent(route.name || "")}`;
     if (route.kind === "workflows") return "#/workflows";
     if (route.kind === "workflow-detail") return `#/workflows/${encodeURIComponent(route.name || "")}`;
     return "#/";
@@ -3999,6 +4039,9 @@ main {
     const isBoard = !kind || kind === "board";
     const isWorkflows = kind === "workflows" || kind === "workflow-detail";
     const isProjects = kind === "projects" || kind === "project-detail";
+    const isChat = kind === "chat" || kind === "chat-terminal";
+    const chatView = document.getElementById("chat-view");
+    if (chatView) chatView.hidden = !isChat;
     const boardView = document.getElementById("board-view");
     const workflowsView = document.getElementById("workflows-view");
     const projectsView = document.getElementById("projects-view");
@@ -4824,11 +4867,105 @@ main {
     }
   }
 
+  // Chat: a real terminal in the browser running the harness from
+  // defaults.chat.harness in the project's checkout. Nothing is persisted;
+  // leaving the page or ending the chat kills the process.
+  let chatSession = null;
+
+  function closeChatTerminal() {
+    const session = chatSession;
+    if (!session) return;
+    chatSession = null;
+    session.closing = true;
+    try { session.ws.close(); } catch (_) {}
+    try { session.observer.disconnect(); } catch (_) {}
+    try { session.term.dispose(); } catch (_) {}
+    const endBtn = document.getElementById("chat-end-btn");
+    if (endBtn) endBtn.hidden = true;
+  }
+
+  async function renderChatPicker() {
+    const content = document.getElementById("chat-content");
+    const title = document.getElementById("chat-page-title");
+    if (title) title.textContent = "Chat about a project";
+    if (!content) return;
+    content.innerHTML = `<div class="chat-picker"><div class="chat-status">Loading projects…</div></div>`;
+    try {
+      const projects = await fetchJSON("/v1/projects");
+      if (state.routeKind !== "chat") return;
+      if (!projects.length) {
+        content.innerHTML = `<div class="chat-picker"><div class="chat-status">No projects are registered.</div></div>`;
+        return;
+      }
+      content.innerHTML = `<div class="chat-picker">` +
+        `<div class="chat-status">Which project do you want to talk about?</div>` +
+        projects.map(p => `<button type="button" data-chat-project="${escapeHTML(p.name)}"><strong>${escapeHTML(p.name)}</strong><br><span class="chat-status" style="border:0;padding:0;background:none">${escapeHTML(p.path)}</span></button>`).join("") +
+        `</div>`;
+    } catch (_) {
+      if (state.routeKind === "chat") content.innerHTML = `<div class="chat-picker"><div class="chat-status error">Could not load projects.</div></div>`;
+    }
+  }
+
+  function openChatTerminal(project) {
+    const content = document.getElementById("chat-content");
+    const title = document.getElementById("chat-page-title");
+    const endBtn = document.getElementById("chat-end-btn");
+    if (title) title.textContent = project;
+    if (!content) return;
+    if (typeof Terminal === "undefined" || typeof FitAddon === "undefined") {
+      content.innerHTML = `<div class="chat-picker"><div class="chat-status error">The terminal could not be loaded.</div></div>`;
+      return;
+    }
+    content.innerHTML = `<div class="chat-terminal-wrap"><div id="chat-terminal" class="chat-terminal"></div><div id="chat-status" class="chat-status">Connecting…</div></div>`;
+    const host = document.getElementById("chat-terminal");
+    const status = document.getElementById("chat-status");
+    const term = new Terminal({ cursorBlink: true, fontSize: 13, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", theme: { background: "#0d0f14" } });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(host);
+    fit.fit();
+
+    const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+    const url = `${scheme}://${window.location.host}/v1/chat/terminal?project=${encodeURIComponent(project)}&cols=${term.cols}&rows=${term.rows}`;
+    const ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    const encoder = new TextEncoder();
+    const observer = new ResizeObserver(() => { try { fit.fit(); } catch (_) {} });
+    observer.observe(host);
+    const session = { ws, term, observer, closing: false };
+    chatSession = session;
+    if (endBtn) endBtn.hidden = false;
+
+    let opened = false;
+    ws.onopen = () => {
+      opened = true;
+      status.textContent = "Chat is not saved. Closing this page ends it.";
+      term.focus();
+    };
+    ws.onmessage = ev => {
+      term.write(typeof ev.data === "string" ? ev.data : new Uint8Array(ev.data));
+    };
+    ws.onclose = ev => {
+      if (session.closing) return;
+      status.classList.add("error");
+      if (ev.reason) status.textContent = ev.reason;
+      else status.textContent = opened ? "The chat ended." : "Could not start the chat.";
+      if (endBtn) endBtn.hidden = true;
+    };
+    term.onData(data => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+    });
+    term.onResize(({ cols, rows }) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
+    });
+  }
+
   function renderRoute() {
     const route = parseHashRoute(currentLocationHash());
     const nextHash = routeHash(route);
     const routeName = route.name || null;
     const changed = state.routeKind !== route.kind || state.workflowName !== routeName || state.projectName !== routeName;
+    closeChatTerminal();
     state.routeKind = route.kind;
     state.workflowName = route.kind === "workflow-detail" ? route.name : null;
     state.projectName = route.kind === "project-detail" ? route.name : null;
@@ -4851,6 +4988,14 @@ main {
     state.selectedRunId = null;
     state.lastDrawerSig = "";
     renderDrawer();
+    if (route.kind === "chat") {
+      renderChatPicker();
+      return;
+    }
+    if (route.kind === "chat-terminal") {
+      openChatTerminal(route.name);
+      return;
+    }
     if (route.kind === "projects") {
       state.pendingNewProject = null;
       state.projectEditor = null;
@@ -6222,6 +6367,17 @@ main {
   const newProjectBtnEl = document.getElementById("new-project-btn");
   if (newProjectBtnEl) {
     newProjectBtnEl.addEventListener("click", openNewProjectModal);
+  }
+  const chatBtnEl = document.getElementById("chat-btn");
+  if (chatBtnEl) chatBtnEl.addEventListener("click", () => navigateHash("#/chat"));
+  const chatEndBtnEl = document.getElementById("chat-end-btn");
+  if (chatEndBtnEl) chatEndBtnEl.addEventListener("click", () => navigateHash("#/chat"));
+  const chatViewEl = document.getElementById("chat-view");
+  if (chatViewEl) {
+    chatViewEl.addEventListener("click", e => {
+      const btn = e.target && typeof e.target.closest === "function" ? e.target.closest("[data-chat-project]") : null;
+      if (btn) navigateHash(`#/chat/${encodeURIComponent(btn.dataset.chatProject)}`);
+    });
   }
   const projectsMenuBtnEl = document.getElementById("projects-btn");
   if (projectsMenuBtnEl) {

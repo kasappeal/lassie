@@ -52,6 +52,7 @@ type Server struct {
 	projectEditor  *app.ProjectEditor
 	projects       domain.Config
 	config         *app.ConfigSource
+	chatLaunchArgs app.LaunchArgsFunc
 	starter        RunStarter
 	coordinator    RunCoordinatorAPI
 	reloader       Reloader
@@ -93,6 +94,8 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("PUT /v1/projects/{name}", server.handleUpdateProject)
 	mux.HandleFunc("DELETE /v1/projects/{name}", server.handleDeleteProject)
 	mux.HandleFunc("GET /v1/harnesses", server.handleHarnesses)
+	mux.HandleFunc("GET /v1/chat/terminal", server.handleChatTerminal)
+	mux.HandleFunc("GET /assets/xterm/{file}", server.handleXtermAsset)
 	mux.HandleFunc("GET /v1/workflows", server.handleWorkflows)
 	mux.HandleFunc("GET /v1/workflows/{name}", server.handleGetWorkflow)
 	mux.HandleFunc("POST /v1/workflows", server.handleCreateWorkflow)
@@ -140,6 +143,12 @@ func (s *Server) SetWorkflowEditor(editor *app.WorkflowEditor) {
 // SetProjectEditor enables the project catalog and editing endpoints.
 func (s *Server) SetProjectEditor(editor *app.ProjectEditor) {
 	s.projectEditor = editor
+}
+
+// SetChatLaunchArgs enables the chat terminal. The function is the launch
+// adapter that turns a profile's model and thinking level into flags.
+func (s *Server) SetChatLaunchArgs(launchArgs app.LaunchArgsFunc) {
+	s.chatLaunchArgs = launchArgs
 }
 
 func (s *Server) currentConfig() domain.Config {
