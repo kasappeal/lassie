@@ -200,8 +200,8 @@ const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1)
 const state = {
   workflowEditor: {
     steps: [
-      { id: "review", type: "agent", harness: "herdr", model: "gpt", thinking: "high", prompt: "Review {{ task.input }}", prompt_file: "", title: "", message: "", run: "", max_attempts: 2, steps: [] },
-      { id: "review-copy", type: "command", harness: "", model: "", thinking: "", prompt: "", prompt_file: "", title: "", message: "", run: "echo hi", max_attempts: 1, steps: [] }
+      { id: "review", type: "agent", harness: "claude-sonnet", prompt: "Review {{ task.input }}", prompt_file: "", title: "", message: "", run: "", max_attempts: 2, steps: [] },
+      { id: "review-copy", type: "command", harness: "", prompt: "", prompt_file: "", title: "", message: "", run: "echo hi", max_attempts: 1, steps: [] }
     ],
     selectedStepPath: "0",
     dirty: false,
@@ -222,7 +222,7 @@ const original = state.workflowEditor.steps[0];
 const copy = state.workflowEditor.steps[1];
 assert(copy !== original, "duplicated step must be a copy");
 assert(copy.id === "review-copy-2", "duplicated step id must be adjusted past existing ids: " + copy.id);
-for (const field of ["type", "harness", "model", "thinking", "prompt", "prompt_file", "title", "message", "run", "max_attempts"]) {
+for (const field of ["type", "harness", "prompt", "prompt_file", "title", "message", "run", "max_attempts"]) {
   assert(copy[field] === original[field], "duplicated step field " + field + " does not match original");
 }
 assert(state.workflowEditor.selectedStepPath === "1", "duplicated step must be selected");
@@ -236,7 +236,7 @@ assert(state.workflowEditor.serverErrors.length === 0, "duplication must clear s
 	}
 }
 
-func TestUIWorkflowEditorKeepsHarnessParams(t *testing.T) {
+func TestUIWorkflowEditorKeepsHarnessProfile(t *testing.T) {
 	body := uiBody(t)
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
@@ -252,21 +252,18 @@ func TestUIWorkflowEditorKeepsHarnessParams(t *testing.T) {
 	}
 	script := strings.Join(fnSources, "\n") + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
-const loaded = cloneWorkflowStep({ id: "review", type: "agent", prompt: "Review", harness_params: ["--x", "y"] });
+const loaded = cloneWorkflowStep({ id: "review", type: "agent", prompt: "Review", harness: "claude-sonnet" });
 const payload = buildWorkflowStepPayload(loaded);
-assert(JSON.stringify(payload.harness_params) === '["--x","y"]', "an agent step must send back its harness_params: " + JSON.stringify(payload));
-const cleared = buildWorkflowStepPayload(cloneWorkflowStep({ id: "fix", type: "agent", prompt: "Fix", harness_params: [] }));
-assert(Array.isArray(cleared.harness_params) && cleared.harness_params.length === 0, "an explicit empty list must survive");
-const inherited = buildWorkflowStepPayload(cloneWorkflowStep({ id: "check", type: "agent", prompt: "Check", harness_params: null }));
-assert(!("harness_params" in inherited), "a step without params must not send any");
-const switched = cloneWorkflowStep({ id: "test", type: "agent", prompt: "Test", harness_params: ["--x"] });
+assert(payload.harness === "claude-sonnet", "an agent step must send back its harness profile: " + JSON.stringify(payload));
+assert(!("model" in payload) && !("thinking" in payload) && !("harness_params" in payload), "removed fields must not be sent: " + JSON.stringify(payload));
+const switched = cloneWorkflowStep({ id: "test", type: "agent", prompt: "Test", harness: "claude-sonnet" });
 switched.type = "command";
 normalizeWorkflowStepForType(switched, false);
-assert(switched.harness_params === null, "switching to a command step must clear harness_params");
+assert(switched.harness === "", "switching to a command step must clear the harness profile");
 `
 	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("workflow harness_params JS check failed: %v\n%s", err, string(out))
+		t.Fatalf("workflow harness profile JS check failed: %v\n%s", err, string(out))
 	}
 }

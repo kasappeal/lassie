@@ -28,28 +28,33 @@ version: 1
 limits:
   max_parallel_runs: 2        # runs allowed in "running" at once; must be >= 1
 
+harnesses:                    # required: named harness profiles, no built-in ones
+  pi-deepseek:
+    type: pi                  # pi | claude — selects the launch adapter
+    model: opencode-go/deepseek   # optional
+    thinking: medium              # optional
+    args: []                      # optional extra launch arguments, added after Lassie's flags
+  claude-sonnet:
+    type: claude
+    model: sonnet
+    thinking: low
+    args: ['--dangerously-skip-permissions']
+
 defaults:
   executor: herdr             # fake | herdr | herdr-core | herdr-app | orca — read once at service start
-  harness: pi                 # pi | claude — the workers' harness
-  harness_params: []          # extra launch arguments for workers, added after Lassie's flags
-  model:                      # fallback model for steps and coordinators
-  thinking:                   # fallback thinking level for steps and coordinators
+  harness: pi-deepseek        # profile name — the workers' harness
   setup_script:               # optional default setup script (relative to config.yaml or absolute)
   step_script:                # optional default step script (relative to config.yaml or absolute)
   teardown_script:            # optional default teardown script (relative to config.yaml or absolute)
   coordinator:
-    harness: pi               # pi | claude — the coordinators' harness (does not follow defaults.harness)
-    harness_params: []        # extra launch arguments for coordinators (defaults.harness_params does not apply)
-    model:                    # built-in persona's model
-    thinking:                 # built-in persona's thinking level (overrides defaults.thinking)
+    harness: claude-sonnet    # profile name — the coordinators' harness (required; does not follow defaults.harness)
     max_deaths: 2             # dead coordinators tolerated before a run waits
     close_tabs: true          # close step tabs when a step succeeds
 
 coordinators:                 # named manager personas (all fields optional
   builder:                    #   unless noted; unset values inherit from
     prompt_file: builder.md   #   defaults.coordinator)
-    model: opencode-go/kimi-k3.1-pro
-    thinking: high
+    harness: claude-sonnet    # profile name
     max_deaths: 3
     close_tabs: true
 
@@ -68,16 +73,13 @@ projects:
 
 - `version` — must be `1`.
 - `limits.max_parallel_runs` — scheduler capacity. Additional runs wait `queued`. `waiting_for_user` runs hold their slot.
-- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails), `herdr` (real agent sessions in the Herdr TUI), `herdr-core` (real pi sessions through herdr-core's `hc` CLI), `herdr-app` (the same `herdr-core` execution plus Herdr Desktop visibility), or `orca` (terminal agent sessions through the Orca CLI; no attach, no `blocked` state; each project is one Orca repo and each worktree run one of its worktrees; the CLI is `orca-ide` on Linux). `herdr-core` uses flat named terminals with no workspaces or tabs, reads status from pi's OSC 7501 reports (`PI_PROGRAM_STATUS=1` is set for agent sessions), and ignores `close_tabs` and workspace naming. `herdr-app` creates one Herdr Desktop space per run named `🐶 <title>` (folder: the run worktree or project path) and one named tab per session (`coordinator`, `<step>`), labels every `hc run` with `herdr.space=<space-id>` (Herdr Desktop opens the session's tab, which Lassie then names), persists the space id as `workspace_id` in run metadata before the first terminal launch, renames the space after triage, and closes the space on `lassie delete`; `close_tabs` closes a step's tab when its tab id was resolved. Any window/CLI failure is logged and the run continues headless exactly like `herdr-core` (no space, no window labels, no tab ids). `herdr-core` and `herdr-app` only run the `pi` harness: a configured `claude` harness is a configuration error, and an agent step with `harness: claude` fails when its session starts. Read **once at service start**; changing it requires a restart.
-- `defaults.harness` — the harness of every agent step that sets no `harness`: `pi` (default) or `claude` (`herdr` and `orca` executors). See [harnesses](how-it-works.md#harnesses).
-- `defaults.coordinator.harness` — the harness of the built-in persona and of every entry in `coordinators` that sets no `harness`: `pi` (default) or `claude` (`herdr` and `orca` executors). It does not follow `defaults.harness`.
-- `defaults.harness_params` — optional list of extra arguments added, unchanged and after Lassie's own flags, to the launch command of every agent step that sets neither `harness` nor `harness_params`. A step that sets `harness` gets only its own `harness_params`, or none. Do not repeat flags Lassie already passes (`--model`, `--thinking`).
-- `defaults.coordinator.harness_params` — the same for coordinators: used by the built-in persona and by every entry in `coordinators` that sets neither `harness` nor `harness_params`. It does not inherit `defaults.harness_params`.
-- `defaults.model` — fallback model when a step or coordinator declares none.
-- `defaults.thinking` — fallback thinking level when a step or coordinator declares none. pi accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; claude accepts `low`, `medium`, `high`, `xhigh`, `max`. The level a harness would receive must be one it accepts, so `off` here with a claude coordinator that sets no `thinking` is a configuration error. Precedence is step / `coordinators.<id>.thinking` > `defaults.coordinator.thinking` > `defaults.thinking`.
+- `defaults.executor` — which executor drives runs: `fake` (deterministic, for testing the machinery; a step whose input contains "fail" fails), `herdr` (real agent sessions in the Herdr TUI), `herdr-core` (real pi sessions through herdr-core's `hc` CLI), `herdr-app` (the same `herdr-core` execution plus Herdr Desktop visibility), or `orca` (terminal agent sessions through the Orca CLI; no attach, no `blocked` state; each project is one Orca repo and each worktree run one of its worktrees; the CLI is `orca-ide` on Linux). `herdr-core` uses flat named terminals with no workspaces or tabs, reads status from pi's OSC 7501 reports (`PI_PROGRAM_STATUS=1` is set for agent sessions), and ignores `close_tabs` and workspace naming. `herdr-app` creates one Herdr Desktop space per run named `🐶 <title>` (folder: the run worktree or project path) and one named tab per session (`coordinator`, `<step>`), labels every `hc run` with `herdr.space=<space-id>` (Herdr Desktop opens the session's tab, which Lassie then names), persists the space id as `workspace_id` in run metadata before the first terminal launch, renames the space after triage, and closes the space on `lassie delete`; `close_tabs` closes a step's tab when its tab id was resolved. Any window/CLI failure is logged and the run continues headless exactly like `herdr-core` (no space, no window labels, no tab ids). `herdr-core` and `herdr-app` only run `type: pi` profiles: a default, default coordinator, or coordinator profile of type `claude` is a configuration error, and an agent step whose profile is type `claude` fails when its session starts. Read **once at service start**; changing it requires a restart.
+- `harnesses` — **required**: a map of harness profile names to profiles. There are no built-in profiles, and a config without `harnesses` is a configuration error. Each profile has a `type` (`pi` or `claude`, selects the launch adapter; `claude` runs under the `herdr` and `orca` executors), and optional `model`, `thinking`, and `args`. `model` becomes `--model`; `thinking` becomes `--thinking` for pi or `--effort` for claude, and must be a level the type accepts (pi: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; claude: `low`, `medium`, `high`, `xhigh`, `max`); `args` are extra launch arguments added unchanged after Lassie's flags, so do not repeat `--model` or `--thinking`. See [harnesses](how-it-works.md#harnesses).
+- `defaults.harness` — **required**: the profile of every agent step that sets no `harness`. An unknown profile name is a configuration error.
+- `defaults.coordinator.harness` — **required**: the profile of the built-in persona and of every entry in `coordinators` that sets no `harness`. It does not follow `defaults.harness`.
 - `defaults.setup_script`, `defaults.step_script`, `defaults.teardown_script` — optional default lifecycle and step scripts inherited by projects that do not declare their own. Relative paths resolve against the directory containing `config.yaml`.
 - `defaults.coordinator.close_tabs` — whether to close a step's execution tab once the step succeeds (default `true`). Honored under the `herdr` and `herdr-app` executors (under `herdr-app` only when the step's tab id was resolved and persisted as `pane_id.<step>`; command steps close on exit code `0`). The coordinator's own tab and any failed or waiting step tabs are never closed automatically. Under `herdr-core` it has no effect: finished terminals stay open for inspection.
-- `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `model`, `thinking`, `max_deaths`, and `close_tabs` are optional and inherit from `defaults.coordinator`. `harness_params` is optional too, but an entry that sets its own `harness` does not inherit it. A project referencing a missing id is a configuration error.
+- `coordinators` — named manager personas. Each entry needs exactly one of `prompt` (inline) or `prompt_file` (relative to the config file); `harness` (a profile name), `max_deaths`, and `close_tabs` are optional and inherit from `defaults.coordinator`. A project referencing a missing id is a configuration error.
 - `projects.<name>.workflows` — the **allowlist**: what this project's coordinator may triage among. Every allowlisted workflow must declare a `description`. Omit the list and the coordinator may choose any registered workflow.
 - `projects.<name>.setup_script`, `projects.<name>.step_script`, `projects.<name>.teardown_script` — optional per-project overrides for the run lifecycle and step scripts. Unset fields inherit from `defaults`; relative paths resolve against `projects.<name>.path`.
 - `projects.<name>.worktree` — where a run executes:
@@ -119,7 +121,7 @@ When `step_script` is configured on a project (or inherited from `defaults`), La
 <step_script> /bin/bash -c '<rendered run command>'
 ```
 
-- For agent sessions, `$1` is the resolved path to the real harness executable on the host, and `"${@:2}"` are the launch flags (`--model` plus `--thinking` for pi or `--effort` for Claude Code, then any `harness_params`).
+- For agent sessions, `$1` is the resolved path to the real harness executable on the host, and `"${@:2}"` are the launch flags (`--model` plus `--thinking` for pi or `--effort` for Claude Code, then the profile's `args`).
 - For command steps, the arguments are `/bin/bash -c <command>`; the step's exit code is the script's exit code.
 - Lassie types the full command (script, absolute harness path, flags) into the session's terminal, so the shell's own `PATH` setup cannot bypass the script. The script must keep the harness in the foreground of that terminal (`exec "$@"`, or `exec bwrap ... -- "$@"`): the execution environment detects the agent there and Lassie waits up to 60 seconds for it to be ready.
 - Environment variables provided to `step_script`:
@@ -167,10 +169,7 @@ steps:
 | `max_attempts` | agent, command | optional retry ceiling when rewinding to this step (integer `>= 1`, default `1`); reaching it trips the `max_retries` circuit breaker into `waiting_for_user` |
 | `prompt` | agent | inline prompt template (exactly one of `prompt` / `prompt_file`) |
 | `prompt_file` | agent | relative path to a template file inside the workflow file's directory (absolute paths and paths escaping that directory are rejected) |
-| `harness` | agent | optional; `pi` or `claude` (`herdr` and `orca` executors); empty means `defaults.harness` |
-| `harness_params` | agent | optional list of extra launch arguments, added after Lassie's flags; replaces `defaults.harness_params`, and setting `harness` drops the inherited ones |
-| `model` | agent | model pattern for this step's session, e.g. `provider/id` |
-| `thinking` | agent | thinking level: pi accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; claude accepts `low` to `max` |
+| `harness` | agent | optional harness profile name from `harnesses`; empty means `defaults.harness`. An unknown name rejects the workflow when the configuration is loaded or reloaded. `model`, `thinking`, and extra arguments live in the profile, not on the step |
 | `title` / `message` | approval | reserved (approval not executed yet) |
 | `run` | command | shell command to execute; template variables allowed |
 | `steps` | parallel | the group's children: at least two agent or command steps |
@@ -179,7 +178,7 @@ steps:
 
 A `type: command` step runs **no agent**: Lassie opens a fresh shell tab in the run's workspace, submits the rendered command (visible in the terminal as it runs; through the project's [`step_script`](#step-script-step_script) when one is configured), and waits for its exit code — Lassie appends an exit-code sentinel, so success or failure is the shell's own verdict, never a judgment. The command's visible output becomes the step summary — the last lines, plus the earlier `FAIL`/`panic:` lines when it fails, so a long test log still names the failing package; a non-zero exit fails the run (a deterministic step's failure is a real outcome, not an ambiguity to wait on). When `close_tabs` is enabled, a command step's shell tab is closed automatically on exit code `0` under `herdr` and `herdr-app` (under `herdr-app` only when its named `<step>` tab id was resolved), and kept open on a non-zero exit code for inspection; `herdr-core` always leaves the terminal open. Command steps run in coordinated runs too: the coordinator starts them, but Lassie executes and settles them itself — the coordinator neither briefs nor reports them.
 
-A step's agent session is launched with its resolved settings (`model` falls back to `defaults.model`, `thinking` falls back to `defaults.thinking`): every step gets its own worker, launched with that step's settings.
+A step's agent session is launched with its harness profile (the step's `harness`, or `defaults.harness`): every step gets its own worker, launched with that profile.
 
 ### Parallel groups
 
@@ -233,5 +232,5 @@ When a run is created, Lassie takes an immutable snapshot of the workflow — re
 - **All-or-nothing validation**: Lassie validates `config.yaml`, checks that every coordinator `prompt_file` can be read, resolves every workflow file (including step `prompt_file` templates), and verifies that every project allowlist entry names an existing workflow with a non-empty `description`. If any check fails, the reload is rejected and the previous configuration stays active.
 - **Executor changes require a restart**: `defaults.executor` (including switching to or from `herdr-app`) is bound when the service starts. A reload that changes `defaults.executor` is rejected; run `lassie down && lassie up` to switch executors.
 - **New work and capacity**: updated projects, defaults, coordinators, workflow definitions, and `limits.max_parallel_runs` apply immediately to future submissions and future scheduling claims. Raising `max_parallel_runs` immediately claims queued runs up to the new limit; lowering it does not interrupt runs that are already executing.
-- **Per-run configuration snapshots**: when the scheduler claims a run (`queued → running`), Lassie pins a snapshot of the active `config.yaml` for that run ID until the run settles (`succeeded`, `failed`, or `cancelled`). While running (or `waiting_for_user`), the run continues to use the project path, coordinator settings, default model/thinking, and lifecycle/harness scripts from the snapshot it started with. Because per-run config snapshots live in service memory (unlike workflow snapshots, which are persisted in the database), a run that was left in `waiting_for_user` across a full service restart will fall back to the newly loaded `config.yaml` when resumed or cancelled after the restart, and a running run reattached at restart pins the configuration loaded at that restart.
+- **Per-run configuration snapshots**: when the scheduler claims a run (`queued → running`), Lassie pins a snapshot of the active `config.yaml` for that run ID until the run settles (`succeeded`, `failed`, or `cancelled`). While running (or `waiting_for_user`), the run continues to use the project path, coordinator settings, harness profiles, and lifecycle/harness scripts from the snapshot it started with. Because per-run config snapshots live in service memory (unlike workflow snapshots, which are persisted in the database), a run that was left in `waiting_for_user` across a full service restart will fall back to the newly loaded `config.yaml` when resumed or cancelled after the restart, and a running run reattached at restart pins the configuration loaded at that restart.
 - **Saves from the Web UI/API**: project and workflow editor saves run these same reload rules before writing and then reload; if a write succeeds but the reload is rejected, the API returns `500` and the previously active configuration stays unchanged until a later successful reload.

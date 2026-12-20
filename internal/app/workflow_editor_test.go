@@ -220,3 +220,21 @@ func TestWorkflowEditorDeleteBlocksAllowlisted(t *testing.T) {
 		t.Errorf("deleted = %v, want [unused]", store.deleted)
 	}
 }
+
+func TestWorkflowEditorRejectsUnknownHarnessProfile(t *testing.T) {
+	store := &fakeWorkflowStore{}
+	cfg := workflowConfig(nil)
+	cfg.Harnesses = map[string]domain.HarnessProfile{"pi": {Type: "pi"}}
+	reloader := &fakeEditorReloader{}
+	editor := app.NewWorkflowEditor(store, app.NewConfigSource(cfg), reloader)
+	candidate := app.WorkflowCandidate{Name: "w", Steps: []domain.WorkflowStep{{ID: "a", Type: domain.StepTypeAgent, Prompt: "x", Harness: "nope"}}}
+
+	_, err := editor.Create(context.Background(), candidate)
+	var validationErr *app.ValidationError
+	if !errors.As(err, &validationErr) || !strings.Contains(validationErr.Fields[0].Message, `unknown harness profile "nope"`) {
+		t.Fatalf("Create() error = %v, want the unknown profile validation error", err)
+	}
+	if len(store.created) != 0 || reloader.calls != 0 {
+		t.Errorf("rejected create touched store/reloader: created=%d reloads=%d", len(store.created), reloader.calls)
+	}
+}

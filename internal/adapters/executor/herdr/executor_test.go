@@ -69,7 +69,11 @@ func containsAll(args []string, want []string) bool {
 // project name for workspace labels.
 func executorProjects() domain.Config {
 	return domain.Config{
-		Version:  1,
+		Version: 1,
+		Harnesses: map[string]domain.HarnessProfile{
+			"pi":     {Type: "pi"},
+			"claude": {Type: "claude"},
+		},
 		Defaults: domain.Defaults{Harness: "pi"},
 		Projects: map[string]domain.Project{
 			"lassie": {Name: "lassie", Path: "/project"},
@@ -625,40 +629,14 @@ func TestExecutorCoordinateRun(t *testing.T) {
 		}
 	})
 
-	t.Run("coordinator thinking follows coordinator > defaults.coordinator.thinking > defaults.thinking", func(t *testing.T) {
+	t.Run("coordinator profile follows coordinator > defaults.coordinator.harness", func(t *testing.T) {
 		tests := []struct {
-			name                  string
-			defaultsThinking      string
-			coordDefaultsThinking string
-			coordinatorThinking   string
-			useNamedCoordinator   bool
-			wantThinkingFlagValue string
+			name                string
+			useNamedCoordinator bool
+			wantThinking        string
 		}{
-			{
-				name:                  "built-in coordinator falls back to defaults.thinking",
-				defaultsThinking:      "low",
-				wantThinkingFlagValue: "low",
-			},
-			{
-				name:                  "defaults.coordinator.thinking overrides defaults.thinking",
-				defaultsThinking:      "low",
-				coordDefaultsThinking: "medium",
-				wantThinkingFlagValue: "medium",
-			},
-			{
-				name:                  "named coordinator inherits defaults.thinking when coordinator thinking unset",
-				defaultsThinking:      "low",
-				useNamedCoordinator:   true,
-				wantThinkingFlagValue: "low",
-			},
-			{
-				name:                  "named coordinator thinking overrides defaults.coordinator.thinking and defaults.thinking",
-				defaultsThinking:      "low",
-				coordDefaultsThinking: "medium",
-				coordinatorThinking:   "high",
-				useNamedCoordinator:   true,
-				wantThinkingFlagValue: "high",
-			},
+			{name: "built-in coordinator uses defaults.coordinator.harness", wantThinking: "medium"},
+			{name: "named coordinator uses its own profile", useNamedCoordinator: true, wantThinking: "high"},
 		}
 
 		for _, tc := range tests {
@@ -672,15 +650,15 @@ func TestExecutorCoordinateRun(t *testing.T) {
 				run := newCoordinatorRun(t, store)
 
 				projects := coordinatorProjects()
-				projects.Defaults.Thinking = tc.defaultsThinking
-				projects.Defaults.Coordinator.Thinking = tc.coordDefaultsThinking
+				projects.Harnesses["coord-medium"] = domain.HarnessProfile{Type: "pi", Thinking: "medium"}
+				projects.Harnesses["coord-high"] = domain.HarnessProfile{Type: "pi", Thinking: "high"}
+				projects.Defaults.Coordinator.Harness = "coord-medium"
 				if tc.useNamedCoordinator {
 					projects.Coordinators = map[string]domain.Coordinator{
 						"builder": {
 							ID:        "builder",
 							Prompt:    "You are builder.",
-							Harness:   "pi",
-							Thinking:  tc.coordinatorThinking,
+							Harness:   "coord-high",
 							MaxDeaths: 1,
 						},
 					}
@@ -701,8 +679,8 @@ func TestExecutorCoordinateRun(t *testing.T) {
 					t.Fatalf("Execute() unexpected error: %v", err)
 				}
 				startArgs := runner.calls[3].args
-				if got := flagValue(startArgs, "--thinking"); got != tc.wantThinkingFlagValue {
-					t.Errorf("coordinator --thinking = %q, want %q (args=%v)", got, tc.wantThinkingFlagValue, startArgs)
+				if got := flagValue(startArgs, "--thinking"); got != tc.wantThinking {
+					t.Errorf("coordinator --thinking = %q, want %q (args=%v)", got, tc.wantThinking, startArgs)
 				}
 			})
 		}
@@ -717,17 +695,17 @@ func TestExecutorCoordinatorLaunch(t *testing.T) {
 		wantTail    []string
 	}{
 		{
-			name:     "built-in coordinator uses defaults.coordinator params",
+			name:     "built-in coordinator uses defaults.coordinator.harness args",
 			wantTail: []string{"--", "--coordinator-default"},
 		},
 		{
 			name:        "named claude coordinator starts claude with its effort",
-			coordinator: &domain.Coordinator{ID: "reviewer", Prompt: "You are reviewer.", Harness: "claude", Thinking: "max", MaxDeaths: 1},
+			coordinator: &domain.Coordinator{ID: "reviewer", Prompt: "You are reviewer.", Harness: "claude-max", MaxDeaths: 1},
 			wantTail:    []string{"--kind", "claude", "--pane", "w5B:p1", "--", "--effort", "max"},
 		},
 		{
-			name:        "named coordinator uses its resolved params",
-			coordinator: &domain.Coordinator{ID: "builder", Prompt: "You are builder.", Harness: "pi", HarnessParams: []string{"--builder"}, MaxDeaths: 1},
+			name:        "named coordinator uses its profile args",
+			coordinator: &domain.Coordinator{ID: "builder", Prompt: "You are builder.", Harness: "pi-builder", MaxDeaths: 1},
 			wantTail:    []string{"--", "--builder"},
 		},
 	}
@@ -742,8 +720,12 @@ func TestExecutorCoordinatorLaunch(t *testing.T) {
 			run := newCoordinatorRun(t, store)
 
 			projects := coordinatorProjects()
-			projects.Defaults.HarnessParams = []string{"--worker-only"}
-			projects.Defaults.Coordinator.HarnessParams = []string{"--coordinator-default"}
+			projects.Harnesses["worker-only"] = domain.HarnessProfile{Type: "pi", Args: []string{"--worker-only"}}
+			projects.Harnesses["coordinator-default"] = domain.HarnessProfile{Type: "pi", Args: []string{"--coordinator-default"}}
+			projects.Harnesses["claude-max"] = domain.HarnessProfile{Type: "claude", Thinking: "max"}
+			projects.Harnesses["pi-builder"] = domain.HarnessProfile{Type: "pi", Args: []string{"--builder"}}
+			projects.Defaults.Harness = "worker-only"
+			projects.Defaults.Coordinator.Harness = "coordinator-default"
 			if tc.coordinator != nil {
 				projects.Coordinators = map[string]domain.Coordinator{tc.coordinator.ID: *tc.coordinator}
 				proj := projects.Projects["demo"]
@@ -928,7 +910,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 	})
 
-	t.Run("StartStepAgent launches the agent with the step's settings", func(t *testing.T) {
+	t.Run("StartStepAgent launches the agent with the step's harness profile", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
@@ -941,7 +923,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			Version: 1,
 			Name:    "quick-fix",
 			Steps: []domain.WorkflowStep{
-				{ID: "implement", Type: domain.StepTypeAgent, Model: "opencode-go/kimi-k3.1-pro", Thinking: "high"},
+				{ID: "implement", Type: domain.StepTypeAgent, Harness: "kimi"},
 				{ID: "verify", Type: domain.StepTypeAgent},
 			},
 		}
@@ -956,7 +938,9 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 		runner := &fakeRunner{responses: append(append([]response{}, stepSession...), stepSession...)}
 		projects := coordinatorProjects()
-		projects.Defaults.Model = "fallback/model"
+		projects.Harnesses["kimi"] = domain.HarnessProfile{Type: "pi", Model: "opencode-go/kimi-k3.1-pro", Thinking: "high"}
+		projects.Harnesses["fallback"] = domain.HarnessProfile{Type: "pi", Model: "fallback/model"}
+		projects.Defaults.Harness = "fallback"
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
 
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
@@ -968,11 +952,11 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 
 		implementStart := runner.calls[3]
 		if !containsAll(implementStart.args, []string{"--", "--model", "opencode-go/kimi-k3.1-pro", "--thinking", "high"}) {
-			t.Errorf("implement start args = %v, want the step's model and thinking", implementStart.args)
+			t.Errorf("implement start args = %v, want the step profile's model and thinking", implementStart.args)
 		}
 		verifyStart := runner.calls[7]
 		if !containsAll(verifyStart.args, []string{"--", "--model", "fallback/model"}) {
-			t.Errorf("verify start args = %v, want the default model", verifyStart.args)
+			t.Errorf("verify start args = %v, want the default profile's model", verifyStart.args)
 		}
 		if containsAll(verifyStart.args, []string{"--thinking"}) {
 			t.Errorf("verify start args = %v, want no thinking flag", verifyStart.args)
@@ -992,8 +976,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			Version: 1,
 			Name:    "quick-fix",
 			Steps: []domain.WorkflowStep{
-				{ID: "default-harness", Type: domain.StepTypeAgent, Thinking: "high"},
-				{ID: "own-harness", Type: domain.StepTypeAgent, Harness: "pi", Thinking: "minimal"},
+				{ID: "default-harness", Type: domain.StepTypeAgent},
+				{ID: "own-harness", Type: domain.StepTypeAgent, Harness: "pi-minimal"},
 			},
 		}
 
@@ -1005,7 +989,9 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 		runner := &fakeRunner{responses: append(append([]response{}, stepSession...), stepSession...)}
 		projects := coordinatorProjects()
-		projects.Defaults.Harness = "claude"
+		projects.Harnesses["claude-high"] = domain.HarnessProfile{Type: "claude", Thinking: "high"}
+		projects.Harnesses["pi-minimal"] = domain.HarnessProfile{Type: "pi", Thinking: "minimal"}
+		projects.Defaults.Harness = "claude-high"
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
 
 		tests := []struct {
@@ -1026,7 +1012,7 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 	})
 
-	t.Run("StartStepAgent appends harness params after the launch flags", func(t *testing.T) {
+	t.Run("StartStepAgent appends profile args after the launch flags", func(t *testing.T) {
 		dir := t.TempDir()
 		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
 		if err != nil {
@@ -1040,8 +1026,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			Name:    "quick-fix",
 			Steps: []domain.WorkflowStep{
 				{ID: "inherits", Type: domain.StepTypeAgent},
-				{ID: "replaces", Type: domain.StepTypeAgent, HarnessParams: []string{"--own"}},
-				{ID: "names-harness", Type: domain.StepTypeAgent, Harness: "pi"},
+				{ID: "own-args", Type: domain.StepTypeAgent, Harness: "own"},
+				{ID: "no-args", Type: domain.StepTypeAgent, Harness: "pi"},
 			},
 		}
 
@@ -1057,8 +1043,9 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		}
 		runner := &fakeRunner{responses: responses}
 		projects := coordinatorProjects()
-		projects.Defaults.Model = "fallback/model"
-		projects.Defaults.HarnessParams = []string{"--allowedTools", "Bash(go test:*)"}
+		projects.Harnesses["fallback"] = domain.HarnessProfile{Type: "pi", Model: "fallback/model", Args: []string{"--allowedTools", "Bash(go test:*)"}}
+		projects.Harnesses["own"] = domain.HarnessProfile{Type: "pi", Model: "fallback/model", Args: []string{"--own"}}
+		projects.Defaults.Harness = "fallback"
 		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
 
 		tests := []struct {
@@ -1066,8 +1053,8 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			wantTail []string
 		}{
 			{"inherits", []string{"--", "--model", "fallback/model", "--allowedTools", "Bash(go test:*)"}},
-			{"replaces", []string{"--", "--model", "fallback/model", "--own"}},
-			{"names-harness", []string{"--", "--model", "fallback/model"}},
+			{"own-args", []string{"--", "--model", "fallback/model", "--own"}},
+			{"no-args", []string{"--kind", "pi", "--pane", "w5B:t3"}},
 		}
 		for i, tt := range tests {
 			if _, err := executor.StartStepAgent(ctx, run, tt.stepID); err != nil {
@@ -1077,51 +1064,6 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 			if len(args) < len(tt.wantTail) || !slices.Equal(args[len(args)-len(tt.wantTail):], tt.wantTail) {
 				t.Errorf("%s start args = %q, want them to end with %q", tt.stepID, args, tt.wantTail)
 			}
-		}
-	})
-
-	t.Run("StartStepAgent falls back to defaults.thinking when step thinking is unset", func(t *testing.T) {
-		dir := t.TempDir()
-		store, err := sqlite.Open(ctx, filepath.Join(dir, "lassie.db"))
-		if err != nil {
-			t.Fatalf("open store: %v", err)
-		}
-		defer store.Close()
-		run := newCoordinatorRun(t, store)
-		run.BaseCommit = "abc"
-		run.Workflow = domain.WorkflowSnapshot{
-			Version: 1,
-			Name:    "quick-fix",
-			Steps: []domain.WorkflowStep{
-				{ID: "implement", Type: domain.StepTypeAgent, Thinking: "high"},
-				{ID: "verify", Type: domain.StepTypeAgent},
-			},
-		}
-
-		stepSession := []response{
-			{output: `{"id":"x","result":{"type":"worktree_list","source":{"source_workspace_id":"w33"}}}`},
-			{output: `{"id":"x","result":{"type":"worktree_opened","already_open":true,"workspace":{"workspace_id":"w5B"},"root_pane":{"pane_id":"w5B:p1","tab_id":"w5B:t1"},"tab":{"tab_id":"w5B:t1"}}}`},
-			{output: `{"id":"x","result":{"type":"tab_result","root_pane":{"pane_id":"w5B:t3"}}}`},
-			{output: `{"id":"x","result":{"type":"agent_result","status":"ready"}}`},
-		}
-		runner := &fakeRunner{responses: append(append([]response{}, stepSession...), stepSession...)}
-		projects := coordinatorProjects()
-		projects.Defaults.Thinking = "low"
-		projects.Defaults.Coordinator.Thinking = "medium"
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), projects, testCatalog(), "", "sock", "lassie")
-
-		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
-			t.Fatalf("StartStepAgent(implement) unexpected error: %v", err)
-		}
-		if _, err := executor.StartStepAgent(ctx, run, "verify"); err != nil {
-			t.Fatalf("StartStepAgent(verify) unexpected error: %v", err)
-		}
-
-		if got := flagValue(runner.calls[3].args, "--thinking"); got != "high" {
-			t.Errorf("implement --thinking = %q, want step override %q", got, "high")
-		}
-		if got := flagValue(runner.calls[7].args, "--thinking"); got != "low" {
-			t.Errorf("verify --thinking = %q, want defaults.thinking fallback %q", got, "low")
 		}
 	})
 
@@ -1137,11 +1079,13 @@ func TestExecutorStepAgentPorts(t *testing.T) {
 		run.Workflow = domain.WorkflowSnapshot{
 			Version: 1,
 			Name:    "quick-fix",
-			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Thinking: "aggressive"}},
+			Steps:   []domain.WorkflowStep{{ID: "implement", Type: domain.StepTypeAgent, Harness: "bad"}},
 		}
 
 		runner := &fakeRunner{}
-		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		badProjects := coordinatorProjects()
+		badProjects.Harnesses["bad"] = domain.HarnessProfile{Type: "pi", Thinking: "aggressive"}
+		executor := herdr.NewExecutor(herdr.NewClient(runner), store, filepath.Join(dir, "artifacts"), badProjects, testCatalog(), "", "sock", "lassie")
 
 		_, err = executor.StartStepAgent(ctx, run, "implement")
 		if err == nil {
@@ -1695,16 +1639,16 @@ func TestExecutorStepScript(t *testing.T) {
 		defer store.Close()
 
 		initial := executorProjects()
-		initial.Defaults.Model = "provider/model-v1"
-		initial.Defaults.Thinking = "low"
+		initial.Harnesses["tuned"] = domain.HarnessProfile{Type: "pi", Model: "provider/model-v1", Thinking: "low"}
+		initial.Defaults.Harness = "tuned"
 		source := app.NewConfigSource(initial)
 
 		// Pin run-1 to the initial config before replacing the active config.
 		source.Snapshot("run-1")
 
 		updated := executorProjects()
-		updated.Defaults.Model = "provider/model-v2"
-		updated.Defaults.Thinking = "high"
+		updated.Harnesses["tuned"] = domain.HarnessProfile{Type: "pi", Model: "provider/model-v2", Thinking: "high"}
+		updated.Defaults.Harness = "tuned"
 		source.Replace(updated)
 
 		run := newExecutorRun(t, store, nil)

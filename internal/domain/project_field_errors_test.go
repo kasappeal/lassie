@@ -8,9 +8,10 @@ import (
 
 func projectFieldTestConfig() Config {
 	return Config{
-		Version:  1,
-		Limits:   Limits{MaxParallelRuns: 1},
-		Defaults: Defaults{Harness: "pi", Executor: "fake", Coordinator: CoordinatorDefaults{Harness: "pi", MaxDeaths: 1}},
+		Version:   1,
+		Limits:    Limits{MaxParallelRuns: 1},
+		Harnesses: map[string]HarnessProfile{"pi": {Type: "pi"}},
+		Defaults:  Defaults{Harness: "pi", Executor: "fake", Coordinator: CoordinatorDefaults{Harness: "pi", MaxDeaths: 1}},
 		Projects: map[string]Project{
 			"lassie": {Name: "lassie", Path: "/lassie"},
 		},

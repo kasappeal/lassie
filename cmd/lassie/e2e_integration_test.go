@@ -212,8 +212,15 @@ func fixtureServicePaths(t *testing.T, root string) runtimePaths {
 	}
 
 	configYAML := fmt.Sprintf(`version: 1
+harnesses:
+  pi:
+    type: pi
 limits:
   max_parallel_runs: 2
+defaults:
+  harness: pi
+  coordinator:
+    harness: pi
 projects:
   demo:
     path: %q
@@ -294,8 +301,15 @@ steps:
 		t.Fatalf("write new workflow: %v", err)
 	}
 	updatedConfigYAML := fmt.Sprintf(`version: 1
+harnesses:
+  pi:
+    type: pi
 limits:
   max_parallel_runs: 3
+defaults:
+  harness: pi
+  coordinator:
+    harness: pi
 projects:
   demo:
     path: %q
@@ -350,7 +364,7 @@ projects:
 	}, 5*time.Second)
 
 	// Write an invalid config, verify reload fails, and verify the previous config stays active.
-	if err := os.WriteFile(paths.configPath, []byte("version: 1\nlimits:\n  max_parallel_runs: 0\nprojects:\n  demo:\n    path: /tmp\n"), 0o600); err != nil {
+	if err := os.WriteFile(paths.configPath, []byte("version: 1\nharnesses:\n  pi:\n    type: pi\nlimits:\n  max_parallel_runs: 0\ndefaults:\n  harness: pi\n  coordinator:\n    harness: pi\nprojects:\n  demo:\n    path: /tmp\n"), 0o600); err != nil {
 		t.Fatalf("write invalid config: %v", err)
 	}
 	if err := runReloadCommand(paths, nil); err == nil {

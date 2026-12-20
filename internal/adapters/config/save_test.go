@@ -30,10 +30,16 @@ func sha256Hex(data []byte) string {
 const storeFixture = `# top comment
 version: 1
 
+harnesses:
+  pi:
+    type: pi
+
 # defaults head
 defaults:
   harness: pi # defaults line
   executor: fake
+  coordinator:
+    harness: pi
 
 # projects head comment
 projects:
@@ -153,7 +159,7 @@ func TestConfigStore_Create_AppendsLast(t *testing.T) {
 }
 
 func TestConfigStore_Create_MissingProjectsKey(t *testing.T) {
-	path := writeStoreConfig(t, "# header\nversion: 1\ndefaults:\n  harness: pi\n  executor: fake\n# trailing comment\n", 0o600)
+	path := writeStoreConfig(t, "# header\nversion: 1\nharnesses:\n  pi:\n    type: pi\ndefaults:\n  harness: pi\n  executor: fake\n  coordinator:\n    harness: pi\n# trailing comment\n", 0o600)
 	store := config.NewConfigStore(path)
 	if _, err := store.Create(app.ProjectCandidate{Name: "first", Path: "/first"}); err != nil {
 		t.Fatalf("Create() error: %v", err)
@@ -176,7 +182,7 @@ func TestConfigStore_Create_MissingProjectsKey(t *testing.T) {
 }
 
 func TestConfigStore_Create_EmptyProjectsFlow(t *testing.T) {
-	path := writeStoreConfig(t, "version: 1\nprojects: {}\n", 0o600)
+	path := writeStoreConfig(t, "version: 1\nharnesses:\n  pi:\n    type: pi\ndefaults:\n  harness: pi\n  coordinator:\n    harness: pi\nprojects: {}\n", 0o600)
 	if _, err := config.NewConfigStore(path).Create(app.ProjectCandidate{Name: "first", Path: "/first"}); err != nil {
 		t.Fatalf("Create() error: %v", err)
 	}
@@ -293,7 +299,7 @@ func TestConfigStore_Delete_RemovesOnlyEntry(t *testing.T) {
 }
 
 func TestConfigStore_DeleteLastProject_Rejected(t *testing.T) {
-	path := writeStoreConfig(t, "version: 1\nprojects:\n  only:\n    path: /only\n", 0o600)
+	path := writeStoreConfig(t, "version: 1\nharnesses:\n  pi:\n    type: pi\ndefaults:\n  harness: pi\n  coordinator:\n    harness: pi\nprojects:\n  only:\n    path: /only\n", 0o600)
 	before, _ := os.ReadFile(path)
 	store := config.NewConfigStore(path)
 	entry, _ := store.Get("only")

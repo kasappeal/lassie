@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/kasappeal/lassie/internal/domain"
@@ -18,9 +17,7 @@ description: Plan, approve, implement, and test a change.
 steps:
   - id: plan
     type: agent
-    harness: pi
-    harness_params: ["--allowedTools", "Bash(go test:*)"]
-    model: opencode-go/kimi-k3.1-pro
+    harness: pi-deepseek
     prompt: |
       Plan this task for {{ project.name }}:
       {{ task.input }}
@@ -51,14 +48,8 @@ steps:
 		t.Fatalf("len(Steps) = %d, want 4", len(workflow.Steps))
 	}
 	plan := workflow.Steps[0]
-	if plan.Type != domain.StepTypeAgent || plan.Harness != "pi" {
-		t.Errorf("plan step = %+v, want pi agent step", plan)
-	}
-	if want := []string{"--allowedTools", "Bash(go test:*)"}; !slices.Equal(plan.HarnessParams, want) {
-		t.Errorf("HarnessParams = %q, want %q", plan.HarnessParams, want)
-	}
-	if plan.Model != "opencode-go/kimi-k3.1-pro" {
-		t.Errorf("Model = %q, want configured model", plan.Model)
+	if plan.Type != domain.StepTypeAgent || plan.Harness != "pi-deepseek" {
+		t.Errorf("plan step = %+v, want agent step on the pi-deepseek profile", plan)
 	}
 	if workflow.Steps[1].Type != domain.StepTypeApproval {
 		t.Errorf("approval type = %q, want approval", workflow.Steps[1].Type)
@@ -82,8 +73,6 @@ steps:
   - id: review
     type: agent
     harness: claude
-    model: claude-sonnet-5-5
-    thinking: max
     prompt: Review {{ task.input }}
   - id: fix
     type: agent
@@ -93,8 +82,8 @@ steps:
 	if err != nil {
 		t.Fatalf("Load() unexpected error: %v", err)
 	}
-	if got := workflow.Steps[0]; got.Harness != "claude" || got.Thinking != "max" {
-		t.Errorf("review step = %+v, want a claude step with thinking max", got)
+	if got := workflow.Steps[0]; got.Harness != "claude" {
+		t.Errorf("review step = %+v, want a step on the claude profile", got)
 	}
 }
 
@@ -151,9 +140,6 @@ func TestLoadRejectsInvalidWorkflow(t *testing.T) {
 		{name: "missing step id", content: "version: 1\nname: test\nsteps:\n  - type: agent\n    prompt: Build\n"},
 		{name: "duplicate step id", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: Build\n  - id: build\n    type: agent\n    prompt: Again\n"},
 		{name: "unsupported type", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: unknown\n"},
-		{name: "claude step with a pi-only thinking level", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    harness: claude\n    thinking: off\n    prompt: Build\n"},
-		{name: "step without harness with an unknown thinking level", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    thinking: aggressive\n    prompt: Build\n"},
-		{name: "unsupported harness", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    harness: other\n    prompt: Build\n"},
 		{name: "missing agent prompt", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n"},
 		{name: "both prompt fields", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt: Build\n    prompt_file: build.md\n"},
 		{name: "absolute prompt file", content: "version: 1\nname: test\nsteps:\n  - id: build\n    type: agent\n    prompt_file: /tmp/build.md\n"},

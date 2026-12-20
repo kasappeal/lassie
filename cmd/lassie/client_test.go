@@ -938,7 +938,7 @@ func TestEmbeddedUIServer(t *testing.T) {
 		if err := os.MkdirAll(projectDir, 0o755); err != nil {
 			t.Fatalf("create project dir: %v", err)
 		}
-		configYAML := fmt.Sprintf("version: 1\nprojects:\n  lassie:\n    path: %q\n", projectDir)
+		configYAML := fmt.Sprintf("version: 1\nharnesses:\n  pi:\n    type: pi\ndefaults:\n  harness: pi\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: %q\n", projectDir)
 		if err := os.WriteFile(paths.configPath, []byte(configYAML), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
@@ -1035,7 +1035,7 @@ func TestEmbeddedUIServer(t *testing.T) {
 		if err := os.MkdirAll(projectDir, 0o755); err != nil {
 			t.Fatalf("create project dir: %v", err)
 		}
-		configYAML := fmt.Sprintf("version: 1\nprojects:\n  lassie:\n    path: %q\n", projectDir)
+		configYAML := fmt.Sprintf("version: 1\nharnesses:\n  pi:\n    type: pi\ndefaults:\n  harness: pi\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: %q\n", projectDir)
 		if err := os.WriteFile(paths.configPath, []byte(configYAML), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}

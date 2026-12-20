@@ -79,6 +79,11 @@ func (e *WorkflowEditor) Delete(ctx context.Context, name string) error {
 }
 
 func (e *WorkflowEditor) precheck(candidate WorkflowCandidate) error {
+	if e.config != nil {
+		if err := e.config.Current().CheckWorkflowHarnesses(candidate.Steps); err != nil {
+			return &ValidationError{Fields: []domain.FieldError{{Field: "steps", Message: err.Error()}}}
+		}
+	}
 	allowing := e.allowingProjects(candidate.Name)
 	if len(allowing) > 0 && strings.TrimSpace(candidate.Description) == "" {
 		return &ValidationError{Fields: []domain.FieldError{{

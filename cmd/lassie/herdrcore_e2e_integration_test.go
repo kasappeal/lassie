@@ -255,9 +255,15 @@ func herdrcoreServicePaths(t *testing.T, root string) runtimePaths {
 	}
 
 	configYAML := fmt.Sprintf(`version: 1
+harnesses:
+  pi:
+    type: pi
 limits:
   max_parallel_runs: 2
 defaults:
+  harness: pi
+  coordinator:
+    harness: pi
   executor: herdr-core
 projects:
   demo:

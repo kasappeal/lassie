@@ -92,6 +92,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 	mux.HandleFunc("POST /v1/projects", server.handleCreateProject)
 	mux.HandleFunc("PUT /v1/projects/{name}", server.handleUpdateProject)
 	mux.HandleFunc("DELETE /v1/projects/{name}", server.handleDeleteProject)
+	mux.HandleFunc("GET /v1/harnesses", server.handleHarnesses)
 	mux.HandleFunc("GET /v1/workflows", server.handleWorkflows)
 	mux.HandleFunc("GET /v1/workflows/{name}", server.handleGetWorkflow)
 	mux.HandleFunc("POST /v1/workflows", server.handleCreateWorkflow)
@@ -166,6 +167,28 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type harnessProfileResponse struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Model    string `json:"model,omitempty"`
+	Thinking string `json:"thinking,omitempty"`
+}
+
+type harnessesResponse struct {
+	Default   string                   `json:"default"`
+	Harnesses []harnessProfileResponse `json:"harnesses"`
+}
+
+func (s *Server) handleHarnesses(w http.ResponseWriter, r *http.Request) {
+	cfg := s.currentConfig()
+	profiles := []harnessProfileResponse{}
+	for _, name := range cfg.EnabledProfileNames() {
+		profile := cfg.Harnesses[name]
+		profiles = append(profiles, harnessProfileResponse{Name: name, Type: profile.Type, Model: profile.Model, Thinking: profile.Thinking})
+	}
+	writeJSON(w, http.StatusOK, harnessesResponse{Default: cfg.Defaults.Harness, Harnesses: profiles})
 }
 
 type reloadResponse struct {
@@ -558,20 +581,16 @@ type workflowDetailResponse struct {
 }
 
 type workflowStepResponse struct {
-	ID      string `json:"id"`
-	Type    string `json:"type"`
-	Harness string `json:"harness,omitempty"`
-	// HarnessParams has no omitempty: null (inherit) and [] (clear) differ.
-	HarnessParams []string               `json:"harness_params"`
-	Model         string                 `json:"model,omitempty"`
-	Thinking      string                 `json:"thinking,omitempty"`
-	Prompt        string                 `json:"prompt,omitempty"`
-	PromptFile    string                 `json:"prompt_file,omitempty"`
-	Title         string                 `json:"title,omitempty"`
-	Message       string                 `json:"message,omitempty"`
-	Run           string                 `json:"run,omitempty"`
-	MaxAttempts   *int                   `json:"max_attempts,omitempty"`
-	Steps         []workflowStepResponse `json:"steps,omitempty"`
+	ID          string                 `json:"id"`
+	Type        string                 `json:"type"`
+	Harness     string                 `json:"harness,omitempty"`
+	Prompt      string                 `json:"prompt,omitempty"`
+	PromptFile  string                 `json:"prompt_file,omitempty"`
+	Title       string                 `json:"title,omitempty"`
+	Message     string                 `json:"message,omitempty"`
+	Run         string                 `json:"run,omitempty"`
+	MaxAttempts *int                   `json:"max_attempts,omitempty"`
+	Steps       []workflowStepResponse `json:"steps,omitempty"`
 }
 
 type workflowFieldError struct {
@@ -625,19 +644,16 @@ func (s *Server) handleGetWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 type workflowStepRequest struct {
-	ID            string                `json:"id"`
-	Type          string                `json:"type"`
-	Harness       string                `json:"harness"`
-	HarnessParams []string              `json:"harness_params"`
-	Model         string                `json:"model"`
-	Thinking      string                `json:"thinking"`
-	Prompt        string                `json:"prompt"`
-	PromptFile    string                `json:"prompt_file"`
-	Title         string                `json:"title"`
-	Message       string                `json:"message"`
-	Run           string                `json:"run"`
-	MaxAttempts   *int                  `json:"max_attempts"`
-	Steps         []workflowStepRequest `json:"steps"`
+	ID          string                `json:"id"`
+	Type        string                `json:"type"`
+	Harness     string                `json:"harness"`
+	Prompt      string                `json:"prompt"`
+	PromptFile  string                `json:"prompt_file"`
+	Title       string                `json:"title"`
+	Message     string                `json:"message"`
+	Run         string                `json:"run"`
+	MaxAttempts *int                  `json:"max_attempts"`
+	Steps       []workflowStepRequest `json:"steps"`
 }
 
 type createWorkflowRequest struct {
@@ -744,18 +760,15 @@ func workflowStepsFromRequest(raw []workflowStepRequest, prefix string) ([]domai
 	for index, rawStep := range raw {
 		base := fmt.Sprintf("%s[%d]", prefix, index)
 		step := domain.WorkflowStep{
-			ID:            rawStep.ID,
-			Type:          domain.StepType(rawStep.Type),
-			Harness:       rawStep.Harness,
-			HarnessParams: rawStep.HarnessParams,
-			Model:         rawStep.Model,
-			Thinking:      rawStep.Thinking,
-			Prompt:        rawStep.Prompt,
-			PromptFile:    rawStep.PromptFile,
-			Title:         rawStep.Title,
-			Message:       rawStep.Message,
-			Run:           rawStep.Run,
-			MaxAttempts:   domain.DefaultMaxStepAttempts,
+			ID:          rawStep.ID,
+			Type:        domain.StepType(rawStep.Type),
+			Harness:     rawStep.Harness,
+			Prompt:      rawStep.Prompt,
+			PromptFile:  rawStep.PromptFile,
+			Title:       rawStep.Title,
+			Message:     rawStep.Message,
+			Run:         rawStep.Run,
+			MaxAttempts: domain.DefaultMaxStepAttempts,
 		}
 		if step.Type == domain.StepTypeParallel {
 			if rawStep.MaxAttempts != nil {
@@ -804,17 +817,14 @@ func workflowStepsResponse(steps []domain.WorkflowStep) []workflowStepResponse {
 	responses := make([]workflowStepResponse, 0, len(steps))
 	for _, step := range steps {
 		response := workflowStepResponse{
-			ID:            step.ID,
-			Type:          string(step.Type),
-			Harness:       step.Harness,
-			HarnessParams: step.HarnessParams,
-			Model:         step.Model,
-			Thinking:      step.Thinking,
-			Prompt:        step.Prompt,
-			PromptFile:    step.PromptFile,
-			Title:         step.Title,
-			Message:       step.Message,
-			Run:           step.Run,
+			ID:         step.ID,
+			Type:       string(step.Type),
+			Harness:    step.Harness,
+			Prompt:     step.Prompt,
+			PromptFile: step.PromptFile,
+			Title:      step.Title,
+			Message:    step.Message,
+			Run:        step.Run,
 		}
 		if step.Type != domain.StepTypeParallel && step.MaxAttempts > domain.DefaultMaxStepAttempts {
 			attempts := step.MaxAttempts

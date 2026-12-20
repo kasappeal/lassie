@@ -9,7 +9,7 @@ What happens, in order, from the moment you submit a task until the run is settl
 - **The coordinator** is a coding agent that acts as the run's manager. Lassie starts one per run. It picks the workflow, briefs the workers, checks their work, and reports each step.
 - **Workers** are coding agents that do the work of one step each. They do not report to Lassie; the coordinator does.
 - **The executor** is how Lassie starts and watches agents. Today it drives agents inside [Herdr](https://herdr.dev); see [Executors](#executors).
-- **The harness** is the coding agent that runs as coordinator and workers. It is [pi](https://github.com/badlogic/pi-mono) by default, or [Claude Code](https://docs.claude.com/en/docs/claude-code); see [Harnesses](#harnesses).
+- **The harness** is the coding agent that runs as coordinator and workers. It is [pi](https://github.com/badlogic/pi-mono) or [Claude Code](https://docs.claude.com/en/docs/claude-code); see [Harnesses](#harnesses).
 
 Lassie does the deterministic part: states, limits, retries, records. The coordinator does the judgment part: which plan fits, how to brief, whether the work is really done.
 
@@ -60,7 +60,7 @@ For each step, in order, the coordinator runs:
 
 | Command | What Lassie does |
 | --- | --- |
-| `start-step --prompt "<briefing>"` | Starts a fresh worker in the run's worktree, with that step's model and thinking level, and delivers the coordinator's briefing to it. |
+| `start-step --prompt "<briefing>"` | Starts a fresh worker in the run's worktree, with that step's harness profile, and delivers the coordinator's briefing to it. |
 | `wait-step` | Blocks until the worker finishes its turn, then prints its state and the end of its screen (its final answer; screen text, so a long answer may be cut). |
 | *(the coordinator inspects the work: reads the diff, runs the checks)* | Nothing. This is the coordinator's judgment. |
 | `report-step --status succeeded\|failed --summary "..."` | Writes the step's result, then advances the run. |
@@ -168,52 +168,63 @@ The Herdr agent state drives the rest. A worker that is `done` or `idle` has fin
 
 ## Harnesses
 
-The harness is the coding agent itself: the program that runs as the coordinator and as every worker. Each harness has a launch adapter that turns Lassie's settings (model and thinking level) into that agent's own command-line flags. The executor passes those flags through when it starts a session.
+The harness is the coding agent itself: the program that runs as the coordinator and as every worker. A **harness profile** names one way to launch it. Profiles are declared under `harnesses:` in `config.yaml`, and every `harness:` field (the defaults, `coordinators`, and workflow steps) holds a profile name. Each profile has a `type` (`pi` or `claude`), and optionally a `model`, a `thinking` level, and extra `args`. The type picks a launch adapter that turns the profile's `model` and `thinking` into that agent's own command-line flags. The executor passes those flags through when it starts a session.
 
-Where the settings come from:
+```yaml
+harnesses:
+  pi-deepseek:
+    type: pi
+    model: opencode-go/deepseek
+    thinking: medium
+  claude-sonnet:
+    type: claude
+    model: sonnet
+    thinking: low
+    args: ["--dangerously-skip-permissions"]
 
-- **Workers**: the step's `model` and `thinking`, falling back to `defaults.model` and `defaults.thinking`.
-- **Coordinator**: the project's entry in `coordinators:`, falling back to `defaults.coordinator`, then `defaults.model` and `defaults.thinking`.
+defaults:
+  harness: pi-deepseek          # workers
+  coordinator:
+    harness: claude-sonnet      # coordinators
+```
 
-The harness is set with `defaults.harness` (workers), `defaults.coordinator.harness` and `coordinators.<id>.harness` (coordinators), and a step's `harness` field. A step without `harness` runs on `defaults.harness`. See [configuration](configuration.md).
+Which profile runs where:
 
-`model` and `thinking` fall back to the defaults whatever the harness is. A step that switches to another harness should set its own `model` (and `thinking`, if the default level is one its harness does not accept), or it gets the default ones, which may not make sense to that harness.
+- **Workers**: the step's `harness`, falling back to `defaults.harness`.
+- **Coordinator**: the project's entry in `coordinators:` (its `harness`, falling back to `defaults.coordinator.harness`), or `defaults.coordinator.harness` for the built-in persona.
 
-Lassie checks the thinking level twice: when the configuration loads, and again in the adapter when the session starts, so a level a harness does not accept never reaches it. A step without `harness` is only checked against the harness it runs on when its session starts, because its harness comes from `config.yaml`.
+There are no built-in profiles, and the model, thinking level, and args are set only in the profile, never on a step or coordinator. A step that wants a different model names a different profile. An unknown profile name is rejected when the configuration loads (or when a workflow is loaded, reloaded, or saved), and the thinking level is checked against the profile's type, and again in the adapter when the session starts, so a level a harness does not accept never reaches it.
 
-`harness_params` adds extra arguments to the harness's launch command, after Lassie's own flags, for anything Lassie does not manage itself (for example a permission mode). Lassie does not check them. Params belong to the harness declared next to them:
-
-- **Workers**: the step's `harness_params`. A step that sets neither `harness` nor `harness_params` uses `defaults.harness_params`. A step that sets `harness` gets only its own params, or none.
-- **Coordinator**: the project's entry in `coordinators:`, with the same rule against `defaults.coordinator.harness_params`. `defaults.harness_params` never reaches the coordinator.
+A profile's `args` add extra arguments to the harness's launch command, after Lassie's own flags, for anything Lassie does not manage itself (for example a permission mode). Lassie does not check them.
 
 ### pi
 
-[pi](https://github.com/badlogic/pi-mono) is a terminal coding agent, and the default harness (`harness: pi`, also used when empty).
+[pi](https://github.com/badlogic/pi-mono) is a terminal coding agent, and a harness type (`type: pi`).
 
 | Setting | pi flag | Values |
 | --- | --- | --- |
 | `model` | `--model` | a pi model pattern, such as `provider/id`; omitted when empty, so pi uses its own default |
 | `thinking` | `--thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; omitted when empty |
 
-So a step with `model: opencode-go/kimi-k3.1-pro` and `thinking: high` starts, under Herdr, as:
+So a step on a profile with `model: opencode-go/kimi-k3.1-pro` and `thinking: high` starts, under Herdr, as:
 
 ```text
 herdr agent start <name> --kind pi --pane <pane> -- \
   --model opencode-go/kimi-k3.1-pro --thinking high
 ```
 
-With `harness_params: ["--foo"]` on that step, the launch ends with `--thinking high --foo`.
+With `args: ["--foo"]` on that profile, the launch ends with `--thinking high --foo`.
 
 ### Claude
 
-[Claude Code](https://docs.claude.com/en/docs/claude-code) is Anthropic's terminal coding agent (`harness: claude`). It runs under the `herdr` and `orca` executors; `herdr-core` and `herdr-app` run pi alone.
+[Claude Code](https://docs.claude.com/en/docs/claude-code) is Anthropic's terminal coding agent (`type: claude`). It runs under the `herdr` and `orca` executors; `herdr-core` and `herdr-app` run pi alone.
 
 | Setting | claude flag | Values |
 | --- | --- | --- |
 | `model` | `--model` | a Claude model alias, such as `sonnet` or `opus`, or a full model name; omitted when empty, so Claude uses its own default |
 | `thinking` | `--effort` | `low`, `medium`, `high`, `xhigh`, `max`; omitted when empty. Claude has no `off` or `minimal` |
 
-So a step with `harness: claude`, `model: opus` and `thinking: high` starts, under Herdr, as:
+So a step on a `type: claude` profile with `model: opus` and `thinking: high` starts, under Herdr, as:
 
 ```text
 herdr agent start <name> --kind claude --pane <pane> -- \
@@ -233,15 +244,18 @@ Unlike pi, Claude asks for permission before it runs commands or edits files, un
 - A blocked coordinator moves the run to `waiting_for_user`. Answer the prompt in its tab, then continue the run with `lassie answer <run-id> <reply>`.
 - A blocked worker is reported to the coordinator, which cannot answer it and asks you.
 
-To let Claude work unattended like pi, pass a permission flag through `harness_params`, for example:
+To let Claude work unattended like pi, pass a permission flag through the profile's `args`, for example:
 
 ```yaml
+harnesses:
+  claude-unattended:
+    type: claude
+    args: ["--dangerously-skip-permissions"]
+
 defaults:
-  harness: claude
-  harness_params: ["--dangerously-skip-permissions"]
+  harness: claude-unattended
   coordinator:
-    harness: claude
-    harness_params: ["--dangerously-skip-permissions"]
+    harness: claude-unattended
 ```
 
 A narrower choice is `["--permission-mode", "auto"]`, or an allowlist such as `["--allowedTools", "Bash(lassie coordinator:*)"]` so the coordinator can at least run its own `lassie coordinator ...` commands without asking. Skipping permissions is safest inside a sandbox, through [`step_script`](configuration.md#step-script-step_script).
