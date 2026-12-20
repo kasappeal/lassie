@@ -362,9 +362,11 @@ func (d *Doctor) executorChecks(executor, goos string) []DoctorCheck {
 // executorBinaries maps a defaults.executor value and GOOS to the binaries
 // that must be found on PATH. Each inner slice is one requirement; any
 // alternative satisfies it. It deliberately mirrors the binary names
-// hard-coded in the herdr, herdrcore, herdrapp, and orca adapters (their
-// client.go and runner.go files); TestExecutorBinaries pins the copy so it
-// cannot drift.
+// hard-coded in internal/adapters/executor/herdr/client.go,
+// internal/adapters/executor/herdrcore/client.go,
+// internal/adapters/executor/herdrapp/runner.go, and
+// internal/adapters/executor/orca/client.go; TestExecutorBinaries pins the
+// copy so it cannot drift.
 func executorBinaries(executor, goos string) [][]string {
 	switch executor {
 	case domain.ExecutorHerdr:
