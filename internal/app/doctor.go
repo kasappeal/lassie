@@ -76,8 +76,16 @@ func (d *Doctor) Run(ctx context.Context) DoctorReport {
 		Detail: d.ConfigPath,
 	}}
 
-	_, gitErr := d.Env.LookPath("git")
+	gitPath, gitErr := d.Env.LookPath("git")
 	gitOK := gitErr == nil
+
+	needGit := false
+	for _, project := range cfg.Projects {
+		if project.WorktreeMode() != domain.WorktreeNever {
+			needGit = true
+			break
+		}
+	}
 
 	checks = append(checks, d.coordinatorChecks(cfg)...)
 
@@ -85,6 +93,10 @@ func (d *Doctor) Run(ctx context.Context) DoctorReport {
 	checks = append(checks, workflowChecks...)
 	checks = append(checks, allowlistChecks(cfg, listed, resolved, dirOK)...)
 	checks = append(checks, d.projectChecks(ctx, cfg, gitOK)...)
+	checks = append(checks, d.scriptChecks(cfg)...)
+	checks = append(checks, d.executorChecks(cfg.Defaults.Executor, d.Env.GOOS())...)
+	checks = append(checks, gitCheck(needGit, gitPath, gitErr)...)
+	checks = append(checks, d.harnessChecks(cfg, resolved)...)
 
 	report := DoctorReport{
 		OK:     true,
@@ -271,4 +283,207 @@ func sortedProjectNames(cfg domain.Config) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+func (d *Doctor) scriptChecks(cfg domain.Config) []DoctorCheck {
+	fields := []struct {
+		name    string
+		defPath string
+		project func(domain.Project) string
+	}{
+		{"setup_script", cfg.Defaults.SetupScript, func(p domain.Project) string { return p.SetupScript }},
+		{"step_script", cfg.Defaults.StepScript, func(p domain.Project) string { return p.StepScript }},
+		{"teardown_script", cfg.Defaults.TeardownScript, func(p domain.Project) string { return p.TeardownScript }},
+	}
+
+	checks := []DoctorCheck{}
+	for _, field := range fields {
+		if field.defPath == "" {
+			continue
+		}
+		checks = append(checks, d.checkScript("script:defaults."+field.name, field.defPath))
+	}
+	for _, projectName := range sortedProjectNames(cfg) {
+		project := cfg.Projects[projectName]
+		for _, field := range fields {
+			path := field.project(project)
+			if path == "" || path == field.defPath {
+				continue
+			}
+			checks = append(checks, d.checkScript("script:projects."+projectName+"."+field.name, path))
+		}
+	}
+	return checks
+}
+
+func (d *Doctor) checkScript(name, path string) DoctorCheck {
+	check := DoctorCheck{Name: name, OK: true, Detail: path}
+	info, err := d.Env.Stat(path)
+	switch {
+	case err != nil:
+		check.OK = false
+		if errors.Is(err, os.ErrNotExist) {
+			check.Detail = fmt.Sprintf("%s: does not exist", path)
+		} else {
+			check.Detail = err.Error()
+		}
+	case info.IsDir():
+		check.OK = false
+		check.Detail = fmt.Sprintf("%s: is a directory", path)
+	case !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0:
+		check.OK = false
+		check.Detail = fmt.Sprintf("%s: not executable", path)
+	}
+	return check
+}
+
+func (d *Doctor) executorChecks(executor, goos string) []DoctorCheck {
+	requirements := executorBinaries(executor, goos)
+	checks := make([]DoctorCheck, 0, len(requirements))
+	for _, alternatives := range requirements {
+		label := strings.Join(alternatives, "|")
+		check := DoctorCheck{
+			Name:   "executor:" + label,
+			OK:     false,
+			Detail: label + " not found on PATH",
+		}
+		for _, binary := range alternatives {
+			if path, err := d.Env.LookPath(binary); err == nil {
+				check.OK = true
+				check.Detail = path
+				break
+			}
+		}
+		checks = append(checks, check)
+	}
+	return checks
+}
+
+// executorBinaries maps a defaults.executor value and GOOS to the binaries
+// that must be found on PATH. Each inner slice is one requirement; any
+// alternative satisfies it. It deliberately mirrors the binary names
+// hard-coded in the herdr, herdrcore, herdrapp, and orca adapters (their
+// client.go and runner.go files); TestExecutorBinaries pins the copy so it
+// cannot drift.
+func executorBinaries(executor, goos string) [][]string {
+	switch executor {
+	case domain.ExecutorHerdr:
+		return [][]string{{"herdr"}}
+	case domain.ExecutorHerdrcore:
+		return [][]string{{"hc"}}
+	case domain.ExecutorHerdrapp:
+		return [][]string{{"hc"}, {"herdr-app"}}
+	case domain.ExecutorOrca:
+		if goos == "linux" {
+			return [][]string{{"orca-ide"}}
+		}
+		return [][]string{{"orca", "orca-ide"}}
+	}
+	return nil
+}
+
+func gitCheck(needGit bool, gitPath string, gitErr error) []DoctorCheck {
+	if !needGit {
+		return nil
+	}
+	check := DoctorCheck{Name: "git", OK: true, Detail: gitPath}
+	if gitErr != nil {
+		check.OK = false
+		check.Detail = "git not found on PATH"
+	}
+	return []DoctorCheck{check}
+}
+
+func (d *Doctor) harnessChecks(cfg domain.Config, resolved map[string]domain.WorkflowSnapshot) []DoctorCheck {
+	refs := map[string][]string{}
+	add := func(profile, use string) {
+		if profile == "" {
+			return
+		}
+		refs[profile] = append(refs[profile], use)
+	}
+	add(cfg.Defaults.Harness, "defaults.harness")
+	add(cfg.Defaults.Coordinator.Harness, "defaults.coordinator.harness")
+	if cfg.Defaults.Chat.Harness != "" {
+		add(cfg.Defaults.Chat.Harness, "defaults.chat.harness")
+	}
+
+	coordinatorIDs := make([]string, 0, len(cfg.Coordinators))
+	for id := range cfg.Coordinators {
+		coordinatorIDs = append(coordinatorIDs, id)
+	}
+	sort.Strings(coordinatorIDs)
+	for _, id := range coordinatorIDs {
+		add(cfg.Coordinators[id].Harness, "coordinators."+id+".harness")
+	}
+
+	workflowNames := make([]string, 0, len(resolved))
+	for name := range resolved {
+		workflowNames = append(workflowNames, name)
+	}
+	sort.Strings(workflowNames)
+	for _, name := range workflowNames {
+		collectWorkflowHarnessRefs(resolved[name].Steps, name, cfg.Defaults.Harness, add)
+	}
+
+	byType := map[string]map[string][]string{}
+	for profileName, uses := range refs {
+		profile, err := cfg.Profile(profileName)
+		if err != nil {
+			continue
+		}
+		if byType[profile.Type] == nil {
+			byType[profile.Type] = map[string][]string{}
+		}
+		byType[profile.Type][profileName] = uses
+	}
+
+	types := make([]string, 0, len(byType))
+	for harnessType := range byType {
+		types = append(types, harnessType)
+	}
+	sort.Strings(types)
+
+	checks := make([]DoctorCheck, 0, len(types))
+	for _, harnessType := range types {
+		profileNames := make([]string, 0, len(byType[harnessType]))
+		for profileName := range byType[harnessType] {
+			profileNames = append(profileNames, profileName)
+		}
+		sort.Strings(profileNames)
+
+		usedBy := make([]string, 0, len(profileNames))
+		for _, profileName := range profileNames {
+			uses := append([]string(nil), byType[harnessType][profileName]...)
+			sort.Strings(uses)
+			usedBy = append(usedBy, fmt.Sprintf("profile %q (%s)", profileName, strings.Join(uses, ", ")))
+		}
+		usage := "used by " + strings.Join(usedBy, ", ")
+
+		check := DoctorCheck{Name: "harness:" + harnessType}
+		if path, err := d.Env.LookPath(harnessType); err == nil {
+			check.OK = true
+			check.Detail = path + "; " + usage
+		} else {
+			check.OK = false
+			check.Detail = fmt.Sprintf("%s not found on PATH; %s", harnessType, usage)
+		}
+		checks = append(checks, check)
+	}
+	return checks
+}
+
+func collectWorkflowHarnessRefs(steps []domain.WorkflowStep, workflowName, defaultHarness string, add func(profile, use string)) {
+	for _, step := range steps {
+		if step.Type == domain.StepTypeAgent {
+			profile := step.Harness
+			if profile == "" {
+				profile = defaultHarness
+			}
+			add(profile, fmt.Sprintf("workflow:%s step %q", workflowName, step.ID))
+		}
+		if len(step.Steps) > 0 {
+			collectWorkflowHarnessRefs(step.Steps, workflowName, defaultHarness, add)
+		}
+	}
 }
