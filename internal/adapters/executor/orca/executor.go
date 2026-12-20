@@ -92,6 +92,12 @@ func (e Executor) stepDefinition(run domain.TaskRun, stepID string) domain.Workf
 	return domain.WorkflowStep{ID: stepID}
 }
 
+// AttachCommand reports that Orca sessions cannot be attached: Orca has no
+// attachable session.
+func (e Executor) AttachCommand(string) ([]string, error) {
+	return nil, app.ErrAttachUnsupported
+}
+
 // profileLaunch turns a harness profile into the harness type and the launch
 // arguments: the adapter's flags for model and thinking, then the profile's
 // own args.

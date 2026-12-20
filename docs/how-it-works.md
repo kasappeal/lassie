@@ -164,6 +164,7 @@ The Herdr agent state drives the rest. A worker that is `done` or `idle` has fin
 
 - `lassie attach <run>` attaches your terminal to the coordinator's session.
 - `lassie attach <run> --takeover` moves the session out of Herdr's window into your terminal. Herdr still tracks it, so supervision keeps working, and the run keeps going when you detach.
+- In the Web UI, the run detail has an `Attach` button for the coordinator and one on each step with a live session. It opens the session as a terminal in the browser (under `herdr`, `herdr-core`, and `herdr-app`). Closing it only detaches; the agent keeps running. What you type goes straight to the agent and is not recorded in the run's history. Under `herdr` only one client can be attached to a session at a time.
 - You can also open the run's 🐶 workspace in Herdr and read or type in any tab.
 
 ## Harnesses
