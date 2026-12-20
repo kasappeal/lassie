@@ -2,25 +2,14 @@ package httpapi_test
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
-
-	"github.com/kasappeal/lassie/internal/adapters/httpapi"
-	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func uiBody(t *testing.T) string {
 	t.Helper()
-	server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{}, nil, nil)
-	recorder := httptest.NewRecorder()
-	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("GET / status = %d, want 200", recorder.Code)
-	}
-	return recorder.Body.String()
+	return uiSource(t)
 }
 
 func TestUIWorkflowPagesMarkup(t *testing.T) {

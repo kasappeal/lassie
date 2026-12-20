@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Lassie</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<script>
+(() => {
+  try {
+    const saved = localStorage.getItem("lassie.theme");
+    const theme = saved === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", theme);
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.setAttribute("content", theme);
+  } catch (_) {}
+})();
+</script>
+<link rel="stylesheet" href="/ui/styles.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="#/">
+    <img src="/favicon.svg" alt="" aria-hidden="true">
+    <span>Lassie</span>
+  </a>
+
+  <button type="button" id="waiting-badge" class="notif-badge" title="Filter runs waiting for your input">
+    <span class="notif-dot"></span>
+    <span id="waiting-badge-text">0 waiting</span>
+  </button>
+
+  <div class="spacer"></div>
+
+  <div class="tools">
+    <span id="sync-indicator" class="sync-status" title="Live updates from the event stream">
+      <span class="sync-dot"></span>
+      <span id="sync-text">Live</span>
+    </span>
+
+    <select id="project-filter" aria-label="Filter by project">
+      <option value="">All projects</option>
+    </select>
+
+    <div class="search" id="board-search">
+      <span class="sicon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+        </svg>
+      </span>
+      <input type="search" id="search-input" placeholder="Filter ID, workflow, task…" autocomplete="off">
+      <kbd>/</kbd>
+    </div>
+
+    <div class="settings-menu" id="settings-menu">
+      <button type="button" id="settings-btn" class="settings-btn" aria-haspopup="true" aria-expanded="false" aria-controls="settings-dropdown" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+      <div id="settings-dropdown" class="settings-dropdown" role="menu" aria-label="Settings" hidden>
+        <button type="button" id="desktop-notif-btn" class="settings-item" role="menuitem" title="Toggle desktop notifications for waiting runs" hidden>
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
+              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+            </svg>
+            <span>Alerts</span>
+          </span>
+          <span id="desktop-notif-text" class="settings-item-value">Enable Alerts</span>
+        </button>
+        <button type="button" id="swim-lanes-btn" class="settings-item" role="menuitem" aria-pressed="false" title="Group board cards into per-project lanes">
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="6" rx="1"/>
+              <rect x="3" y="14" width="18" height="6" rx="1"/>
+            </svg>
+            <span>Swim lanes</span>
+          </span>
+          <span id="swim-lanes-text" class="settings-item-value">Off</span>
+        </button>
+        <button type="button" id="projects-btn" class="settings-item" role="menuitem" aria-label="Projects" title="Projects">
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+            </svg>
+            <span>Projects</span>
+          </span>
+          <span id="projects-menu-text" class="settings-item-value">Open</span>
+        </button>
+        <button type="button" id="workflows-btn" class="settings-item" role="menuitem" aria-label="Workflows" title="Workflows">
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="6" rx="1"/>
+              <rect x="14" y="3" width="7" height="6" rx="1"/>
+              <rect x="8.5" y="15" width="7" height="6" rx="1"/>
+              <path d="M6.5 9v3h11V9M12 12v3"/>
+            </svg>
+            <span>Workflows</span>
+          </span>
+          <span id="workflows-menu-text" class="settings-item-value">Open</span>
+        </button>
+        <button type="button" id="theme-toggle-btn" class="settings-item" role="menuitem" aria-label="Switch to light theme" title="Switch to light theme">
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>
+            </svg>
+            <span>Theme</span>
+          </span>
+          <span id="theme-toggle-text" class="settings-item-value">Dark</span>
+        </button>
+        <button type="button" id="keybindings-btn" class="settings-item" role="menuitem" aria-label="Keybindings" title="Keybindings">
+          <span class="settings-item-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="2"/>
+              <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>
+            </svg>
+            <span>Keybindings</span>
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <button type="button" id="new-run-btn" class="primary" aria-label="New Run" title="New Run">+</button>
+  </div>
+</header>
+
+<main>
+  <div class="workspace">
+    <div id="board-view"></div>
+    <div id="workflows-view" class="workflows-view" hidden>
+      <div class="page-head">
+        <div class="page-title-block">
+          <div class="page-kicker" id="workflows-page-kicker">Catalog</div>
+          <h1 class="page-title" id="workflows-page-title">Workflows</h1>
+        </div>
+        <div class="page-head-actions">
+          <div class="search page-search">
+            <span class="sicon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+            </span>
+            <input type="search" id="workflow-search-input" placeholder="Filter workflows…" autocomplete="off">
+          </div>
+          <button type="button" id="new-workflow-btn" class="primary">New Workflow</button>
+        </div>
+      </div>
+      <div id="workflows-content" class="workflows-content"></div>
+    </div>
+    <div id="projects-view" class="projects-view" hidden>
+      <div class="page-head">
+        <div class="page-title-block">
+          <div class="page-kicker" id="projects-page-kicker">Configuration</div>
+          <h1 class="page-title" id="projects-page-title">Projects</h1>
+        </div>
+        <div class="page-head-actions">
+          <div class="search page-search">
+            <span class="sicon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+            </span>
+            <input type="search" id="project-search-input" placeholder="Filter projects…" autocomplete="off">
+          </div>
+          <button type="button" id="new-project-btn" class="primary">New Project</button>
+        </div>
+      </div>
+      <div id="projects-content" class="projects-content"></div>
+    </div>
+  </div>
+</main>
+
+<div id="drawer" class="modal-backdrop run-modal-backdrop" hidden>
+  <div class="run-modal" role="dialog" aria-modal="true" aria-label="Run detail modal" aria-labelledby="drawer-title">
+    <div class="drawer-head">
+      <span id="drawer-title" class="drawer-title"></span>
+      <div class="spacer"></div>
+      <button type="button" id="drawer-cancel-btn" class="danger drawer-cancel-btn" aria-label="Cancel Run" title="Cancel Run" hidden>
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button type="button" id="drawer-delete-btn" class="danger drawer-delete-btn" aria-label="Delete Run" title="Delete Run" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18"/>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+          <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+          <line x1="10" y1="11" x2="10" y2="17"/>
+          <line x1="14" y1="11" x2="14" y2="17"/>
+        </svg>
+      </button>
+      <button type="button" id="drawer-close-btn" class="ghost" title="Close (Esc)">✕</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </div>
+</div>
+
+<div id="new-run-modal" class="modal-backdrop" hidden>
+  <div id="new-run-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-head">
+      <span id="modal-title">New Run</span>
+      <button type="button" id="modal-close-btn" class="ghost">✕</button>
+    </div>
+    <form id="new-run-form">
+      <div class="modal-body">
+        <div id="new-run-error" class="form-error" hidden></div>
+        <div class="field-row">
+          <div class="field">
+            <label for="new-run-project">Project</label>
+            <select id="new-run-project" required></select>
+          </div>
+          <div class="field">
+            <label for="new-run-workflow">Workflow</label>
+            <select id="new-run-workflow">
+              <option value="">Coordinated (auto-triage)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <div class="composer-wrap">
+            <div id="new-run-input-highlight" class="composer-highlight" aria-hidden="true"></div>
+            <textarea id="new-run-input" class="composer-input" rows="2" aria-label="Task prompt" placeholder="Describe the problem or feature to implement…" required></textarea>
+          </div>
+        </div>
+        <div class="field">
+          <div id="new-run-attach" class="attach-zone">
+            <span>Drop or paste files to attach them to the task, or <button type="button" id="new-run-browse-btn" class="link-btn">browse</button></span>
+            <input type="file" id="new-run-file-input" multiple hidden>
+            <div id="new-run-file-list" class="attach-list" aria-label="Attached files"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="modal-cancel-btn">Cancel</button>
+        <button type="submit" id="modal-submit-btn" class="primary" disabled aria-disabled="true" title="Submit run (Ctrl+Enter / ⌘+Enter; Enter for newline)">Submit Run</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="cancel-run-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="cancel-modal-title" aria-describedby="cancel-modal-message">
+    <div class="modal-head">
+      <span id="cancel-modal-title">Cancel Run</span>
+      <button type="button" id="cancel-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <div id="cancel-modal-message" class="modal-body"></div>
+    <div class="modal-foot">
+      <button type="button" id="cancel-modal-cancel-btn" aria-label="No, keep run active" title="Cancel (n / Esc)">NO</button>
+      <button type="button" id="cancel-modal-confirm-btn" class="danger" aria-label="Yes, cancel run" title="Confirm cancel (y)">YES</button>
+    </div>
+  </div>
+</div>
+
+<div id="delete-run-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" aria-describedby="delete-modal-message">
+    <div class="modal-head">
+      <span id="delete-modal-title">Delete Run</span>
+      <button type="button" id="delete-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <div id="delete-modal-message" class="modal-body"></div>
+    <div class="modal-foot">
+      <button type="button" id="delete-modal-cancel-btn" aria-label="No, cancel deletion" title="Cancel (n / Esc)">NO</button>
+      <button type="button" id="delete-modal-confirm-btn" class="danger" aria-label="Yes, delete run" title="Confirm delete (y)">YES</button>
+    </div>
+  </div>
+</div>
+
+<div id="workflow-name-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-name-modal-title">
+    <div class="modal-head">
+      <span id="workflow-name-modal-title">New Workflow</span>
+      <button type="button" id="workflow-name-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <form id="workflow-name-form">
+      <div class="modal-body">
+        <div id="workflow-name-error" class="form-error" hidden></div>
+        <div class="workflow-field">
+          <label for="workflow-name-input">Workflow name</label>
+          <input type="text" id="workflow-name-input" autocomplete="off" placeholder="quick-fix">
+          <div class="hint">Letters, numbers, dots, underscores, or hyphens; starts with a letter or number.</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="workflow-name-cancel-btn">Cancel</button>
+        <button type="submit" id="workflow-name-confirm-btn" class="primary">Continue</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="workflow-confirm-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="workflow-confirm-title" aria-describedby="workflow-confirm-message">
+    <div class="modal-head">
+      <span id="workflow-confirm-title">Confirm</span>
+      <button type="button" id="workflow-confirm-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <div id="workflow-confirm-message" class="modal-body"></div>
+    <div class="modal-foot">
+      <button type="button" id="workflow-confirm-cancel-btn" aria-label="No, cancel" title="Cancel (n / Esc)">NO</button>
+      <button type="button" id="workflow-confirm-confirm-btn" class="danger" aria-label="Yes, confirm" title="Confirm (y)">YES</button>
+    </div>
+  </div>
+</div>
+
+<div id="project-name-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="project-name-modal-title">
+    <div class="modal-head">
+      <span id="project-name-modal-title">New Project</span>
+      <button type="button" id="project-name-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <form id="project-name-form">
+      <div class="modal-body">
+        <div id="project-name-error" class="form-error" hidden></div>
+        <div class="workflow-field">
+          <label for="project-name-input">Project name</label>
+          <input type="text" id="project-name-input" autocomplete="off" placeholder="my-project">
+          <div class="hint">Non-empty, no leading or trailing spaces, and no "/" (config.yaml key).</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="project-name-cancel-btn">Cancel</button>
+        <button type="submit" id="project-name-confirm-btn" class="primary">Continue</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="project-confirm-modal" class="modal-backdrop" hidden>
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="project-confirm-title" aria-describedby="project-confirm-message">
+    <div class="modal-head">
+      <span id="project-confirm-title">Confirm</span>
+      <button type="button" id="project-confirm-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <div id="project-confirm-message" class="modal-body"></div>
+    <div class="modal-foot">
+      <button type="button" id="project-confirm-cancel-btn" aria-label="No, cancel" title="Cancel (n / Esc)">NO</button>
+      <button type="button" id="project-confirm-confirm-btn" class="danger" aria-label="Yes, confirm" title="Confirm (y)">YES</button>
+    </div>
+  </div>
+</div>
+
+<div id="keybindings-modal" class="modal-backdrop" hidden>
+  <div class="modal keybindings-modal" role="dialog" aria-modal="true" aria-labelledby="keybindings-modal-title">
+    <div class="modal-head">
+      <span id="keybindings-modal-title">Keybindings</span>
+      <button type="button" id="keybindings-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="kb-group">
+        <div class="kb-group-title">Navigation</div>
+        <div class="kb-row">
+          <span class="kb-desc">Move card focus down</span>
+          <span class="kb-keys"><kbd>j</kbd><kbd>ArrowDown</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Move card focus up</span>
+          <span class="kb-keys"><kbd>k</kbd><kbd>ArrowUp</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Move card focus left</span>
+          <span class="kb-keys"><kbd>h</kbd><kbd>ArrowLeft</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Move card focus right</span>
+          <span class="kb-keys"><kbd>l</kbd><kbd>ArrowRight</kbd></span>
+        </div>
+      </div>
+      <div class="kb-group">
+        <div class="kb-group-title">Actions</div>
+        <div class="kb-row">
+          <span class="kb-desc">Focus search input</span>
+          <span class="kb-keys"><kbd>/</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Open New Run modal</span>
+          <span class="kb-keys"><kbd>n</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Roll the project filter to the next / previous project</span>
+          <span class="kb-keys"><kbd>p</kbd><kbd>Shift+P</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Open focused run details</span>
+          <span class="kb-keys"><kbd>Space</kbd><kbd>Enter</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Delete focused or open settled run or cancel open active run</span>
+          <span class="kb-keys"><kbd>d</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Cancel open run immediately</span>
+          <span class="kb-keys"><kbd>c</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Confirm cancel (active) or delete (settled) run</span>
+          <span class="kb-keys"><kbd>x</kbd></span>
+        </div>
+      </div>
+      <div class="kb-group">
+        <div class="kb-group-title">Overlays</div>
+        <div class="kb-row">
+          <span class="kb-desc">Close menu or modal, blur input, or clear card focus</span>
+          <span class="kb-keys"><kbd>Esc</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Confirm or cancel run deletion or cancellation</span>
+          <span class="kb-keys"><kbd>y</kbd><kbd>n</kbd><kbd>Esc</kbd></span>
+        </div>
+        <div class="kb-row">
+          <span class="kb-desc">Submit prompt or answer composer</span>
+          <span class="kb-keys"><kbd>Ctrl+Enter</kbd><kbd>⌘+Enter</kbd></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+
+<script type="module" src="/ui/main.js"></script>
+</body>
+</html>

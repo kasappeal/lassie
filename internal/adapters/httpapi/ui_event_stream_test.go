@@ -17,13 +17,13 @@ func TestUIRefreshesFromEventStream(t *testing.T) {
 	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{}, nil, nil)
 	recorder := httptest.NewRecorder()
 	api.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
-	body := recorder.Body.String()
+	body := uiSource(t)
 
 	if strings.Contains(body, "setInterval(pollAll") {
-		t.Errorf("ui.html still polls the API on a timer")
+		t.Errorf("the UI source still polls the API on a timer")
 	}
 	if !strings.Contains(body, "\n  pollAll();\n  connectEventStream();\n") {
-		t.Errorf("ui.html must fetch the board on load, without waiting for the stream, and connect to it")
+		t.Errorf("the UI source must fetch the board on load, without waiting for the stream, and connect to it")
 	}
 
 	var sources []string
