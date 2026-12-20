@@ -10,9 +10,8 @@ import (
 func TestUIProjectsMarkup(t *testing.T) {
 	body := uiBody(t)
 	for _, want := range []string{
-		`id="projects-btn"`,
-		`<span>Projects</span>`,
-		`id="projects-menu-text"`,
+		`id="settings-view"`,
+		`id="settings-tab-projects"`,
 		`id="projects-view"`,
 		`id="projects-page-kicker">Configuration</div>`,
 		`id="projects-page-title">Projects</h1>`,
@@ -24,8 +23,8 @@ func TestUIProjectsMarkup(t *testing.T) {
 		`id="project-revision"`,
 		`id="project-allowlist-warning"`,
 		`function parseHashRoute`,
-		`#/projects`,
-		`function updateProjectsMenuButton`,
+		`PROJECTS_HASH`,
+		`function projectHash`,
 		`function projectHasUnsavedChanges`,
 		`function saveProjectEditor`,
 		`function refreshProjectRevision`,
@@ -39,10 +38,6 @@ func TestUIProjectsMarkup(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("GET / body is missing %q", want)
 		}
-	}
-	// Projects menu item must sit above Workflows.
-	if strings.Index(body, `id="projects-btn"`) > strings.Index(body, `id="workflows-btn"`) {
-		t.Error("projects menu item should be placed above workflows")
 	}
 	// No script running/testing control on project pages.
 	for _, forbidden := range []string{"Run Script", "Test Script", "run-script", "test-script"} {
@@ -110,7 +105,7 @@ func TestUIProjectsHashRoutes(t *testing.T) {
 		t.Skip("node not found in PATH; skipping JS execution check")
 	}
 	var fnSources []string
-	for _, fnName := range []string{"parseHashRoute", "routeHash"} {
+	for _, fnName := range []string{"parseSettingsRoute", "parseHashRoute", "routeHash"} {
 		src, err := extractJSFunction(body, fnName)
 		if err != nil {
 			t.Fatalf("extract %s: %v", fnName, err)
@@ -119,12 +114,15 @@ func TestUIProjectsHashRoutes(t *testing.T) {
 	}
 	script := strings.Join(fnSources, "\n") + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
-assert(parseHashRoute("#/projects").kind === "projects", "#/projects is catalog");
-const detail = parseHashRoute("#/projects/team%20alpha");
-assert(detail.kind === "project-detail" && detail.name === "team alpha", "#/projects/<name> is detail");
-assert(routeHash({ kind: "projects" }) === "#/projects", "projects route hash");
-assert(routeHash({ kind: "project-detail", name: "quick fix" }) === "#/projects/quick%20fix", "project detail route hash");
-assert(parseHashRoute("#/workflows").kind === "workflows", "workflows route still works");
+assert(parseHashRoute("#/settings/projects").kind === "projects", "#/settings/projects is catalog");
+assert(parseHashRoute("#/projects").kind === "projects", "#/projects legacy is catalog");
+const detail = parseHashRoute("#/settings/projects/team%20alpha");
+assert(detail.kind === "project-detail" && detail.name === "team alpha", "#/settings/projects/<name> is detail");
+const legacyDetail = parseHashRoute("#/projects/team%20alpha");
+assert(legacyDetail.kind === "project-detail" && legacyDetail.name === "team alpha", "#/projects/<name> legacy is detail");
+assert(routeHash({ kind: "projects" }) === "#/settings/projects", "projects route hash");
+assert(routeHash({ kind: "project-detail", name: "quick fix" }) === "#/settings/projects/quick%20fix", "project detail route hash");
+assert(parseHashRoute("#/workflows").kind === "workflows", "workflows legacy route still parses");
 assert(parseHashRoute("#/").kind === "board", "board route still works");
 `
 	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)

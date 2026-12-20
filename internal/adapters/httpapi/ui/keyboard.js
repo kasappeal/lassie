@@ -1,7 +1,7 @@
 import { findCardElementByRunId } from "./board.js";
 import { selectRun } from "./events.js";
-import { closeSettingsMenu, isSettingsMenuOpen, rollProjectFilter } from "./header.js";
-import { closeCancelRunModal, closeDeleteRunModal, closeKeybindingsModal, closeNewRunModal, confirmCancelRun, confirmDeleteRun, directCancelRun, openCancelRunModal, openDeleteRunModal, openNewRunModal } from "./modals.js";
+import { rollProjectFilter } from "./header.js";
+import { closeCancelRunModal, closeDeleteRunModal, closeNewRunModal, confirmCancelRun, confirmDeleteRun, directCancelRun, openCancelRunModal, openDeleteRunModal, openNewRunModal } from "./modals.js";
 import { closeProjectConfirmModal, closeProjectNameModal, confirmProjectModal, saveProjectEditor } from "./projects.js";
 import { COLUMNS, state } from "./state.js";
 import { closeWorkflowConfirmModal, closeWorkflowNameModal, confirmWorkflowModal, saveWorkflowEditor } from "./workflows.js";
@@ -35,11 +35,6 @@ import { closeWorkflowConfirmModal, closeWorkflowNameModal, confirmWorkflowModal
 
   function isDeleteRunModalOpen() {
     const modal = document.getElementById("delete-run-modal");
-    return Boolean(modal && !modal.hidden);
-  }
-
-  function isKeybindingsModalOpen() {
-    const modal = document.getElementById("keybindings-modal");
     return Boolean(modal && !modal.hidden);
   }
 
@@ -136,11 +131,6 @@ import { closeWorkflowConfirmModal, closeWorkflowNameModal, confirmWorkflowModal
     }
 
     if (e.key === "Escape") {
-      if (isSettingsMenuOpen()) {
-        e.preventDefault();
-        closeSettingsMenu({ returnFocus: true });
-        return;
-      }
       if (isCancelRunModalOpen()) {
         e.preventDefault();
         closeCancelRunModal();
@@ -149,11 +139,6 @@ import { closeWorkflowConfirmModal, closeWorkflowNameModal, confirmWorkflowModal
       if (isDeleteRunModalOpen()) {
         e.preventDefault();
         closeDeleteRunModal();
-        return;
-      }
-      if (isKeybindingsModalOpen()) {
-        e.preventDefault();
-        closeKeybindingsModal();
         return;
       }
       const chatProjectModal = document.getElementById("chat-project-modal");
@@ -264,7 +249,7 @@ import { closeWorkflowConfirmModal, closeWorkflowNameModal, confirmWorkflowModal
       }
       return;
     }
-    if (isSettingsMenuOpen() || isKeybindingsModalOpen() || isNewRunModalOpen()) return;
+    if (isNewRunModalOpen()) return;
     const wfNameModalOpen = document.getElementById("workflow-name-modal");
     if (wfNameModalOpen && !wfNameModalOpen.hidden) return;
     const wfConfirmModalOpen = document.getElementById("workflow-confirm-modal");

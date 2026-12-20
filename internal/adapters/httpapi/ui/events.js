@@ -1,7 +1,6 @@
 import { filteredRuns, renderBoardView } from "./board.js";
 import { renderDrawer } from "./drawer.js";
 import { syncProjectSelects, updateHeaderNotification } from "./header.js";
-import { updateProjectsMenuButton, updateWorkflowsMenuButton } from "./router.js";
 import { state } from "./state.js";
 import { notifyRunWaiting } from "./toast.js";
 
@@ -9,8 +8,6 @@ import { notifyRunWaiting } from "./toast.js";
   export function renderAll() {
     updateHeaderNotification();
     syncProjectSelects();
-    updateWorkflowsMenuButton();
-    updateProjectsMenuButton();
 
     if (state.routeKind && state.routeKind !== "board") {
       renderDrawer();

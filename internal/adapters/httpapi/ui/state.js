@@ -6,6 +6,30 @@
     { key: "failed",           label: "Failed / Cancelled", statuses: ["failed", "cancelled"] }
   ];
 
+  export const PROJECTS_HASH = "#/settings/projects";
+  export const WORKFLOWS_HASH = "#/settings/workflows";
+
+  export function projectHash(name) {
+    return `${PROJECTS_HASH}/${encodeURIComponent(name || "")}`;
+  }
+
+  export function workflowHash(name) {
+    return `${WORKFLOWS_HASH}/${encodeURIComponent(name || "")}`;
+  }
+
+  export const SETTINGS_TABS = [
+    { key: "projects", label: "Projects", hash: "#/settings/projects", kinds: ["projects", "project-detail"] },
+    { key: "workflows", label: "Workflows", hash: "#/settings/workflows", kinds: ["workflows", "workflow-detail"] },
+    { key: "ui", label: "UI", hash: "#/settings/ui", kinds: ["settings-ui"] },
+    { key: "terminal", label: "Terminal", hash: "#/settings/terminal", kinds: ["settings-terminal"] },
+    { key: "keybindings", label: "Keybindings", hash: "#/settings/keybindings", kinds: ["settings-keybindings"] }
+  ];
+
+  export function settingsTabForKind(kind) {
+    const tab = SETTINGS_TABS.find(item => item.kinds.includes(kind));
+    return tab ? tab.key : null;
+  }
+
   const PROJECT_FILTER_STORAGE_KEY = "lassie.projectFilter";
   const SWIM_LANES_STORAGE_KEY = "lassie.swimLanes";
   const THEME_STORAGE_KEY = "lassie.theme";

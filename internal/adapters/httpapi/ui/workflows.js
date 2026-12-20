@@ -1,10 +1,9 @@
 import { autoGrowComposer } from "./composers.js";
 import { fetchJSON } from "./events.js";
 import { escapeHTML, formatTimestamp } from "./format.js";
-import { closeSettingsMenu } from "./header.js";
 import { renderComposerMarkdownHTML } from "./markdown.js";
 import { navigateHash } from "./router.js";
-import { state } from "./state.js";
+import { state, WORKFLOWS_HASH, workflowHash } from "./state.js";
 import { showToast } from "./toast.js";
 
 
@@ -923,7 +922,7 @@ import { showToast } from "./toast.js";
       state.workflowEditor = null;
       state.workflowCatalogLoaded = false;
       showToast(`Workflow "${name}" deleted`);
-      window.location.hash = "#/workflows";
+      window.location.hash = WORKFLOWS_HASH;
     } catch (_) {
       editor.saveError = "Network error deleting workflow";
       renderWorkflowDetailBody();
@@ -938,7 +937,7 @@ import { showToast } from "./toast.js";
       openWorkflowConfirmModal("Discard Workflow", "Discard this unsaved workflow?", () => {
         editor.dirty = false;
         state.workflowEditor = null;
-        navigateHash("#/workflows");
+        navigateHash(WORKFLOWS_HASH);
       }, "Discard");
       return;
     }
@@ -992,7 +991,7 @@ import { showToast } from "./toast.js";
       return;
     }
     if (action === "back-to-list") {
-      navigateHash("#/workflows");
+      navigateHash(WORKFLOWS_HASH);
       return;
     }
     const editor = state.workflowEditor;
@@ -1090,7 +1089,7 @@ import { showToast } from "./toast.js";
           steps: cloneWorkflowSteps(editor.steps)
         };
         state.workflowSearchQuery = "";
-        window.location.hash = `#/workflows/${encodeURIComponent(newName)}`;
+        window.location.hash = workflowHash(newName);
       }
     });
   }
@@ -1106,7 +1105,7 @@ import { showToast } from "./toast.js";
           steps: [newWorkflowStep([], "agent", "step")]
         };
         state.workflowSearchQuery = "";
-        window.location.hash = `#/workflows/${encodeURIComponent(name)}`;
+        window.location.hash = workflowHash(name);
       }
     });
   }
@@ -1241,13 +1240,6 @@ import { showToast } from "./toast.js";
   if (newWorkflowBtnEl) {
     newWorkflowBtnEl.addEventListener("click", openNewWorkflowModal);
   }
-  const workflowsMenuBtnEl = document.getElementById("workflows-btn");
-  if (workflowsMenuBtnEl) {
-    workflowsMenuBtnEl.addEventListener("click", () => {
-      closeSettingsMenu({ returnFocus: false });
-      navigateHash("#/workflows");
-    });
-  }
   const workflowsViewEl = document.getElementById("workflows-view");
   if (workflowsViewEl) {
     workflowsViewEl.addEventListener("click", e => {
@@ -1279,7 +1271,7 @@ import { showToast } from "./toast.js";
       }
       const card = e.target.closest("[data-workflow-name]");
       if (card) {
-        navigateHash(`#/workflows/${encodeURIComponent(card.dataset.workflowName)}`);
+        navigateHash(workflowHash(card.dataset.workflowName));
       }
     });
     workflowsViewEl.addEventListener("input", e => {
@@ -1308,7 +1300,7 @@ import { showToast } from "./toast.js";
     workflowsViewEl.addEventListener("keydown", e => {
       if ((e.key === "Enter" || e.key === " ") && e.target && typeof e.target.matches === "function" && e.target.matches("[data-workflow-name]")) {
         e.preventDefault();
-        navigateHash(`#/workflows/${encodeURIComponent(e.target.dataset.workflowName)}`);
+        navigateHash(workflowHash(e.target.dataset.workflowName));
       }
     });
   }

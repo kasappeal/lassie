@@ -147,7 +147,14 @@ func TestUIHeaderMarkupAndCSS(t *testing.T) {
 		}
 	}
 
-	for _, forbidden := range []string{"chat-end-btn", "chat-page-title", "chat-page-kicker"} {
+	for _, forbidden := range []string{
+		"settings-dropdown", "settings-menu", "settings-item", `role="menuitem"`,
+		"getEnabledSettingsItems", "isSettingsMenuOpen", "openSettingsMenu",
+		"closeSettingsMenu", "toggleSettingsMenu", "handleSettingsMenuKeydown",
+		"chat-end-btn", "chat-page-title", "chat-page-kicker", "keybindings-modal",
+		"keybindings-btn", "projects-btn", "workflows-btn",
+		"updateProjectsMenuButton", "updateWorkflowsMenuButton",
+	} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("UI source still contains %q", forbidden)
 		}
@@ -178,7 +185,7 @@ const makeEl = () => {
   };
 };
 const elements = {};
-for (const id of ["board-page", "board-view", "header-tools", "view-close-btn", "settings-view", "chat-view", "projects-view", "workflows-view", "crumb-section", "crumb-section-label", "crumb-detail", "crumb-detail-label"]) {
+for (const id of ["board-page", "board-view", "header-tools", "view-close-btn", "settings-view", "chat-view", "projects-view", "workflows-view", "settings-ui-panel", "settings-terminal-panel", "settings-keybindings-panel", "crumb-section", "crumb-section-label", "crumb-detail", "crumb-detail-label"]) {
   elements[id] = makeEl();
 }
 const document = {
@@ -190,6 +197,9 @@ const table = {
   "project-detail": { board: true, tools: true, close: false, settings: false, chat: true },
   workflows: { board: true, tools: true, close: false, settings: false, chat: true },
   "workflow-detail": { board: true, tools: true, close: false, settings: false, chat: true },
+  "settings-ui": { board: true, tools: true, close: false, settings: false, chat: true },
+  "settings-terminal": { board: true, tools: true, close: false, settings: false, chat: true },
+  "settings-keybindings": { board: true, tools: true, close: false, settings: false, chat: true },
   "chat-terminal": { board: true, tools: true, close: false, settings: true, chat: false }
 };
 for (const [kind, want] of Object.entries(table)) {
@@ -204,6 +214,15 @@ syncRouteVisibility({ kind: "projects", name: null });
 assert(elements["projects-view"].hidden === false && elements["workflows-view"].hidden === true, "projects panels");
 syncRouteVisibility({ kind: "workflows", name: null });
 assert(elements["workflows-view"].hidden === false && elements["projects-view"].hidden === true, "workflows panels");
+for (const kind of ["settings-ui", "settings-terminal", "settings-keybindings"]) {
+  syncRouteVisibility({ kind, name: null });
+  assert(elements["settings-view"].hidden === false, kind + " settings view");
+  assert(elements["board-page"].hidden === true && elements["header-tools"].hidden === true && elements["view-close-btn"].hidden === false, kind + " chrome");
+  assert(elements["settings-ui-panel"].hidden === (kind !== "settings-ui"), kind + " ui panel");
+  assert(elements["settings-terminal-panel"].hidden === (kind !== "settings-terminal"), kind + " terminal panel");
+  assert(elements["settings-keybindings-panel"].hidden === (kind !== "settings-keybindings"), kind + " keybindings panel");
+  assert(elements["projects-view"].hidden === true && elements["workflows-view"].hidden === true, kind + " hides projects/workflows");
+}
 
 assert(JSON.stringify(crumbsForRoute({ kind: "board", name: null })) === "[]", "board crumbs");
 assert(JSON.stringify(crumbsForRoute({ kind: "projects", name: null })) === JSON.stringify(["Settings"]), "project settings crumb");
@@ -255,6 +274,8 @@ const state = {
   workflowSearchQuery: "", projectSearchQuery: "", selectedRunId: null, lastDrawerSig: ""
 };
 function currentLocationHash() { return currentHash; }
+function canonicalizeLocationHash() { return currentHash; }
+function renderSettingsView() {}
 function parseHashRoute(hash) {
   if (hash === "#/") return { kind: "board", name: null };
   if (hash.startsWith("#/chat/")) return { kind: "chat-terminal", name: decodeURIComponent(hash.slice("#/chat/".length)) };
@@ -262,6 +283,9 @@ function parseHashRoute(hash) {
   if (hash.startsWith("#/projects/")) return { kind: "project-detail", name: decodeURIComponent(hash.slice("#/projects/".length)) };
   if (hash === "#/workflows") return { kind: "workflows", name: null };
   if (hash.startsWith("#/workflows/")) return { kind: "workflow-detail", name: decodeURIComponent(hash.slice("#/workflows/".length)) };
+  if (hash === "#/settings/ui") return { kind: "settings-ui", name: null };
+  if (hash === "#/settings/terminal") return { kind: "settings-terminal", name: null };
+  if (hash === "#/settings/keybindings") return { kind: "settings-keybindings", name: null };
   return { kind: "board", name: null };
 }
 function routeHash(route) {
@@ -270,6 +294,9 @@ function routeHash(route) {
   if (route.kind === "chat-terminal") return "#/chat/" + encodeURIComponent(route.name || "");
   if (route.kind === "workflows") return "#/workflows";
   if (route.kind === "workflow-detail") return "#/workflows/" + encodeURIComponent(route.name || "");
+  if (route.kind === "settings-ui") return "#/settings/ui";
+  if (route.kind === "settings-terminal") return "#/settings/terminal";
+  if (route.kind === "settings-keybindings") return "#/settings/keybindings";
   return "#/";
 }
 function closeChatTerminal() { events.push("close"); }
@@ -311,6 +338,13 @@ events.length = 0;
 renderRoute();
 assert(events.filter(e => e === "close").length === 1, "chat -> projects must close chat");
 assert(!events.some(e => e.startsWith("open:")), "chat -> projects must not open chat");
+
+state.routeKind = "chat-terminal";
+currentHash = "#/settings/ui";
+events.length = 0;
+renderRoute();
+assert(events.filter(e => e === "close").length === 1, "chat -> settings-ui must close chat");
+assert(!events.some(e => e.startsWith("open:")), "chat -> settings-ui must not open chat");
 `
 	runHeaderNode(t, script)
 }

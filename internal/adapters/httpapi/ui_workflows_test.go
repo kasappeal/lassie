@@ -15,9 +15,8 @@ func uiBody(t *testing.T) string {
 func TestUIWorkflowPagesMarkup(t *testing.T) {
 	body := uiBody(t)
 	for _, want := range []string{
-		`id="workflows-btn"`,
-		`role="menuitem"`,
-		`<span>Workflows</span>`,
+		`id="settings-view"`,
+		`id="settings-tab-workflows"`,
 		`id="workflows-view"`,
 		`id="workflow-search-input"`,
 		`id="new-workflow-btn"`,
@@ -27,7 +26,8 @@ func TestUIWorkflowPagesMarkup(t *testing.T) {
 		`id="workflow-step-panel"`,
 		`const WORKFLOW_NAME_PATTERN`,
 		`function parseHashRoute`,
-		`#/workflows`,
+		`WORKFLOWS_HASH`,
+		`function workflowHash`,
 		`window.addEventListener("hashchange", handleHashChange)`,
 		`window.addEventListener("beforeunload"`,
 		`function workflowHasUnsavedChanges`,
@@ -101,7 +101,7 @@ func TestUIWorkflowHashRoutes(t *testing.T) {
 		t.Skip("node not found in PATH; skipping JS execution check")
 	}
 	var fnSources []string
-	for _, fnName := range []string{"parseHashRoute", "routeHash"} {
+	for _, fnName := range []string{"parseSettingsRoute", "parseHashRoute", "routeHash"} {
 		src, err := extractJSFunction(body, fnName)
 		if err != nil {
 			t.Fatalf("extract %s: %v", fnName, err)
@@ -112,12 +112,15 @@ func TestUIWorkflowHashRoutes(t *testing.T) {
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
 assert(parseHashRoute("").kind === "board", "empty hash is board");
 assert(parseHashRoute("#/").kind === "board", "#/ is board");
-assert(parseHashRoute("#/workflows").kind === "workflows", "#/workflows is catalog");
-const detail = parseHashRoute("#/workflows/quick-fix");
-assert(detail.kind === "workflow-detail" && detail.name === "quick-fix", "#/workflows/<name> is detail");
-assert(parseHashRoute("#/workflows/a%20b").name === "a b", "detail name is decoded");
-assert(routeHash({ kind: "workflows" }) === "#/workflows", "catalog route hash");
-assert(routeHash({ kind: "workflow-detail", name: "quick-fix" }) === "#/workflows/quick-fix", "detail route hash");
+assert(parseHashRoute("#/settings/workflows").kind === "workflows", "#/settings/workflows is catalog");
+assert(parseHashRoute("#/workflows").kind === "workflows", "#/workflows legacy is catalog");
+const detail = parseHashRoute("#/settings/workflows/quick-fix");
+assert(detail.kind === "workflow-detail" && detail.name === "quick-fix", "#/settings/workflows/<name> is detail");
+const legacyDetail = parseHashRoute("#/workflows/quick-fix");
+assert(legacyDetail.kind === "workflow-detail" && legacyDetail.name === "quick-fix", "#/workflows/<name> legacy is detail");
+assert(parseHashRoute("#/settings/workflows/a%20b").name === "a b", "detail name is decoded");
+assert(routeHash({ kind: "workflows" }) === "#/settings/workflows", "catalog route hash");
+assert(routeHash({ kind: "workflow-detail", name: "quick-fix" }) === "#/settings/workflows/quick-fix", "detail route hash");
 assert(routeHash({ kind: "board" }) === "#/", "board route hash");
 `
 	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)

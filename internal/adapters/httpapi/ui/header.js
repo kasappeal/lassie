@@ -36,91 +36,18 @@ import { showToast } from "./toast.js";
     applyTheme(next);
   }
 
-  function getEnabledSettingsItems() {
-    const items = [];
-    for (const id of ["desktop-notif-btn", "swim-lanes-btn", "projects-btn", "workflows-btn", "theme-toggle-btn", "keybindings-btn"]) {
-      const el = document.getElementById(id);
-      if (el && !el.hidden && !el.disabled) {
-        items.push(el);
-      }
-    }
-    return items;
-  }
-
-  export function isSettingsMenuOpen() {
-    const dropdown = document.getElementById("settings-dropdown");
-    return Boolean(dropdown && !dropdown.hidden);
-  }
-
-  function openSettingsMenu() {
-    const btn = document.getElementById("settings-btn");
-    const dropdown = document.getElementById("settings-dropdown");
-    if (!btn || !dropdown) return;
-    updateDesktopNotifButton();
-    updateSwimLanesButton();
-    dropdown.hidden = false;
-    btn.setAttribute("aria-expanded", "true");
-    const items = getEnabledSettingsItems();
-    if (items.length > 0 && typeof items[0].focus === "function") {
-      items[0].focus();
-    }
-  }
-
-  export function closeSettingsMenu(opts) {
-    const returnFocus = Boolean(opts && opts.returnFocus);
-    const btn = document.getElementById("settings-btn");
-    const dropdown = document.getElementById("settings-dropdown");
-    if (!btn || !dropdown) return;
-    if (dropdown.hidden) return;
-    dropdown.hidden = true;
-    btn.setAttribute("aria-expanded", "false");
-    if (returnFocus && typeof btn.focus === "function") {
-      btn.focus();
-    }
-  }
-
-  function toggleSettingsMenu() {
-    if (isSettingsMenuOpen()) {
-      closeSettingsMenu({ returnFocus: false });
-    } else {
-      openSettingsMenu();
-    }
-  }
-
-  function handleSettingsMenuKeydown(e) {
-    if (!isSettingsMenuOpen()) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      if (typeof e.stopPropagation === "function") e.stopPropagation();
-      closeSettingsMenu({ returnFocus: true });
-      return;
-    }
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const items = getEnabledSettingsItems();
-      if (items.length === 0) return;
-      const currentIdx = items.indexOf(document.activeElement);
-      let nextIdx = 0;
-      if (e.key === "ArrowDown") {
-        nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
-      } else {
-        nextIdx = currentIdx <= 0 ? items.length - 1 : currentIdx - 1;
-      }
-      if (typeof items[nextIdx].focus === "function") {
-        items[nextIdx].focus();
-      }
-    }
-  }
-
   export function updateDesktopNotifButton() {
     const btn = document.getElementById("desktop-notif-btn");
     const textEl = document.getElementById("desktop-notif-text");
+    const row = document.getElementById("desktop-notif-row");
     if (!btn || !textEl) return;
     if (!("Notification" in window)) {
       btn.hidden = true;
+      if (row) row.hidden = true;
       return;
     }
     btn.hidden = false;
+    if (row) row.hidden = false;
     const perm = Notification.permission;
     if (perm === "denied") {
       textEl.textContent = "Alerts Blocked";
@@ -146,7 +73,7 @@ import { showToast } from "./toast.js";
     }
   }
 
-  function updateSwimLanesButton() {
+  export function updateSwimLanesButton() {
     const btn = document.getElementById("swim-lanes-btn");
     const textEl = document.getElementById("swim-lanes-text");
     if (btn) {
@@ -208,22 +135,11 @@ import { showToast } from "./toast.js";
   }
 
   // Event Listeners
-  const settingsMenuEl = document.getElementById("settings-menu");
-  document.getElementById("settings-btn").addEventListener("click", (e) => {
-    e.stopPropagation();
-    toggleSettingsMenu();
-  });
-  settingsMenuEl.addEventListener("keydown", handleSettingsMenuKeydown);
-  settingsMenuEl.addEventListener("focusout", (e) => {
-    if (!isSettingsMenuOpen()) return;
-    if (e.relatedTarget && settingsMenuEl.contains(e.relatedTarget)) return;
-    closeSettingsMenu({ returnFocus: false });
+  document.getElementById("settings-btn").addEventListener("click", () => {
+    navigateHash("#/settings/projects");
   });
 
   document.addEventListener("click", (e) => {
-    if (isSettingsMenuOpen() && settingsMenuEl && !settingsMenuEl.contains(e.target)) {
-      closeSettingsMenu({ returnFocus: false });
-    }
     const copyEl = e.target.closest("[data-copy]");
     if (copyEl) {
       const val = copyEl.dataset.copy;

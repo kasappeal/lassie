@@ -48,76 +48,12 @@
       <option value="">All projects</option>
     </select>
 
-    <div class="settings-menu" id="settings-menu">
-      <button type="button" id="settings-btn" class="icon-btn" aria-label="Settings" title="Settings">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="3"/>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-        </svg>
-      </button>
-      <div id="settings-dropdown" class="settings-dropdown" role="menu" aria-label="Settings" hidden>
-        <button type="button" id="desktop-notif-btn" class="settings-item" role="menuitem" title="Toggle desktop notifications for waiting runs" hidden>
-          <span class="settings-item-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
-              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
-            </svg>
-            <span>Alerts</span>
-          </span>
-          <span id="desktop-notif-text" class="settings-item-value">Enable Alerts</span>
-        </button>
-        <button type="button" id="swim-lanes-btn" class="settings-item" role="menuitem" aria-pressed="false" title="Group board cards into per-project lanes">
-          <span class="settings-item-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="6" rx="1"/>
-              <rect x="3" y="14" width="18" height="6" rx="1"/>
-            </svg>
-            <span>Swim lanes</span>
-          </span>
-          <span id="swim-lanes-text" class="settings-item-value">Off</span>
-        </button>
-        <button type="button" id="projects-btn" class="settings-item" role="menuitem" aria-label="Projects" title="Projects">
-          <span class="settings-item-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-            </svg>
-            <span>Projects</span>
-          </span>
-          <span id="projects-menu-text" class="settings-item-value">Open</span>
-        </button>
-        <button type="button" id="workflows-btn" class="settings-item" role="menuitem" aria-label="Workflows" title="Workflows">
-          <span class="settings-item-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="7" height="6" rx="1"/>
-              <rect x="14" y="3" width="7" height="6" rx="1"/>
-              <rect x="8.5" y="15" width="7" height="6" rx="1"/>
-              <path d="M6.5 9v3h11V9M12 12v3"/>
-            </svg>
-            <span>Workflows</span>
-          </span>
-          <span id="workflows-menu-text" class="settings-item-value">Open</span>
-        </button>
-        <button type="button" id="theme-toggle-btn" class="settings-item" role="menuitem" aria-label="Switch to light theme" title="Switch to light theme">
-          <span class="settings-item-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9"/>
-              <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>
-            </svg>
-            <span>Theme</span>
-          </span>
-          <span id="theme-toggle-text" class="settings-item-value">Dark</span>
-        </button>
-        <button type="button" id="keybindings-btn" class="settings-item" role="menuitem" aria-label="Keybindings" title="Keybindings">
-          <span class="settings-item-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="4" width="20" height="16" rx="2"/>
-              <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>
-            </svg>
-            <span>Keybindings</span>
-          </span>
-        </button>
-      </div>
-    </div>
+    <button type="button" id="settings-btn" class="icon-btn" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+      </svg>
+    </button>
 
     <button type="button" id="chat-btn" class="primary icon-btn" aria-label="New chat" title="Chat about a project"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
     <button type="button" id="new-run-btn" class="primary icon-btn" aria-label="New Run" title="New Run"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -141,48 +77,160 @@
       </div>
       <div id="board-view"></div>
     </div>
-    <div id="workflows-view" class="workflows-view" hidden>
-      <div class="page-head">
-        <div class="page-title-block">
-          <div class="page-kicker" id="workflows-page-kicker">Catalog</div>
-          <h1 class="page-title" id="workflows-page-title">Workflows</h1>
-        </div>
-        <div class="page-head-actions">
-          <div class="search page-search">
-            <span class="sicon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
-              </svg>
-            </span>
-            <input type="search" id="workflow-search-input" placeholder="Filter workflows…" autocomplete="off">
+    <div id="settings-view" class="settings-view" hidden>
+      <nav id="settings-tabs" class="settings-tabs" aria-label="Settings sections">
+        <a id="settings-tab-projects" class="settings-tab" href="#/settings/projects">Projects</a>
+        <a id="settings-tab-workflows" class="settings-tab" href="#/settings/workflows">Workflows</a>
+        <a id="settings-tab-ui" class="settings-tab" href="#/settings/ui">UI</a>
+        <a id="settings-tab-terminal" class="settings-tab" href="#/settings/terminal">Terminal</a>
+        <a id="settings-tab-keybindings" class="settings-tab" href="#/settings/keybindings">Keybindings</a>
+      </nav>
+      <div class="settings-body">
+      <div id="projects-view" class="projects-view" hidden>
+        <div class="page-head">
+          <div class="page-title-block">
+            <div class="page-kicker" id="projects-page-kicker">Configuration</div>
+            <h1 class="page-title" id="projects-page-title">Projects</h1>
           </div>
-          <button type="button" id="new-workflow-btn" class="primary">New Workflow</button>
+          <div class="page-head-actions">
+            <div class="search page-search">
+              <span class="sicon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+                </svg>
+              </span>
+              <input type="search" id="project-search-input" placeholder="Filter projects…" autocomplete="off">
+            </div>
+            <button type="button" id="new-project-btn" class="primary">New Project</button>
+          </div>
         </div>
+        <div id="projects-content" class="projects-content"></div>
       </div>
-      <div id="workflows-content" class="workflows-content"></div>
+      <div id="workflows-view" class="workflows-view" hidden>
+        <div class="page-head">
+          <div class="page-title-block">
+            <div class="page-kicker" id="workflows-page-kicker">Catalog</div>
+            <h1 class="page-title" id="workflows-page-title">Workflows</h1>
+          </div>
+          <div class="page-head-actions">
+            <div class="search page-search">
+              <span class="sicon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+                </svg>
+              </span>
+              <input type="search" id="workflow-search-input" placeholder="Filter workflows…" autocomplete="off">
+            </div>
+            <button type="button" id="new-workflow-btn" class="primary">New Workflow</button>
+          </div>
+        </div>
+        <div id="workflows-content" class="workflows-content"></div>
+      </div>
+        <section id="settings-ui-panel" class="settings-panel" hidden>
+          <h2 class="settings-panel-title">UI</h2>
+          <div id="desktop-notif-row" class="settings-row">
+            <div class="settings-row-text">
+              <span class="settings-row-label">Desktop alerts</span>
+              <span class="settings-row-hint">Show browser notifications when a run waits for your input.</span>
+            </div>
+            <button type="button" id="desktop-notif-btn" title="Toggle desktop notifications for waiting runs" hidden>
+              <span id="desktop-notif-text">Enable Alerts</span>
+            </button>
+          </div>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <span class="settings-row-label">Swim lanes</span>
+              <span class="settings-row-hint">Group board cards into per-project lanes.</span>
+            </div>
+            <button type="button" id="swim-lanes-btn" aria-pressed="false" title="Group board cards into per-project lanes">
+              <span id="swim-lanes-text">Off</span>
+            </button>
+          </div>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <span class="settings-row-label">Theme</span>
+              <span class="settings-row-hint">Switch between the dark and light theme.</span>
+            </div>
+            <button type="button" id="theme-toggle-btn" aria-label="Switch to light theme" title="Switch to light theme">
+              <span id="theme-toggle-text">Dark</span>
+            </button>
+          </div>
+        </section>
+        <section id="settings-terminal-panel" class="settings-panel" hidden>
+          <h2 class="settings-panel-title">Terminal</h2>
+        </section>
+        <section id="settings-keybindings-panel" class="settings-panel" hidden>
+          <h2 class="settings-panel-title">Keybindings</h2>
+          <p class="settings-row-hint">Board shortcuts work on the board view only.</p>
+        <div class="kb-group">
+          <div class="kb-group-title">Navigation</div>
+          <div class="kb-row">
+            <span class="kb-desc">Move card focus down</span>
+            <span class="kb-keys"><kbd>j</kbd><kbd>ArrowDown</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Move card focus up</span>
+            <span class="kb-keys"><kbd>k</kbd><kbd>ArrowUp</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Move card focus left</span>
+            <span class="kb-keys"><kbd>h</kbd><kbd>ArrowLeft</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Move card focus right</span>
+            <span class="kb-keys"><kbd>l</kbd><kbd>ArrowRight</kbd></span>
+          </div>
+        </div>
+        <div class="kb-group">
+          <div class="kb-group-title">Actions</div>
+          <div class="kb-row">
+            <span class="kb-desc">Focus search input</span>
+            <span class="kb-keys"><kbd>/</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Open New Run modal</span>
+            <span class="kb-keys"><kbd>n</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Roll the project filter to the next / previous project</span>
+            <span class="kb-keys"><kbd>p</kbd><kbd>Shift+P</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Open focused run details</span>
+            <span class="kb-keys"><kbd>Space</kbd><kbd>Enter</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Delete focused or open settled run or cancel open active run</span>
+            <span class="kb-keys"><kbd>d</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Cancel open run immediately</span>
+            <span class="kb-keys"><kbd>c</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Confirm cancel (active) or delete (settled) run</span>
+            <span class="kb-keys"><kbd>x</kbd></span>
+          </div>
+        </div>
+        <div class="kb-group">
+          <div class="kb-group-title">Overlays</div>
+          <div class="kb-row">
+            <span class="kb-desc">Close modal, blur input, or clear card focus</span>
+            <span class="kb-keys"><kbd>Esc</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Confirm or cancel run deletion or cancellation</span>
+            <span class="kb-keys"><kbd>y</kbd><kbd>n</kbd><kbd>Esc</kbd></span>
+          </div>
+          <div class="kb-row">
+            <span class="kb-desc">Submit prompt or answer composer</span>
+            <span class="kb-keys"><kbd>Ctrl+Enter</kbd><kbd>⌘+Enter</kbd></span>
+          </div>
+        </div>        </section>
+      </div>
     </div>
     <div id="chat-view" class="chat-view" hidden>
       <div id="chat-content" class="chat-content" style="flex:1;min-height:0;display:flex;flex-direction:column;"></div>
-    </div>
-    <div id="projects-view" class="projects-view" hidden>
-      <div class="page-head">
-        <div class="page-title-block">
-          <div class="page-kicker" id="projects-page-kicker">Configuration</div>
-          <h1 class="page-title" id="projects-page-title">Projects</h1>
-        </div>
-        <div class="page-head-actions">
-          <div class="search page-search">
-            <span class="sicon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
-              </svg>
-            </span>
-            <input type="search" id="project-search-input" placeholder="Filter projects…" autocomplete="off">
-          </div>
-          <button type="button" id="new-project-btn" class="primary">New Project</button>
-        </div>
-      </div>
-      <div id="projects-content" class="projects-content"></div>
     </div>
   </div>
 </main>
@@ -382,82 +430,6 @@
     <div class="modal-foot">
       <button type="button" id="project-confirm-cancel-btn" aria-label="No, cancel" title="Cancel (n / Esc)">NO</button>
       <button type="button" id="project-confirm-confirm-btn" class="danger" aria-label="Yes, confirm" title="Confirm (y)">YES</button>
-    </div>
-  </div>
-</div>
-
-<div id="keybindings-modal" class="modal-backdrop" hidden>
-  <div class="modal keybindings-modal" role="dialog" aria-modal="true" aria-labelledby="keybindings-modal-title">
-    <div class="modal-head">
-      <span id="keybindings-modal-title">Keybindings</span>
-      <button type="button" id="keybindings-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
-    </div>
-    <div class="modal-body">
-      <div class="kb-group">
-        <div class="kb-group-title">Navigation</div>
-        <div class="kb-row">
-          <span class="kb-desc">Move card focus down</span>
-          <span class="kb-keys"><kbd>j</kbd><kbd>ArrowDown</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Move card focus up</span>
-          <span class="kb-keys"><kbd>k</kbd><kbd>ArrowUp</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Move card focus left</span>
-          <span class="kb-keys"><kbd>h</kbd><kbd>ArrowLeft</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Move card focus right</span>
-          <span class="kb-keys"><kbd>l</kbd><kbd>ArrowRight</kbd></span>
-        </div>
-      </div>
-      <div class="kb-group">
-        <div class="kb-group-title">Actions</div>
-        <div class="kb-row">
-          <span class="kb-desc">Focus search input</span>
-          <span class="kb-keys"><kbd>/</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Open New Run modal</span>
-          <span class="kb-keys"><kbd>n</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Roll the project filter to the next / previous project</span>
-          <span class="kb-keys"><kbd>p</kbd><kbd>Shift+P</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Open focused run details</span>
-          <span class="kb-keys"><kbd>Space</kbd><kbd>Enter</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Delete focused or open settled run or cancel open active run</span>
-          <span class="kb-keys"><kbd>d</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Cancel open run immediately</span>
-          <span class="kb-keys"><kbd>c</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Confirm cancel (active) or delete (settled) run</span>
-          <span class="kb-keys"><kbd>x</kbd></span>
-        </div>
-      </div>
-      <div class="kb-group">
-        <div class="kb-group-title">Overlays</div>
-        <div class="kb-row">
-          <span class="kb-desc">Close menu or modal, blur input, or clear card focus</span>
-          <span class="kb-keys"><kbd>Esc</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Confirm or cancel run deletion or cancellation</span>
-          <span class="kb-keys"><kbd>y</kbd><kbd>n</kbd><kbd>Esc</kbd></span>
-        </div>
-        <div class="kb-row">
-          <span class="kb-desc">Submit prompt or answer composer</span>
-          <span class="kb-keys"><kbd>Ctrl+Enter</kbd><kbd>⌘+Enter</kbd></span>
-        </div>
-      </div>
     </div>
   </div>
 </div>

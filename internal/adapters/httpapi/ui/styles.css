@@ -320,79 +320,6 @@ header.top .icon-btn svg { display: block; width: 16px; height: 16px; flex: none
   70%, 100% { box-shadow: 0 0 0 7px transparent; }
 }
 
-.settings-menu {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-.settings-btn {
-  height: 32px;
-  width: 32px;
-  padding: 0;
-  justify-content: center;
-  color: var(--muted);
-}
-.settings-btn:hover,
-.settings-btn[aria-expanded="true"] {
-  color: var(--text);
-  border-color: var(--border-strong);
-  background: var(--surface-2);
-}
-.settings-btn svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
-.settings-dropdown {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  min-width: 196px;
-  padding: 5px;
-  border-radius: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lg);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  z-index: 25;
-}
-.settings-item {
-  width: 100%;
-  justify-content: space-between;
-  padding: 7px 9px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text);
-}
-.settings-item:hover:not(:disabled) {
-  background: var(--surface-2);
-  border-color: var(--border);
-}
-.settings-item-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--muted);
-}
-.settings-item svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-.settings-item-value {
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--text);
-}
-.settings-item.active .settings-item-value {
-  color: var(--waiting-amber);
-}
-
 .spacer { flex: 1; }
 .tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -1232,7 +1159,6 @@ main {
   overflow: hidden;
 }
 .modal.confirm-modal { max-width: 440px; }
-.modal.keybindings-modal { max-width: 520px; }
 .kb-group {
   display: flex;
   flex-direction: column;
@@ -1352,6 +1278,73 @@ main {
   color: var(--waiting-text);
   font-weight: 600;
 }
+
+/* Settings */
+.settings-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.settings-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  overflow-x: auto;
+}
+.settings-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.settings-tab:hover { color: var(--text); background: var(--surface-2); }
+.settings-tab[aria-current="page"] {
+  color: var(--text);
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+.settings-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.settings-panel {
+  padding: 18px;
+  overflow-y: auto;
+  max-width: 720px;
+  width: 100%;
+}
+.settings-panel-title { margin: 0 0 14px; font-size: 18px; font-weight: 700; }
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+.settings-row:last-child { border-bottom: 0; }
+.settings-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settings-row-label { font-size: 13px; font-weight: 600; }
+.settings-row-hint { font-size: 12px; color: var(--muted); }
+.settings-row button { flex: none; }
 
 /* Workflows catalog and editor */
 .workflows-view {

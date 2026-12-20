@@ -1,6 +1,7 @@
 import { closeChatTerminal, openChatTerminal } from "./chat.js";
 import { renderDrawer } from "./drawer.js";
 import { renderAll } from "./events.js";
+import { renderSettingsView } from "./settings.js";
 import { loadProjectCatalog, loadProjectDetail, openProjectConfirmModal, projectHasUnsavedChanges, renderProjectDetailLoading, renderProjectListPage } from "./projects.js";
 import { state } from "./state.js";
 import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, renderWorkflowDetailLoading, renderWorkflowListPage, workflowHasUnsavedChanges } from "./workflows.js";
@@ -9,6 +10,36 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
   export function currentLocationHash() {
     if (typeof window === "undefined" || !window.location) return "#/";
     return window.location.hash || "#/";
+  }
+
+  function parseSettingsRoute(path) {
+    if (path === "settings" || path === "settings/") return { kind: "projects", name: null };
+    if (path.startsWith("settings/")) {
+      const rest = path.slice("settings/".length);
+      if (rest === "projects" || rest === "projects/") return { kind: "projects", name: null };
+      if (rest.startsWith("projects/")) {
+        let name = rest.slice("projects/".length);
+        try {
+          name = decodeURIComponent(name);
+        } catch (_) {}
+        if (name) return { kind: "project-detail", name };
+        return { kind: "projects", name: null };
+      }
+      if (rest === "workflows" || rest === "workflows/") return { kind: "workflows", name: null };
+      if (rest.startsWith("workflows/")) {
+        let name = rest.slice("workflows/".length);
+        try {
+          name = decodeURIComponent(name);
+        } catch (_) {}
+        if (name) return { kind: "workflow-detail", name };
+        return { kind: "workflows", name: null };
+      }
+      if (rest === "ui" || rest.startsWith("ui/")) return { kind: "settings-ui", name: null };
+      if (rest === "terminal" || rest.startsWith("terminal/")) return { kind: "settings-terminal", name: null };
+      if (rest === "keybindings" || rest.startsWith("keybindings/")) return { kind: "settings-keybindings", name: null };
+      return { kind: "projects", name: null };
+    }
+    return null;
   }
 
   function parseHashRoute(hash) {
@@ -23,6 +54,7 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
         name = decodeURIComponent(name);
       } catch (_) {}
       if (name) return { kind: "project-detail", name };
+      return { kind: "projects", name: null };
     }
     if (path.startsWith("chat/")) {
       let name = path.slice("chat/".length);
@@ -38,18 +70,45 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
         name = decodeURIComponent(name);
       } catch (_) {}
       if (name) return { kind: "workflow-detail", name };
+      return { kind: "workflows", name: null };
     }
+    const settingsRoute = parseSettingsRoute(path);
+    if (settingsRoute) return settingsRoute;
     return { kind: "board", name: null };
   }
 
   function routeHash(route) {
     if (!route) return "#/";
-    if (route.kind === "projects") return "#/projects";
-    if (route.kind === "project-detail") return `#/projects/${encodeURIComponent(route.name || "")}`;
+    if (route.kind === "projects") return "#/settings/projects";
+    if (route.kind === "project-detail") return `#/settings/projects/${encodeURIComponent(route.name || "")}`;
     if (route.kind === "chat-terminal") return `#/chat/${encodeURIComponent(route.name || "")}`;
-    if (route.kind === "workflows") return "#/workflows";
-    if (route.kind === "workflow-detail") return `#/workflows/${encodeURIComponent(route.name || "")}`;
+    if (route.kind === "workflows") return "#/settings/workflows";
+    if (route.kind === "workflow-detail") return `#/settings/workflows/${encodeURIComponent(route.name || "")}`;
+    if (route.kind === "settings-ui") return "#/settings/ui";
+    if (route.kind === "settings-terminal") return "#/settings/terminal";
+    if (route.kind === "settings-keybindings") return "#/settings/keybindings";
     return "#/";
+  }
+
+  function canonicalHash(hash) {
+    const raw = String(hash || "");
+    if (!raw || raw === "#") return "#/";
+    if (!raw.startsWith("#/")) return raw;
+    const path = raw.slice(2);
+    const settingsOrLegacy = path === "settings" || path.startsWith("settings/") ||
+      path === "projects" || path.startsWith("projects/") ||
+      path === "workflows" || path.startsWith("workflows/");
+    if (!settingsOrLegacy) return raw;
+    return routeHash(parseHashRoute(raw));
+  }
+
+  function canonicalizeLocationHash() {
+    const current = currentLocationHash();
+    const canonical = canonicalHash(current);
+    if (current !== canonical && typeof window !== "undefined" && window.history && typeof window.history.replaceState === "function") {
+      window.history.replaceState(null, "", canonical);
+    }
+    return canonical;
   }
 
   function crumbsForRoute(route) {
@@ -84,7 +143,10 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
     const isWorkflows = kind === "workflows" || kind === "workflow-detail";
     const isProjects = kind === "projects" || kind === "project-detail";
     const isChat = kind === "chat-terminal";
-    const isSettings = isProjects || isWorkflows;
+    const isUi = kind === "settings-ui";
+    const isTerminal = kind === "settings-terminal";
+    const isKeybindings = kind === "settings-keybindings";
+    const isSettings = isProjects || isWorkflows || isUi || isTerminal || isKeybindings;
     const setHidden = (id, hidden) => {
       const el = document.getElementById(id);
       if (el) el.hidden = hidden;
@@ -95,42 +157,16 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
     setHidden("view-close-btn", isBoard);
     setHidden("settings-view", !isSettings);
     setHidden("chat-view", !isChat);
-    setHidden("workflows-view", !isWorkflows);
     setHidden("projects-view", !isProjects);
-  }
-
-  export function updateWorkflowsMenuButton() {
-    const btn = document.getElementById("workflows-btn");
-    if (!btn) return;
-    const active = state.routeKind === "workflows" || state.routeKind === "workflow-detail";
-    if (btn.classList && typeof btn.classList.toggle === "function") {
-      btn.classList.toggle("active", active);
-    }
-    if (typeof btn.setAttribute === "function") {
-      if (active) btn.setAttribute("aria-current", "page");
-      else if (typeof btn.removeAttribute === "function") btn.removeAttribute("aria-current");
-    }
-    const textEl = document.getElementById("workflows-menu-text");
-    if (textEl) textEl.textContent = active ? "Active" : "Open";
-  }
-
-  export function updateProjectsMenuButton() {
-    const btn = document.getElementById("projects-btn");
-    if (!btn) return;
-    const active = state.routeKind === "projects" || state.routeKind === "project-detail";
-    if (btn.classList && typeof btn.classList.toggle === "function") {
-      btn.classList.toggle("active", active);
-    }
-    if (typeof btn.setAttribute === "function") {
-      if (active) btn.setAttribute("aria-current", "page");
-      else if (typeof btn.removeAttribute === "function") btn.removeAttribute("aria-current");
-    }
-    const textEl = document.getElementById("projects-menu-text");
-    if (textEl) textEl.textContent = active ? "Active" : "Open";
+    setHidden("workflows-view", !isWorkflows);
+    setHidden("settings-ui-panel", !isUi);
+    setHidden("settings-terminal-panel", !isTerminal);
+    setHidden("settings-keybindings-panel", !isKeybindings);
   }
 
   export function renderRoute() {
-    const route = parseHashRoute(currentLocationHash());
+    const canonical = canonicalizeLocationHash();
+    const route = parseHashRoute(canonical);
     const nextHash = routeHash(route);
     const routeName = route.name || null;
     const changed = state.routeKind !== route.kind || state.workflowName !== routeName || state.projectName !== routeName;
@@ -145,8 +181,10 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
     closeChatTerminal();
     syncRouteVisibility(route);
     renderHeaderCrumbs(route);
-    updateWorkflowsMenuButton();
-    updateProjectsMenuButton();
+    const settingsKinds = ["projects", "project-detail", "workflows", "workflow-detail", "settings-ui", "settings-terminal", "settings-keybindings"];
+    if (settingsKinds.includes(route.kind)) {
+      renderSettingsView(route);
+    }
     if (route.kind === "board") {
       state.pendingNewWorkflow = null;
       state.workflowEditor = null;
@@ -181,13 +219,16 @@ import { loadWorkflowCatalog, loadWorkflowDetail, openWorkflowConfirmModal, rend
       loadWorkflowCatalog(true);
       return;
     }
+    if (route.kind === "settings-ui" || route.kind === "settings-terminal" || route.kind === "settings-keybindings") {
+      return;
+    }
     renderWorkflowDetailLoading(route.name);
     loadWorkflowDetail(route.name);
   }
 
   export function handleHashChange() {
-    const targetRoute = parseHashRoute(currentLocationHash());
-    const targetHash = routeHash(targetRoute);
+    const targetHash = canonicalizeLocationHash();
+    const targetRoute = parseHashRoute(targetHash);
     const dirtyWorkflow = workflowHasUnsavedChanges();
     const dirtyProject = projectHasUnsavedChanges();
     if (state.appliedHash && targetHash !== state.appliedHash && (dirtyWorkflow || dirtyProject)) {
