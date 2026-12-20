@@ -143,37 +143,19 @@ func (c Config) CloseTabsFor(project string) bool {
 	return c.Defaults.Coordinator.CloseTabs
 }
 
-// checkProfile rejects a harness profile name that is unknown or that the
-// configured executor cannot run. herdr-core and herdr-app launch pi only:
-// they read agent status from pi's own terminal reports.
+// checkProfile rejects a harness profile name that is not configured.
 func (c Config) checkProfile(where, name string) error {
-	profile, err := c.Profile(name)
-	if err != nil {
+	if _, err := c.Profile(name); err != nil {
 		return fmt.Errorf("%s: %w", where, err)
-	}
-	if !c.profileEnabled(profile) {
-		return fmt.Errorf("%s: executor %s only runs the pi harness, but profile %q is type %q", where, c.Defaults.Executor, name, profile.Type)
 	}
 	return nil
 }
 
-// profileEnabled reports whether the configured executor can run the profile.
-func (c Config) profileEnabled(profile HarnessProfile) bool {
-	switch c.Defaults.Executor {
-	case ExecutorHerdrcore, ExecutorHerdrapp:
-		return profile.Type == "pi"
-	}
-	return true
-}
-
-// EnabledProfileNames returns, sorted, the names of the harness profiles the
-// configured executor can run.
-func (c Config) EnabledProfileNames() []string {
+// ProfileNames returns the names of the configured harness profiles, sorted.
+func (c Config) ProfileNames() []string {
 	names := make([]string, 0, len(c.Harnesses))
-	for name, profile := range c.Harnesses {
-		if c.profileEnabled(profile) {
-			names = append(names, name)
-		}
+	for name := range c.Harnesses {
+		names = append(names, name)
 	}
 	sort.Strings(names)
 	return names
@@ -229,10 +211,8 @@ func (c Config) Validate() error {
 		return err
 	}
 	if c.Defaults.Chat.Harness != "" {
-		// Chat runs as a direct child of the service, so the executor's
-		// harness limits do not apply: the profile only has to exist.
-		if _, err := c.Profile(c.Defaults.Chat.Harness); err != nil {
-			return fmt.Errorf("default chat: %w", err)
+		if err := c.checkProfile("default chat", c.Defaults.Chat.Harness); err != nil {
+			return err
 		}
 	}
 	if len(c.Projects) == 0 {

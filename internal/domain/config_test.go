@@ -59,10 +59,6 @@ func TestConfigValidateHarnessProfiles(t *testing.T) {
 		"unknown coordinator": {func(c *Config) {
 			c.Coordinators = map[string]Coordinator{"c": {ID: "c", Prompt: "p", Harness: "nope", MaxDeaths: 1}}
 		}, `unknown harness profile "nope"`},
-		"claude under herdr-core": {func(c *Config) {
-			c.Defaults.Executor = ExecutorHerdrcore
-			c.Defaults.Harness = "claude"
-		}, "only runs the pi harness"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -85,5 +81,16 @@ func TestConfigCheckWorkflowHarnesses(t *testing.T) {
 	bad := []WorkflowStep{{ID: "g", Steps: []WorkflowStep{{ID: "b", Harness: "nope"}}}}
 	if err := cfg.CheckWorkflowHarnesses(bad); err == nil || !strings.Contains(err.Error(), `step "b"`) {
 		t.Fatalf("CheckWorkflowHarnesses() = %v, want unknown profile error for step b", err)
+	}
+}
+
+func TestConfigValidateClaudeUnderHerdrExecutors(t *testing.T) {
+	for _, executor := range []string{ExecutorHerdrcore, ExecutorHerdrapp} {
+		cfg := validConfigWithExecutor(executor)
+		cfg.Defaults.Harness = "claude"
+		cfg.Defaults.Coordinator.Harness = "claude"
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate() under %s error = %v, want a claude profile accepted", executor, err)
+		}
 	}
 }

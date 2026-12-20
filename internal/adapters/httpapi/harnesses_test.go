@@ -12,14 +12,14 @@ import (
 	"github.com/kasappeal/lassie/internal/domain"
 )
 
-func TestHarnessesListsEnabledProfiles(t *testing.T) {
+func TestHarnessesListsProfiles(t *testing.T) {
 	tests := []struct {
 		name     string
 		executor string
 		want     []string
 	}{
-		{"herdr runs every profile", domain.ExecutorHerdr, []string{"claude-sonnet", "pi-deepseek"}},
-		{"herdr-core only runs pi profiles", domain.ExecutorHerdrcore, []string{"pi-deepseek"}},
+		{"herdr", domain.ExecutorHerdr, []string{"claude-sonnet", "pi-deepseek"}},
+		{"herdr-core", domain.ExecutorHerdrcore, []string{"claude-sonnet", "pi-deepseek"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

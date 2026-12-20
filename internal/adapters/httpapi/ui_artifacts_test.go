@@ -15,7 +15,7 @@ func TestUIArtifacts(t *testing.T) {
 	api := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{}, nil, nil)
 	recorder := httptest.NewRecorder()
 	api.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
-	body := recorder.Body.String()
+	body := uiSource(t)
 
 	for _, fragment := range []string{`id="new-run-file-input"`, `id="new-run-browse-btn"`, `id="new-run-file-list"`, `form.append("file", file, file.name)`, `payload.artifacts_from = run.id`} {
 		if !strings.Contains(body, fragment) {

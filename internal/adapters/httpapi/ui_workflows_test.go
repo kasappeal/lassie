@@ -2,25 +2,14 @@ package httpapi_test
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
-
-	"github.com/kasappeal/lassie/internal/adapters/httpapi"
-	"github.com/kasappeal/lassie/internal/domain"
 )
 
 func uiBody(t *testing.T) string {
 	t.Helper()
-	server := httpapi.New(&fakeSubmitter{}, &fakeRuns{}, &fakeWorkflows{}, domain.Config{}, nil, nil)
-	recorder := httptest.NewRecorder()
-	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("GET / status = %d, want 200", recorder.Code)
-	}
-	return recorder.Body.String()
+	return uiSource(t)
 }
 
 func TestUIWorkflowPagesMarkup(t *testing.T) {
@@ -47,6 +36,9 @@ func TestUIWorkflowPagesMarkup(t *testing.T) {
 		`Changes apply to new runs only.`,
 		`workflow-step-prompt-highlight`,
 		`workflow-validation-summary`,
+		`Harness profile`,
+		`data-workflow-field="harness"`,
+		`function workflowHarnessOptionsHTML`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("GET / body is missing %q", want)
@@ -233,6 +225,38 @@ assert(state.workflowEditor.serverErrors.length === 0, "duplication must clear s
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("workflow step duplicate routing JS check failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestUIWorkflowEditorHarnessProfileDropdown(t *testing.T) {
+	body := uiBody(t)
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH; skipping JS execution check")
+	}
+	src, err := extractJSFunction(body, "workflowHarnessOptionsHTML")
+	if err != nil {
+		t.Fatalf("extract workflowHarnessOptionsHTML: %v", err)
+	}
+	script := `
+const escapeHTML = v => String(v);
+const state = { harnessProfiles: { default: "pi-deepseek", harnesses: [{ name: "claude-sonnet" }, { name: "pi-deepseek" }] } };
+` + src + `
+const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
+const none = workflowHarnessOptionsHTML("");
+assert(none.includes('<option value="" selected>default (pi-deepseek)</option>'), "empty value selects the default: " + none);
+assert(none.includes('>claude-sonnet</option>') && none.includes('>pi-deepseek</option>'), "lists the profiles: " + none);
+const picked = workflowHarnessOptionsHTML("claude-sonnet");
+assert(picked.includes('<option value="claude-sonnet" selected>'), "selects the step's profile: " + picked);
+const unknown = workflowHarnessOptionsHTML("old-profile");
+assert(unknown.includes('value="old-profile" selected>old-profile (not available)'), "keeps an unlisted value selectable: " + unknown);
+state.harnessProfiles = null;
+assert(workflowHarnessOptionsHTML("").includes('>default</option>'), "works before the profiles load");
+`
+	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("harness dropdown JS check failed: %v\n%s", err, string(out))
 	}
 }
 

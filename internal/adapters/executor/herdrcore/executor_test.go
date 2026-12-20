@@ -236,7 +236,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			t.Fatalf("hc calls = %d, want spawn, readiness get, send --wait", len(runner.calls))
 		}
 		wantSpawn := "run --bg --name lassie-run1 --cwd /project --label lassie-run=run-1 -- " +
-			"/usr/bin/env PI_PROGRAM_STATUS=1 LASSIE_RUN_ID=run-1 LASSIE_SOCKET=sock LASSIE_BIN=lassie LASSIE_ROLE=coordinator " + piProgram()
+			"/usr/bin/env PI_PROGRAM_STATUS=1 LASSIE_RUN_ID=run-1 LASSIE_SOCKET=sock LASSIE_BIN=lassie LASSIE_ROLE=coordinator " + harnessProgram("pi")
 		if got := strings.Join(runner.calls[0].args, " "); got != wantSpawn {
 			t.Errorf("spawn args = %q, want %q", got, wantSpawn)
 		}
@@ -380,7 +380,7 @@ func TestExecutorCoordinateRun(t *testing.T) {
 			"LASSIE_RUN_DIR='/project'",
 			"LASSIE_STEP_SCRIPT='/project/.lassie/step.sh'",
 			shellQuote("/project/.lassie/step.sh"),
-			shellQuote(piProgram()),
+			shellQuote(harnessProgram("pi")),
 		}
 		for _, want := range wantFragments {
 			if !strings.Contains(line, want) {
@@ -590,7 +590,7 @@ func TestStartStepAgent(t *testing.T) {
 		}
 		wantSpawn := "run --bg --name lassie-run1-implement --cwd /project --label lassie-run=run-1 -- " +
 			"/usr/bin/env PI_PROGRAM_STATUS=1 LASSIE_RUN_ID=run-1 LASSIE_ROLE=worker LASSIE_STEP_ID=implement " +
-			piProgram() + " --model demo/model --thinking high"
+			harnessProgram("pi") + " --model demo/model --thinking high"
 		if got := strings.Join(runner.calls[0].args, " "); got != wantSpawn {
 			t.Errorf("spawn args = %q, want %q", got, wantSpawn)
 		}
@@ -615,19 +615,88 @@ func TestStartStepAgent(t *testing.T) {
 		}
 	})
 
-	t.Run("a harness other than pi is refused, not replaced by pi", func(t *testing.T) {
+	t.Run("a harness without an adapter is refused, not replaced by pi", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Harness: "codex"},
+		}}
+		runner := &fakeRunner{}
+		noAdapter := coordinatorProjects()
+		noAdapter.Harnesses["codex"] = domain.HarnessProfile{Type: "codex"}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), noAdapter, testCatalog(), "", "sock", "lassie")
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err == nil || !strings.Contains(err.Error(), `harness "codex"`) {
+			t.Fatalf("StartStepAgent() error = %v, want the codex harness refused", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Errorf("calls = %v, want nothing launched", runner.calls)
+		}
+	})
+
+	t.Run("claude launches the claude program with its own flags", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Harness: "claude-opus"},
+		}}
+		runner := &fakeRunner{responses: []response{
+			runResponse("lassie-run1-implement"),
+			terminalResponse("lassie-run1-implement", true),
+		}}
+		opus := coordinatorProjects()
+		opus.Harnesses["claude-opus"] = domain.HarnessProfile{Type: "claude", Model: "opus", Thinking: "high"}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), opus, testCatalog(), "", "sock", "lassie")
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
+			t.Fatalf("StartStepAgent() unexpected error: %v", err)
+		}
+		if got := strings.Join(runner.calls[0].args, " "); !strings.HasSuffix(got, harnessProgram("claude")+" --model opus --effort high") {
+			t.Errorf("spawn args = %q, want the claude program with --model and --effort", got)
+		}
+	})
+
+	t.Run("claude through a step script types the claude program", func(t *testing.T) {
 		store := newStore(t)
 		run := newCoordinatorRun(t, store)
 		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
 			{ID: "implement", Type: domain.StepTypeAgent, Harness: "claude"},
 		}}
-		runner := &fakeRunner{}
-		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
-		if _, err := executor.StartStepAgent(ctx, run, "implement"); err == nil || !strings.Contains(err.Error(), `harness "claude"`) {
-			t.Fatalf("StartStepAgent() error = %v, want the claude harness refused", err)
+		projects := coordinatorProjects()
+		project := projects.Projects["demo"]
+		project.StepScript = "/project/.lassie/step.sh"
+		projects.Projects["demo"] = project
+		runner := &fakeRunner{responses: []response{
+			runResponse("lassie-run1-implement"),
+			{output: `{"turn":1,"started":true,"status":"working"}`},
+			terminalResponse("lassie-run1-implement", true),
+		}}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), projects, testCatalog(), "", "sock", "lassie")
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
+			t.Fatalf("StartStepAgent() unexpected error: %v", err)
 		}
-		if len(runner.calls) != 0 {
-			t.Errorf("calls = %v, want nothing launched", runner.calls)
+		if line := runner.calls[1].args[2]; !strings.HasSuffix(line, shellQuote("/project/.lassie/step.sh")+" "+shellQuote(harnessProgram("claude"))) {
+			t.Errorf("launch line = %q, want the script then the claude program", line)
+		}
+	})
+
+	t.Run("a folder trust prompt fails the start with a clear error", func(t *testing.T) {
+		store := newStore(t)
+		run := newCoordinatorRun(t, store)
+		run.Workflow = domain.WorkflowSnapshot{Version: 1, Name: "quick-fix", Steps: []domain.WorkflowStep{
+			{ID: "implement", Type: domain.StepTypeAgent, Harness: "claude"},
+		}}
+		runner := &fakeRunner{responses: []response{
+			runResponse("lassie-run1-implement"),
+			{output: `{"address":"t1","name":"lassie-run1-implement","state":"live","status":{"app":"claude-code","kind":"permission","msg":"trust this folder","state":"blocked"},"reported":true,"turn":0}`},
+		}}
+		executor := NewExecutor(NewClient(runner), store, filepath.Join(t.TempDir(), "artifacts"), coordinatorProjects(), testCatalog(), "", "sock", "lassie")
+		_, err := executor.StartStepAgent(ctx, run, "implement")
+		if err == nil || !strings.Contains(err.Error(), "trust this folder") {
+			t.Fatalf("StartStepAgent() error = %v, want the trust prompt named", err)
+		}
+		for _, call := range runner.calls {
+			if call.args[0] == "send" || call.args[0] == "keys" {
+				t.Errorf("call %v answered the prompt; Lassie must not", call.args)
+			}
 		}
 	})
 
@@ -650,15 +719,15 @@ func TestStartStepAgent(t *testing.T) {
 		if _, err := executor.StartStepAgent(ctx, run, "implement"); err != nil {
 			t.Fatalf("StartStepAgent() unexpected error: %v", err)
 		}
-		if got := strings.Join(runner.calls[0].args, " "); !strings.HasSuffix(got, piProgram()+" --thinking high --worker") {
+		if got := strings.Join(runner.calls[0].args, " "); !strings.HasSuffix(got, harnessProgram("pi")+" --thinking high --worker") {
 			t.Errorf("spawn args = %q, want the profile's args after the launch flags", got)
 		}
-		args, err := executor.coordinatorLaunchArgs(run)
+		_, args, err := executor.coordinatorLaunchArgs(run)
 		if err != nil {
 			t.Fatalf("coordinatorLaunchArgs() unexpected error: %v", err)
 		}
 		if got := strings.Join(args, " "); got != "--coordinator" {
-			t.Errorf("coordinator launch args = %q, want only the coordinator profile's args", got)
+			t.Errorf("coordinator launch args = %q, want only the coordinator defaults' params", got)
 		}
 	})
 
@@ -717,7 +786,7 @@ func TestStartStepAgent(t *testing.T) {
 			"LASSIE_RUN_DIR='/project'",
 			"LASSIE_STEP_SCRIPT='/project/.lassie/step.sh'",
 			shellQuote("/project/.lassie/step.sh"),
-			shellQuote(piProgram()),
+			shellQuote(harnessProgram("pi")),
 		} {
 			if !strings.Contains(line, want) {
 				t.Errorf("launch line missing %q:\n%s", want, line)

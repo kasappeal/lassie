@@ -218,7 +218,7 @@ With `args: ["--foo"]` on that profile, the launch ends with `--thinking high --
 
 ### Claude
 
-[Claude Code](https://docs.claude.com/en/docs/claude-code) is Anthropic's terminal coding agent (`type: claude`). It runs under the `herdr` and `orca` executors; `herdr-core` and `herdr-app` run pi alone.
+[Claude Code](https://docs.claude.com/en/docs/claude-code) is Anthropic's terminal coding agent (`type: claude`). It runs under every executor except `fake`.
 
 | Setting | claude flag | Values |
 | --- | --- | --- |
@@ -238,7 +238,7 @@ Under Orca, Lassie types the launch command into the terminal:
 claude --model opus --effort high
 ```
 
-**Trust the project once.** Claude asks "do you trust this folder?" the first time it starts in a repository, and waits there. Lassie cannot answer that prompt, so the session never becomes ready and the run fails at start with an `agent_not_ready` error from Herdr. Run `claude` once in the project's main checkout and accept. Claude Code 2.1.63 and later remember the answer for every worktree of that repository, so runs in Lassie's worktrees do not ask again. `--dangerously-skip-permissions` does not skip this prompt.
+**Trust the project once.** Claude asks "do you trust this folder?" the first time it starts in a repository, and waits there. Lassie cannot answer that prompt, so the session never becomes ready and the run fails at start with an `agent_not_ready` error from Herdr. Under `herdr-core` and `herdr-app`, Lassie sees the agent blocked before its first turn and fails the start with an error that names the prompt; Lassie never answers it. Run `claude` once in the project's main checkout and accept. Claude Code 2.1.63 and later remember the answer for every worktree of that repository, so runs in Lassie's worktrees do not ask again. `--dangerously-skip-permissions` does not skip this prompt.
 
 Unlike pi, Claude asks for permission before it runs commands or edits files, unless its own settings or flags say otherwise. Lassie passes no permission flag, so Claude follows its own settings (`~/.claude/settings.json` and the project's `.claude/settings.json`). When Claude waits for a permission answer, Herdr reports the agent as blocked:
 

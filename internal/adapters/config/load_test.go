@@ -406,8 +406,6 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{name: "removed defaults.model", content: head + "defaults:\n  harness: pi\n  model: x\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "removed coordinator thinking", content: head + defaultsYAML + "coordinators:\n  boss:\n    prompt: hi\n    thinking: low\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "removed harness_params", content: head + "defaults:\n  harness: pi\n  harness_params: [x]\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "claude workers under herdr-core", content: head + "defaults:\n  executor: herdr-core\n  harness: claude\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
-		{name: "claude coordinator under herdr-app", content: head + "defaults:\n  executor: herdr-app\n  harness: pi\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "unknown executor", content: head + "defaults:\n  harness: pi\n  executor: cloud\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n"},
 		{name: "project references unknown coordinator", content: head + defaultsYAML + "projects:\n  lassie:\n    path: /lassie\n    coordinator: boss\n"},
 		{name: "project allowlist with empty name", content: head + defaultsYAML + "projects:\n  lassie:\n    path: /lassie\n    workflows: [\"\"]\n"},
@@ -430,6 +428,13 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 				t.Fatal("Load() error = nil, want validation or decoding error")
 			}
 		})
+	}
+}
+
+func TestLoadClaudeUnderHerdrCore(t *testing.T) {
+	path := writeConfig(t, "version: 1\n"+profiles+"defaults:\n  executor: herdr-core\n  harness: claude\n  coordinator:\n    harness: claude\nprojects:\n  lassie:\n    path: /lassie\n")
+	if _, err := Load(path); err != nil {
+		t.Fatalf("Load() error = %v, want claude accepted under herdr-core", err)
 	}
 }
 

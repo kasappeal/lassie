@@ -86,6 +86,7 @@ func New(submitter RunSubmitter, runs RunReader, workflows app.WorkflowSource, p
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", server.handleUI)
+	mux.HandleFunc("GET /ui/{file}", server.handleUIAsset)
 	mux.HandleFunc("GET /favicon.svg", server.handleFavicon)
 	mux.HandleFunc("GET /v1/health", server.handleHealth)
 	mux.HandleFunc("POST /v1/reload", server.handleReload)
@@ -210,7 +211,7 @@ type harnessesResponse struct {
 func (s *Server) handleHarnesses(w http.ResponseWriter, r *http.Request) {
 	cfg := s.currentConfig()
 	profiles := []harnessProfileResponse{}
-	for _, name := range cfg.EnabledProfileNames() {
+	for _, name := range cfg.ProfileNames() {
 		profile := cfg.Harnesses[name]
 		profiles = append(profiles, harnessProfileResponse{Name: name, Type: profile.Type, Model: profile.Model, Thinking: profile.Thinking})
 	}

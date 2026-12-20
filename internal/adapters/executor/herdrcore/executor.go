@@ -110,20 +110,19 @@ func (e Executor) AttachCommand(session string) ([]string, error) {
 	return Attach(session), nil
 }
 
-// profileLaunch turns a harness profile into the launch arguments: the
-// adapter's flags for model and thinking, then the profile's own args. The
-// profile's type goes to the adapter so that one this executor cannot run
-// fails here instead of silently starting pi.
-func profileLaunch(cfg domain.Config, name string) ([]string, error) {
+// profileLaunch turns a harness profile into the harness type and the launch
+// arguments: the adapter's flags for model and thinking, then the profile's
+// own args.
+func profileLaunch(cfg domain.Config, name string) (string, []string, error) {
 	profile, err := cfg.Profile(name)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	args, err := HarnessLaunchArgs(profile.Type, profile.Model, profile.Thinking)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	return append(args, profile.Args...), nil
+	return profile.Type, append(args, profile.Args...), nil
 }
 
 func (e Executor) promptContext(run domain.TaskRun) domain.PromptContext {
@@ -636,7 +635,7 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 	}
 
 	agentName := coordinatorAgentName(run.ID, 0)
-	launchArgs, err := e.coordinatorLaunchArgs(run)
+	harness, launchArgs, err := e.coordinatorLaunchArgs(run)
 	if err != nil {
 		return sessionInfo{}, err
 	}
@@ -651,7 +650,7 @@ func (e Executor) coordinatorSession(ctx context.Context, run domain.TaskRun, ru
 			return sessionInfo{}, err
 		}
 	}
-	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs); err != nil {
+	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, harness, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 	e.nameWindowTab(ctx, run, agentName, "coordinator")
@@ -697,11 +696,11 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, at
 	runDir := e.stepRunDir(run)
 
 	agentName := coordinatorAgentName(run.ID, attempt)
-	launchArgs, err := e.coordinatorLaunchArgs(run)
+	harness, launchArgs, err := e.coordinatorLaunchArgs(run)
 	if err != nil {
 		return sessionInfo{}, err
 	}
-	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, launchArgs); err != nil {
+	if err := e.startAgentTerminal(ctx, run, runDir, "coordinator", "", agentName, harness, launchArgs); err != nil {
 		return sessionInfo{}, fmt.Errorf("start coordinator agent %q: %w", agentName, err)
 	}
 	e.nameWindowTab(ctx, run, agentName, "coordinator")
@@ -724,9 +723,9 @@ func (e Executor) replaceCoordinator(ctx context.Context, run domain.TaskRun, at
 	return sessionInfo{agentName: agentName}, nil
 }
 
-// coordinatorLaunchArgs resolves the referenced coordinator's harness
-// settings; the built-in persona runs on the configured defaults.
-func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) ([]string, error) {
+// coordinatorLaunchArgs resolves the referenced coordinator's harness and its
+// launch arguments; the built-in persona runs on the configured defaults.
+func (e Executor) coordinatorLaunchArgs(run domain.TaskRun) (string, []string, error) {
 	cfg := e.configForRun(run.ID)
 	name := cfg.Defaults.Coordinator.Harness
 	if project, ok := cfg.Projects[run.Project]; ok && project.Coordinator != "" {
@@ -773,14 +772,14 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 	if profileName == "" {
 		profileName = cfg.Defaults.Harness
 	}
-	launchArgs, err := profileLaunch(cfg, profileName)
+	harness, launchArgs, err := profileLaunch(cfg, profileName)
 	if err != nil {
 		return app.StepSession{}, fmt.Errorf("resolve launch settings for step %q: %w", stepID, err)
 	}
 
 	runDir := e.stepRunDir(run)
 	agentName := stepAgentName(run.ID, stepID, stepAttemptsFor(run, stepID))
-	if err := e.startAgentTerminal(ctx, run, runDir, "worker", stepID, agentName, launchArgs); err != nil {
+	if err := e.startAgentTerminal(ctx, run, runDir, "worker", stepID, agentName, harness, launchArgs); err != nil {
 		return app.StepSession{}, fmt.Errorf("start agent %q: %w", agentName, err)
 	}
 	tabID := e.nameWindowTab(ctx, run, agentName, stepID)
@@ -861,17 +860,18 @@ func scriptCommandLine(vars []envVar, script, program string, launchArgs []strin
 	return strings.Join(parts, " ")
 }
 
-func piProgram() string {
-	if path, err := exec.LookPath("pi"); err == nil {
+// harnessProgram resolves the executable of a harness kind.
+func harnessProgram(kind string) string {
+	if path, err := exec.LookPath(kind); err == nil {
 		return path
 	}
-	return "pi"
+	return kind
 }
 
 // startAgentTerminal spawns an agent terminal either directly (env prefix +
-// pi) or through the project's step script (plain shell then one env-prefixed
-// line), then waits for pi to report readiness.
-func (e Executor) startAgentTerminal(ctx context.Context, run domain.TaskRun, runDir, role, stepID, name string, launchArgs []string) error {
+// harness program) or through the project's step script (plain shell then one
+// env-prefixed line), then waits for the agent to report readiness.
+func (e Executor) startAgentTerminal(ctx context.Context, run domain.TaskRun, runDir, role, stepID, name, harness string, launchArgs []string) error {
 	script := ""
 	if project, ok := e.configForRun(run.ID).Projects[run.Project]; ok {
 		script = project.StepScript
@@ -880,7 +880,7 @@ func (e Executor) startAgentTerminal(ctx context.Context, run domain.TaskRun, ru
 
 	if script == "" {
 		argv := append([]string{"/usr/bin/env"}, directEnvArgs(e.agentEnv(run, runDir, role, stepID, ""))...)
-		argv = append(argv, piProgram())
+		argv = append(argv, harnessProgram(harness))
 		argv = append(argv, launchArgs...)
 		if _, err := e.client.RunTerminal(ctx, name, runDir, run.ID, argv, labels...); err != nil {
 			return fmt.Errorf("spawn agent terminal %q: %w", name, err)
@@ -889,7 +889,7 @@ func (e Executor) startAgentTerminal(ctx context.Context, run domain.TaskRun, ru
 		if _, err := e.client.RunTerminal(ctx, name, runDir, run.ID, nil, labels...); err != nil {
 			return fmt.Errorf("spawn shell terminal %q: %w", name, err)
 		}
-		line := scriptCommandLine(e.agentEnv(run, runDir, role, stepID, script), script, piProgram(), launchArgs)
+		line := scriptCommandLine(e.agentEnv(run, runDir, role, stepID, script), script, harnessProgram(harness), launchArgs)
 		if _, err := e.client.Send(ctx, name, line); err != nil {
 			return fmt.Errorf("launch agent %q through %q: %w", name, script, err)
 		}
@@ -902,6 +902,11 @@ func (e Executor) waitForAgentReady(ctx context.Context, name string) error {
 	for {
 		terminal, err := e.client.Get(ctx, name)
 		if err == nil && terminal.Reported {
+			// Blocked before the first turn is Claude's folder trust prompt.
+			// Lassie never answers dialogs for the user.
+			if terminal.Status != nil && terminal.Status.State == "blocked" && terminal.Turn == 0 {
+				return fmt.Errorf("agent %q is blocked before its first turn (%s); if it asks to trust the folder, run the harness once in the project's main checkout and accept", name, terminal.Status.Message)
+			}
 			return nil
 		}
 		if err != nil && !isNotFound(err) {
