@@ -25,6 +25,7 @@ Service lifecycle:
   up [-d]                        start the service; -d spawns it detached
   down                           stop the service and wait for the drain
   reload [--json]                reload config.yaml and workflow files
+  doctor [--json]                review the whole setup (config, workflows, scripts, binaries)
 
 Runs:
   run [-w <workflow>] [--project <name>] [--title <title>] [--source <source>] [--file <path>...] <task input...>
@@ -76,6 +77,8 @@ func dispatch(args []string) error {
 		return runDown(paths)
 	case "reload":
 		return runReloadCommand(paths, rest)
+	case "doctor":
+		return runDoctorCommand(paths, rest)
 	case "status":
 		return runStatusCommand(paths, rest)
 	case "attach":
