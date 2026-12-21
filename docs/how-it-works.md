@@ -8,7 +8,7 @@ What happens, in order, from the moment you submit a task until the run is settl
 - **The ledger** is the service's SQLite database: runs, steps, and an append-only event log. Every change of state is written there together with the event that explains it.
 - **The coordinator** is a coding agent that acts as the run's manager. Lassie starts one per run. It picks the workflow, briefs the workers, checks their work, and reports each step.
 - **Workers** are coding agents that do the work of one step each. They do not report to Lassie; the coordinator does.
-- **The executor** is how Lassie starts and watches agents. Today it drives agents inside [Herdr](https://herdr.dev); see [Executors](#executors).
+- **The executor** is how Lassie starts and watches agents. Today it can drive agents through Herdr, herdr-core/herdr-app, Orca, or T3 Code; see [Executors](#executors).
 - **The harness** is the coding agent that runs as coordinator and workers. It is [pi](https://github.com/badlogic/pi-mono) or [Claude Code](https://docs.claude.com/en/docs/claude-code); see [Harnesses](#harnesses).
 
 Lassie does the deterministic part: states, limits, retries, records. The coordinator does the judgment part: which plan fits, how to brief, whether the work is really done.
@@ -116,6 +116,9 @@ Anything ambiguous ends in `waiting_for_user`. Lassie never guesses.
 The executor is the environment Lassie starts and watches agents in. You choose it with `defaults.executor`, which is read once when the service starts:
 
 - `herdr`: real agents in Herdr panes (below).
+- `herdr-core`, `herdr-app`: real agents through herdr-core's `hc` CLI (`herdr-app` adds Herdr Desktop spaces and tabs).
+- `orca`: terminal agent sessions through the Orca CLI.
+- `t3`: real agents in T3 Code threads against a locally running T3 server (below).
 - `fake`: a deterministic stand-in with no agents, to try the machinery. A step whose input contains "fail" fails.
 
 The executor decides *where* agents run and how they are watched. *Which* agent runs there is the [harness](#harnesses).
@@ -167,19 +170,78 @@ The Herdr agent state drives the rest. A worker that is `done` or `idle` has fin
 - In the Web UI, the run detail has an `Attach` button for the coordinator and one on each step with a live session. It opens the session as a terminal in the browser (under `herdr`, `herdr-core`, and `herdr-app`). Closing it only detaches; the agent keeps running. What you type goes straight to the agent and is not recorded in the run's history. Under `herdr` only one client can be attached to a session at a time.
 - You can also open the run's 🐶 workspace in Herdr and read or type in any tab.
 
+### T3 Code
+
+[T3 Code](https://github.com/pingdotgg/t3code) is a local server with web, desktop, and mobile clients that wraps provider agents. Under `defaults.executor: t3`, Lassie drives it through the `t3 thread` CLI against a locally running T3 server (`t3 serve`, or `t3 service install` for a background service). Only local T3 servers are supported; remote environments are out of scope.
+
+#### Threads, projects, and titles
+
+Each session is one **T3 thread**, identified by its opaque thread id (persisted in run metadata as `agent_name`, with `pane_id` equal to it; step workers as `agent_name.<step>` and `pane_id.<step>`). The run directory (Lassie's worktree, or the project checkout when there is no worktree) is the thread's T3 project; Lassie never uses T3's `--worktree`. A thread is titled `🐶 <title> · coordinator` or `🐶 <title> · <step>`, where `<title>` is the explicit or coordinator-refined task title, falling back to the title derived from the task input, then the run id. T3 has no rename command, so `RenameRunWorkspace` is a no-op and earlier threads keep their original title; threads started after triage still get the refined title. T3 also has no close-thread command, so threads remain in T3 after a run is deleted and `close_tabs` has no effect.
+
+#### Starting a session: bootstrap, then persist, then prompt
+
+`t3 thread start` always takes a message and returns the thread id only after accepting it, so an id cannot exist before a first message. Lassie therefore sends a short **bootstrap** first: the `## Environment` block, the run id, the role (and step id for workers), and "reply `ready` and wait for your instructions". Then it persists the thread id and, for the coordinator, `executor`, `agent_name`, `pane_id`, `coordinator_attempt`, and the `execution_started` event. Only then does it wait for the bootstrap turn to settle (the readiness barrier, up to 2 minutes), so the real briefing or step prompt is sent to an idle thread and is never mistaken for the bootstrap reply. A thread that needs input or fails before `ready` fails the start with its thread id and T3's detail. The worker's thread id is persisted by the coordinator service after `StartStepAgent` returns and before the step prompt is delivered. A crash between `thread start` and persisting the id leaves only a harmless bootstrap-only thread; Lassie does not adopt orphan threads.
+
+After a service restart, a persisted coordinator thread is **observed only** (`thread show` polling); its briefing is never sent twice.
+
+#### Prompting and watching
+
+| What | T3 command |
+| --- | --- |
+| Create a thread with its bootstrap (no wait) | `t3 thread start <project> <message> --provider <id> --model <slug> --option k=v --title <title> --json` |
+| Deliver a message without waiting | `t3 thread send <id> <message>` |
+| Brief the coordinator or block for a turn's outcome | `t3 thread send <id> <message> --wait --json` |
+| Read a thread's state and messages | `t3 thread show <id> --json` |
+| List threads | `t3 thread list --json` (T3 CLI; Lassie does not use it) |
+
+`thread send` without `--wait` is submission, not a blocking conversation. On a busy thread it queues the message as the next turn; on a thread waiting on a question it delivers the message as the answer, which is how `lassie answer` resumes a blocked coordinator. `--wait` exits `0` for done, `1` for failed or stopped (treated as `unknown`), and `2` for needs input (`blocked`); failure detail goes into the step output, and `wait-step` keeps its existing `done|idle|blocked|unknown` vocabulary.
+
+T3 has no assumed blocking state query, so waiting is a stateless poll of `thread show` every 2 seconds. A thread is **settled** when:
+
+- its state is `NeedsInput` → `blocked`;
+- its state is `Failed` or `Stopped` → `unknown`;
+- its state is `Idle` **and** the last message is the assistant's → `done`.
+
+Anything else (running, queued, or `Idle` with the user's message last, i.e. a send the server has not started yet) keeps polling. Cancellation or a missing thread gives `unknown`. A `blocked` coordinator moves the run to `waiting_for_user` with door `agent`. A coordinator that fails, stops, or ends its turn without settling the run is replaced with a handoff briefing up to `max_deaths`; the replacement attempt is persisted as `coordinator_attempt`, and its `coordinator_replaced` event id includes the attempt so restarts cannot reuse an id.
+
+#### Coordinator environment
+
+The agent process inherits the **T3 server's** environment, and `thread start` has no environment flag. For coordinators the only channel is the briefing (and the worker bootstrap): both start with an `## Environment` block telling the agent to export `LASSIE_RUN_ID`, `LASSIE_SOCKET`, `LASSIE_BIN`, `XDG_RUNTIME_DIR` (the socket's directory; the `lassie` CLI finds the service through it), and a `PATH` that includes the binary's directory before the first `lassie` command, and again if a shell restarts. This is an instruction to the agent, not an enforced environment. The most reliable setup is to start the T3 server from the same login environment as `lassie up`; whether an agent obeys the block and whether the T3 server can reach Lassie's socket are unverified against a real T3.
+
+#### Command steps and permissions
+
+Command steps do not use a T3 thread. Lassie runs `/bin/bash -c <rendered command>` as a local subprocess of the service in the run directory, with the service environment plus `LASSIE_RUN_ID` and `LASSIE_STEP_ID`. Its combined stdout and stderr are captured, it is judged by exit code, its summary is the usual tail plus `FAIL`/`panic:` lines (or `command exited N with no output`), and a 15-minute timeout kills its process group and fails the step. It is not visible in any terminal and is not wrapped by `step_script` (which is a configuration error under `t3`).
+
+Permissions follow T3's own runtime mode. If a thread blocks on a permission approval, Lassie reports it as `blocked` and never answers it; a blocked coordinator waits for you through door `agent`, and a blocked worker is reported to the coordinator.
+
+#### Not supported under `t3`
+
+- Attach: T3 threads are not attachable (`ErrAttachUnsupported`; the Web UI omits `attachable` and hides Attach buttons).
+- `step_script`: a non-empty resolved script is a configuration error naming the project.
+- Thread rename, thread closing, workspace closing, and `close_tabs`.
+- Run-launched harness profiles with `args`, and Pi `thinking` (Claude `thinking` maps to `--option effort=<level>`).
+
+Chat still works: it is a direct child of the service and does not go through the executor. `setup_script` and `teardown_script` still run as Lassie hooks.
+
 ### Unverified against a real T3
 
-The `t3` executor is built against the T3 CLI surface documented from its docs; no `t3` binary was available to test against. Keep these assumptions in mind until they are checked against a real T3:
+The `t3` executor is built against the T3 CLI surface documented from its docs; no `t3` binary or spike was available to test against, and there is no live T3 integration test. These assumptions are unverified against a real T3:
 
-1. The command surface and flags are exactly `thread start <project> <msg|-> --provider --model --option k=v --title --json`, `thread send <id> <msg> [--wait]`, and `thread show <id> --json`. The minimum `t3` version is unpinned.
+1. The command surface and flags are exactly `thread start <project> <msg|-> --provider --model --option k=v --title --json`, `thread send <id> <msg> [--wait]`, `thread show <id> --json`, and `thread list --json`.
 2. `thread send --wait` exit codes mean `0` done, `1` failed or stopped, and `2` needs input.
-3. `thread start --json` prints the thread id in a form Lassie can parse, and unknown JSON fields are tolerated.
-4. `thread show --json` exposes a normalized thread state (including a "needs input" spelling) and messages with a role; the state-spelling table in `client.go` is a guess.
-5. T3 provider ids for Pi and Claude are `pi` and `claude`, and `--option effort=<low…max>` is accepted for Claude. Pi has no usable thinking option.
-6. T3 has no rename and no close-thread command, so `RenameRunWorkspace` is a no-op, `close_tabs` has no effect, and threads persist after a run is deleted.
-7. T3 has no blocking wait assumed: `observe` and `WaitStep` statelessly poll `thread show` every 2 s (a package variable, near zero in tests). A thread settles when it is `NeedsInput` (`blocked`), `Failed` or `Stopped` (`unknown`), or `Idle` with the assistant's message last (`done`); idle with the user's message last keeps polling.
-8. The agent process inherits the **T3 server's** environment. The `## Environment` block in the briefing is the only channel for `LASSIE_RUN_ID`, `LASSIE_SOCKET`, `LASSIE_BIN`, `XDG_RUNTIME_DIR`, and `PATH`; whether agents obey it and whether the T3 server reaches Lassie's socket are unverified.
-9. T3's default runtime mode may make workers block on permission approvals. Such a thread surfaces as `blocked` and is never auto-answered.
+3. `thread start --json` prints the thread id in a form `client.go` can parse, and unknown JSON fields are tolerated.
+4. `thread show --json` exposes a thread state (including a "needs input" spelling) and messages with a role. The state-normalisation table lives in one place in `client.go` and is a guess.
+5. T3 provider ids for Pi and Claude are `pi` and `claude`.
+6. `--option effort=<low…max>` is accepted for Claude.
+7. Pi has no usable thinking option; Pi `thinking` is rejected until proven otherwise.
+8. Messages go as argv. The behavior of a message that starts with `-` and the argv size ceiling are unknown; messages over ~100 KB are written to a file in the run directory and the thread is told to read it, and `--` is not used (bootstrap and briefing text never begins with `-`).
+9. T3 has no rename and no close-thread command; `RenameRunWorkspace` is a no-op, `close_tabs` has no effect, and threads persist after a run is deleted.
+10. The server-unreachable and thread-not-found cases are recognized by stderr substrings (and JSON error envelopes); the substrings are a guess, all inside `client.go`.
+11. The agent process inherits the **T3 server's** environment, so the Lassie environment block in the briefing is the only channel. Whether agents obey it, and whether the T3 server reaches Lassie's socket, is unverified.
+12. T3's default runtime mode may make workers block on permission approvals; this is surfaced as `blocked`, never auto-answered.
+13. The minimum `t3` version is unknown (unpinned); the docs name the CLI features required.
+
+Orphan-thread adoption is not implemented: a crash between `thread start` and persisting the id leaves a harmless bootstrap-only thread in T3.
 
 ## Harnesses
 
@@ -251,6 +313,8 @@ Under Orca, Lassie types the launch command into the terminal:
 ```text
 claude --model opus --effort high
 ```
+
+Under `t3`, the same profile maps to T3 provider flags instead: `type` selects `--provider pi|claude` (T3's provider ids), `model` is passed verbatim as T3's own model slug (not a Lassie alias), and Claude `thinking` becomes `--option effort=<level>`. Pi `thinking` and profile `args` are rejected for run-launched profiles (configuration errors), and an unknown type fails with `harness "<type>" has no T3 provider`. `defaults.chat.harness` is exempt from the `args` limit because chat is a direct child of the service.
 
 **Trust the project once.** Claude asks "do you trust this folder?" the first time it starts in a repository, and waits there. Lassie cannot answer that prompt, so the session never becomes ready and the run fails at start with an `agent_not_ready` error from Herdr. Under `herdr-core` and `herdr-app`, Lassie sees the agent blocked before its first turn and fails the start with an error that names the prompt; Lassie never answers it. Run `claude` once in the project's main checkout and accept. Claude Code 2.1.63 and later remember the answer for every worktree of that repository, so runs in Lassie's worktrees do not ask again. `--dangerously-skip-permissions` does not skip this prompt.
 
