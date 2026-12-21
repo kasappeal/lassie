@@ -145,6 +145,9 @@ func validateLoaded(configDir string, cfg domain.Config, workflows WorkflowSourc
 			if err := cfg.CheckWorkflowHarnesses(snapshot.Steps); err != nil {
 				return fmt.Errorf("workflow %q: %w", name, err)
 			}
+			if err := cfg.CheckExecutorProfiles(snapshot.Steps); err != nil {
+				return fmt.Errorf("workflow %q: %w", name, err)
+			}
 			resolvedWorkflows[name] = snapshot
 		}
 	}

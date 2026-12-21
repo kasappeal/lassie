@@ -77,6 +77,7 @@ The append-only event history — the complete chronological truth: every transi
 - Under the `herdr` executor, `lassie attach` connects your terminal to the run's coordinator session — the latest coordinator, handoff replacements included (step workers are not attach targets); `--takeover` moves the session out of Herdr's window into this terminal.
 - Under `herdr-core` and `herdr-app`, `lassie attach` runs `hc attach <agent_name>` (the run's persisted `agent_name` metadata) for the coordinator's terminal; `--takeover` is rejected, since `hc` has no equivalent (detach with `ctrl+\`). Under `herdr-app`, `workspace_id` is the run's Herdr Desktop space id when the window was reachable, and the step tab ids are `pane_id.<step>` when resolved.
 - Rejected with a clear error for Orca runs: attach is not supported for Orca (open the run's workspace in Orca instead).
+- Rejected with a clear error for `t3` runs: `attach is not supported for t3 runs — open the run's thread in T3`.
 - Fails cleanly when the run has no attachable session yet.
 
 ### `lassie answer <run-id> <reply...>`

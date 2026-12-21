@@ -238,3 +238,25 @@ func TestWorkflowEditorRejectsUnknownHarnessProfile(t *testing.T) {
 		t.Errorf("rejected create touched store/reloader: created=%d reloads=%d", len(store.created), reloader.calls)
 	}
 }
+
+func TestWorkflowEditorRejectsT3ProfileArgs(t *testing.T) {
+	store := &fakeWorkflowStore{}
+	cfg := workflowConfig(nil)
+	cfg.Defaults.Executor = domain.ExecutorT3
+	cfg.Harnesses = map[string]domain.HarnessProfile{
+		"claude":    {Type: "claude"},
+		"with-args": {Type: "claude", Args: []string{"--yolo"}},
+	}
+	reloader := &fakeEditorReloader{}
+	editor := app.NewWorkflowEditor(store, app.NewConfigSource(cfg), reloader)
+	candidate := app.WorkflowCandidate{Name: "w", Steps: []domain.WorkflowStep{{ID: "a", Type: domain.StepTypeAgent, Prompt: "x", Harness: "with-args"}}}
+
+	_, err := editor.Create(context.Background(), candidate)
+	var validationErr *app.ValidationError
+	if !errors.As(err, &validationErr) || !strings.Contains(validationErr.Fields[0].Message, "args are terminal flags and are not supported under the t3 executor") {
+		t.Fatalf("Create() error = %v, want the t3 args validation error", err)
+	}
+	if len(store.created) != 0 || reloader.calls != 0 {
+		t.Errorf("rejected create touched store/reloader: created=%d reloads=%d", len(store.created), reloader.calls)
+	}
+}

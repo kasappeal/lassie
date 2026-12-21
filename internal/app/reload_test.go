@@ -539,3 +539,67 @@ projects:
 		}
 	})
 }
+
+func TestReloadRejectsT3ProfileArgsInWorkflow(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	workflowsDir := filepath.Join(dir, "workflows")
+	if err := os.MkdirAll(workflowsDir, 0o755); err != nil {
+		t.Fatalf("mkdir workflows: %v", err)
+	}
+	write := func(t *testing.T, path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	write(t, filepath.Join(workflowsDir, "quick-fix.yaml"), `version: 1
+name: quick-fix
+description: Quick fix workflow.
+steps:
+  - id: implement
+    type: agent
+    prompt: Fix {{ task.input }}
+`)
+	write(t, configPath, `version: 1
+harnesses:
+  claude:
+    type: claude
+  with-args:
+    type: claude
+    args: ["--yolo"]
+defaults:
+  harness: claude
+  executor: t3
+  coordinator:
+    harness: claude
+projects:
+  alpha:
+    path: /alpha
+    workflows: [quick-fix]
+`)
+	initial, err := config.Load(configPath)
+	if err != nil {
+		t.Fatalf("initial config.Load: %v", err)
+	}
+	source := app.NewConfigSource(initial)
+	reloader := app.NewConfigReloader(configPath, config.Load, source, workflow.NewDirectory(workflowsDir), nil)
+
+	write(t, filepath.Join(workflowsDir, "quick-fix.yaml"), `version: 1
+name: quick-fix
+description: Quick fix workflow.
+steps:
+  - id: implement
+    type: agent
+    harness: with-args
+    prompt: Fix {{ task.input }}
+`)
+	_, err = reloader.Reload(ctx)
+	if err == nil || !strings.Contains(err.Error(), "args are terminal flags and are not supported under the t3 executor") {
+		t.Fatalf("Reload() error = %v, want t3 args rejection", err)
+	}
+	if got := source.Current().Projects["alpha"].Path; got != "/alpha" {
+		t.Errorf("active config changed after failed reload: %q", got)
+	}
+}

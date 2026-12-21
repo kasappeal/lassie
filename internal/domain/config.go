@@ -18,13 +18,14 @@ const (
 // drives real pi sessions through the Herdr CLI; "herdr-core" drives real pi
 // sessions through the herdr-core `hc` CLI; "herdr-app" adds Herdr Desktop
 // spaces and tabs on top of herdr-core; "orca" drives terminal sessions through
-// the Orca CLI.
+// the Orca CLI; "t3" drives threads through the T3 Code CLI.
 const (
 	ExecutorFake      = "fake"
 	ExecutorHerdr     = "herdr"
 	ExecutorHerdrcore = "herdr-core"
 	ExecutorHerdrapp  = "herdr-app"
 	ExecutorOrca      = "orca"
+	ExecutorT3        = "t3"
 )
 
 type Config struct {
@@ -178,6 +179,56 @@ func (c Config) CheckWorkflowHarnesses(steps []WorkflowStep) error {
 	return nil
 }
 
+// CheckExecutorProfiles enforces the harness profile limits of the selected
+// executor for every profile a run can launch: the defaults, named
+// coordinators, and the given workflow steps. Chat profiles are excluded
+// because chat is a direct child of the service and ignores the executor.
+func (c Config) CheckExecutorProfiles(steps []WorkflowStep) error {
+	if c.Defaults.Executor != ExecutorT3 {
+		return nil
+	}
+	var names []string
+	if c.Defaults.Harness != "" {
+		names = append(names, c.Defaults.Harness)
+	}
+	if c.Defaults.Coordinator.Harness != "" {
+		names = append(names, c.Defaults.Coordinator.Harness)
+	}
+	coordinatorIDs := make([]string, 0, len(c.Coordinators))
+	for id := range c.Coordinators {
+		coordinatorIDs = append(coordinatorIDs, id)
+	}
+	sort.Strings(coordinatorIDs)
+	for _, id := range coordinatorIDs {
+		if name := c.Coordinators[id].Harness; name != "" {
+			names = append(names, name)
+		}
+	}
+	var collect func([]WorkflowStep)
+	collect = func(workflowSteps []WorkflowStep) {
+		for _, step := range workflowSteps {
+			if step.Harness != "" {
+				names = append(names, step.Harness)
+			}
+			collect(step.Steps)
+		}
+	}
+	collect(steps)
+	for _, name := range names {
+		profile, ok := c.Harnesses[name]
+		if !ok {
+			continue
+		}
+		if len(profile.Args) > 0 {
+			return fmt.Errorf("harness profile %q: args are terminal flags and are not supported under the t3 executor (T3 owns the agent's permissions and tools)", name)
+		}
+		if profile.Type == "pi" && profile.Thinking != "" {
+			return fmt.Errorf("harness profile %q: pi thinking is not supported under the t3 executor", name)
+		}
+	}
+	return nil
+}
+
 func (c Config) Validate() error {
 	if c.Version != 1 {
 		return fmt.Errorf("config version must be 1, got %d", c.Version)
@@ -203,9 +254,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("default executor is required")
 	}
 	switch c.Defaults.Executor {
-	case ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca:
+	case ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca, ExecutorT3:
 	default:
-		return fmt.Errorf("default executor must be %q, %q, %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca, c.Defaults.Executor)
+		return fmt.Errorf("default executor must be %q, %q, %q, %q, %q, or %q, got %q", ExecutorFake, ExecutorHerdr, ExecutorHerdrcore, ExecutorHerdrapp, ExecutorOrca, ExecutorT3, c.Defaults.Executor)
 	}
 	if err := c.checkProfile("defaults", c.Defaults.Harness); err != nil {
 		return err
@@ -271,6 +322,9 @@ func (c Config) Validate() error {
 				return fmt.Errorf("project %q: %s must resolve to an absolute path, got %q", name, field, script)
 			}
 		}
+		if c.Defaults.Executor == ExecutorT3 && project.StepScript != "" {
+			return fmt.Errorf("project %q: step_script is not supported under the t3 executor", name)
+		}
 		seen := make(map[string]bool, len(project.Workflows))
 		for _, workflow := range project.Workflows {
 			if workflow == "" {
@@ -281,6 +335,9 @@ func (c Config) Validate() error {
 			}
 			seen[workflow] = true
 		}
+	}
+	if err := c.CheckExecutorProfiles(nil); err != nil {
+		return err
 	}
 	return nil
 }

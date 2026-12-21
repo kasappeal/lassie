@@ -480,7 +480,7 @@ projects:
 }
 
 func TestLoadAcceptsConfiguredExecutors(t *testing.T) {
-	for _, executor := range []string{domain.ExecutorFake, domain.ExecutorHerdr, domain.ExecutorHerdrcore, domain.ExecutorOrca} {
+	for _, executor := range []string{domain.ExecutorFake, domain.ExecutorHerdr, domain.ExecutorHerdrcore, domain.ExecutorHerdrapp, domain.ExecutorOrca, domain.ExecutorT3} {
 		path := writeConfig(t, fmt.Sprintf("version: 1\n%sdefaults:\n  harness: pi\n  executor: %s\n  coordinator:\n    harness: pi\nprojects:\n  lassie:\n    path: /lassie\n", profiles, executor))
 
 		config, err := Load(path)
@@ -499,11 +499,117 @@ func TestLoadRejectsUnknownExecutorNamingAllExecutors(t *testing.T) {
 	if err == nil {
 		t.Fatal("Load() error = nil, want the unknown-executor rejection")
 	}
-	for _, name := range []string{"fake", "herdr", "orca"} {
+	for _, name := range []string{"fake", "herdr", "orca", "t3"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error = %q, want it to name %q", err, name)
 		}
 	}
+}
+
+func TestLoadT3ExecutorRules(t *testing.T) {
+	t.Run("loads t3 with claude and an unreferenced args profile", func(t *testing.T) {
+		path := writeConfig(t, `
+version: 1
+harnesses:
+  claude:
+    type: claude
+    model: sonnet
+    thinking: high
+  chat:
+    type: pi
+    args: ["--tools", "read,grep,find,ls"]
+defaults:
+  harness: claude
+  executor: t3
+  setup_script: /bin/setup
+  coordinator:
+    harness: claude
+  chat:
+    harness: chat
+projects:
+  lassie:
+    path: /lassie
+`)
+		config, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load() unexpected error: %v", err)
+		}
+		if config.Defaults.Executor != domain.ExecutorT3 {
+			t.Errorf("Executor = %q, want t3", config.Defaults.Executor)
+		}
+		if profile := config.Harnesses["claude"]; profile.Thinking != "high" || profile.Model != "sonnet" {
+			t.Errorf("claude profile = %+v, want model and thinking preserved", profile)
+		}
+		if config.Defaults.Chat.Harness != "chat" {
+			t.Errorf("Chat.Harness = %q, want chat", config.Defaults.Chat.Harness)
+		}
+	})
+
+	t.Run("rejects args for a launched profile", func(t *testing.T) {
+		path := writeConfig(t, `
+version: 1
+harnesses:
+  pi:
+    type: pi
+    args: ["--flag"]
+defaults:
+  harness: pi
+  executor: t3
+  coordinator:
+    harness: pi
+projects:
+  lassie:
+    path: /lassie
+`)
+		_, err := Load(path)
+		if err == nil || !strings.Contains(err.Error(), "args are terminal flags and are not supported under the t3 executor") {
+			t.Fatalf("Load() error = %v, want args rejection", err)
+		}
+	})
+
+	t.Run("rejects pi thinking", func(t *testing.T) {
+		path := writeConfig(t, `
+version: 1
+harnesses:
+  pi:
+    type: pi
+    thinking: high
+defaults:
+  harness: pi
+  executor: t3
+  coordinator:
+    harness: pi
+projects:
+  lassie:
+    path: /lassie
+`)
+		_, err := Load(path)
+		if err == nil || !strings.Contains(err.Error(), "pi thinking is not supported under the t3 executor") {
+			t.Fatalf("Load() error = %v, want pi thinking rejection", err)
+		}
+	})
+
+	t.Run("rejects step_script naming the project", func(t *testing.T) {
+		path := writeConfig(t, `
+version: 1
+harnesses:
+  claude:
+    type: claude
+defaults:
+  harness: claude
+  executor: t3
+  coordinator:
+    harness: claude
+projects:
+  website:
+    path: /website
+    step_script: .lassie/step.sh
+`)
+		_, err := Load(path)
+		if err == nil || !strings.Contains(err.Error(), `project "website": step_script is not supported under the t3 executor`) {
+			t.Fatalf("Load() error = %v, want step_script rejection naming website", err)
+		}
+	})
 }
 
 func TestLoadMissingFile(t *testing.T) {
