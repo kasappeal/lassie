@@ -1,14 +1,17 @@
 package t3
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kasappeal/lassie/internal/app"
@@ -23,6 +26,7 @@ var _ app.StepWatcher = Executor{}
 var _ app.StepOutputReader = Executor{}
 var _ app.RunWorkspaceNamer = Executor{}
 var _ app.SessionAttacher = Executor{}
+var _ app.StepCommandRunner = Executor{}
 
 // settlePollInterval is how often the T3 thread state is polled. T3 has no
 // blocking wait to rely on, so waiting is stateless polling of `thread show`.
@@ -30,6 +34,10 @@ var settlePollInterval = 2 * time.Second
 
 // bootstrapTimeout bounds how long a new thread may take to reply ready.
 const bootstrapTimeout = 2 * time.Minute
+
+// commandTimeout bounds one command step. A hung command must not hold a
+// capacity slot forever; the variable is shortened in tests.
+var commandTimeout = 15 * time.Minute
 
 // stepOutputMaxBytes bounds StepOutput: enough for a final answer, keeping the
 // tail when a message is longer.
@@ -355,6 +363,140 @@ func outcomeFromRun(run domain.TaskRun) app.ExecutionOutcome {
 		})
 	}
 	return outcome
+}
+
+// RunStepCommand runs one command step as a local subprocess: no T3 call is
+// made, the command runs under bash in the run directory with the service's
+// environment plus LASSIE_RUN_ID and LASSIE_STEP_ID, and its combined output
+// becomes the summary. Exit code decides; a start failure or timeout is an
+// error.
+func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, definition domain.WorkflowStep) (int, string, error) {
+	rendered, err := domain.RenderPrompt(definition.Run, e.promptContext(run))
+	if err != nil {
+		return 0, "", fmt.Errorf("render command for step %q: %w", definition.ID, err)
+	}
+
+	commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+
+	cmd := exec.Command("/bin/bash", "-c", rendered)
+	cmd.Dir = e.stepRunDir(run)
+	cmd.Env = commandEnv(run, definition.ID)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		return 0, "", fmt.Errorf("start command for step %q: %w", definition.ID, err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	var waitErr error
+	select {
+	case waitErr = <-done:
+	case <-commandCtx.Done():
+		if cmd.Process != nil {
+			// The command leads its own process group, so a negative pid kills
+			// any children it spawned too.
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		<-done
+		if ctx.Err() != nil {
+			return 0, "", ctx.Err()
+		}
+		return 0, "", fmt.Errorf("command step %q timed out after %s", definition.ID, commandTimeout)
+	}
+
+	exitCode := 0
+	if waitErr != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(waitErr, &exitErr) {
+			return 0, "", fmt.Errorf("run command for step %q: %w", definition.ID, waitErr)
+		}
+		exitCode = exitErr.ExitCode()
+		if exitCode < 0 {
+			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+				exitCode = 128 + int(status.Signal())
+			}
+		}
+	}
+	summary := CommandSummary(output.String(), exitCode)
+	if summary == "" {
+		summary = fmt.Sprintf("command exited %d with no output", exitCode)
+	}
+	return exitCode, summary, nil
+}
+
+// commandEnv is the service environment with the command step's run and step
+// ids replacing any inherited values of the same names.
+func commandEnv(run domain.TaskRun, stepID string) []string {
+	base := os.Environ()
+	env := make([]string, 0, len(base)+2)
+	for _, entry := range base {
+		if strings.HasPrefix(entry, "LASSIE_RUN_ID=") || strings.HasPrefix(entry, "LASSIE_STEP_ID=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env, "LASSIE_RUN_ID="+run.ID, "LASSIE_STEP_ID="+stepID)
+	return env
+}
+
+const (
+	// summaryMaxBytes bounds a step summary: the verdict fits, the event stays readable.
+	summaryMaxBytes = 800
+	// commandTailLines is how many trailing output lines a command summary keeps.
+	commandTailLines = 12
+)
+
+// CommandSummary builds a command step's summary from its output. A failed
+// command also keeps the earlier lines that name what broke (a test log's
+// FAIL lines): a plain tail would cut the failing package off the log.
+func CommandSummary(output string, exitCode int) string {
+	lines := summaryLines(output)
+	if len(lines) == 0 {
+		return ""
+	}
+	start := len(lines) - commandTailLines
+	if start < 0 {
+		start = 0
+	}
+	tail := strings.Join(lines[start:], "\n")
+	if len(tail) > summaryMaxBytes {
+		tail = tail[len(tail)-summaryMaxBytes:]
+	}
+	if exitCode == 0 {
+		return tail
+	}
+	var signals []string
+	for _, line := range lines[:start] {
+		if strings.Contains(line, "FAIL") || strings.HasPrefix(strings.TrimSpace(line), "panic:") {
+			signals = append(signals, line)
+		}
+	}
+	if len(signals) == 0 {
+		return tail
+	}
+	prefix := strings.Join(signals, "\n")
+	if len(prefix) > summaryMaxBytes {
+		prefix = prefix[len(prefix)-summaryMaxBytes:]
+	}
+	return prefix + "\n" + tail
+}
+
+// summaryLines drops blank lines and trailing whitespace from command output.
+func summaryLines(output string) []string {
+	var text []string
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		trimmed := strings.TrimRight(line, " \t")
+		if strings.TrimSpace(trimmed) == "" {
+			continue
+		}
+		text = append(text, trimmed)
+	}
+	return text
 }
 
 type sessionInfo struct {

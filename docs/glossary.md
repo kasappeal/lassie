@@ -40,7 +40,7 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Allowing project** — every registered project whose [allowlist](#allowlist) (`projects.<name>.workflows`) contains the workflow's name. Allowlisted workflows must exist with a non-empty `description` and readable step `prompt_file`s; deletion is blocked while any project allows the workflow.
 
-**Step** — one unit of a workflow. `agent` steps are done by a coding agent (judged by the coordinator); `command` steps are deterministic shell commands run by Lassie itself in a visible terminal, settled by their exit code; `approval` steps are declared but not yet executed.
+**Step** — one unit of a workflow. `agent` steps are done by a coding agent (judged by the coordinator); `command` steps are deterministic shell commands run by Lassie itself in a visible terminal (except under `t3`, where they run as local subprocesses not visible in a terminal), settled by their exit code; `approval` steps are declared but not yet executed.
 
 **Parallel group** — a `type: parallel` step that holds two or more agent or command steps (its **children**) meant to run at the same time. The group succeeds when all its children succeed; it has no prompt or summary of its own, and each child keeps its own `max_attempts`. A failed child fails the group only once all its siblings have settled.
 

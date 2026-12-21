@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -936,5 +937,148 @@ func TestStepSessionThreadJSONPayload(t *testing.T) {
 	}
 	if !strings.Contains(string(payload), `"attempt":2`) || !strings.Contains(string(payload), `"agent_name":"thread-2"`) {
 		t.Errorf("payload = %s", payload)
+	}
+}
+
+func TestRunStepCommandLocalSubprocess(t *testing.T) {
+	ctx := context.Background()
+
+	newCommandFixture := func(t *testing.T) (Executor, *fakeClient, domain.Config, domain.TaskRun, string) {
+		t.Helper()
+		store := newTestStore(t)
+		runDir := t.TempDir()
+		run := newTestRun(t, store, nil)
+		cfg := testExecutorConfig()
+		project := cfg.Projects["demo"]
+		project.Path = runDir
+		cfg.Projects["demo"] = project
+		client := &fakeClient{}
+		executor := NewExecutor(client, store, filepath.Join(t.TempDir(), "artifacts"), cfg, nil, "", "/run/user/42/lassie.sock", "/usr/local/bin/lassie")
+		return executor, client, cfg, run, runDir
+	}
+
+	t.Run("runs bash in the run dir, renders the prompt, and captures combined output", func(t *testing.T) {
+		executor, client, _, run, runDir := newCommandFixture(t)
+		run.Task.Input = "fix it"
+		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: `printf '%s\n' "{{ task.input }}"; pwd`}
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil {
+			t.Fatalf("RunStepCommand() error: %v", err)
+		}
+		if exitCode != 0 {
+			t.Errorf("exitCode = %d, want 0", exitCode)
+		}
+		if !strings.Contains(summary, "fix it") || !strings.Contains(summary, runDir) {
+			t.Errorf("summary = %q, want rendered input and run dir %q", summary, runDir)
+		}
+		if len(client.calls) != 0 {
+			t.Errorf("t3 client calls = %v, want none for a command step", client.kinds())
+		}
+	})
+
+	t.Run("non-zero exit is data and stderr is captured", func(t *testing.T) {
+		executor, client, _, run, _ := newCommandFixture(t)
+		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "echo oops >&2; exit 7"}
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil {
+			t.Fatalf("RunStepCommand() error: %v, want exit code as data", err)
+		}
+		if exitCode != 7 {
+			t.Errorf("exitCode = %d, want 7", exitCode)
+		}
+		if summary != "oops" {
+			t.Errorf("summary = %q, want captured stderr", summary)
+		}
+		if len(client.calls) != 0 {
+			t.Errorf("t3 client calls = %v, want none", client.kinds())
+		}
+	})
+
+	t.Run("no output still produces a summary", func(t *testing.T) {
+		executor, _, _, run, _ := newCommandFixture(t)
+		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "true"}
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil {
+			t.Fatalf("RunStepCommand() error: %v", err)
+		}
+		if exitCode != 0 || summary != "command exited 0 with no output" {
+			t.Errorf("RunStepCommand() = (%d, %q), want (0, no-output summary)", exitCode, summary)
+		}
+	})
+
+	t.Run("service env plus LASSIE_RUN_ID and LASSIE_STEP_ID are visible", func(t *testing.T) {
+		executor, _, _, run, _ := newCommandFixture(t)
+		t.Setenv("LASSIE_SERVICE_MARKER", "service-ok")
+		t.Setenv("LASSIE_RUN_ID", "stale-run")
+		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: `printf '%s|%s|%s\n' "$LASSIE_RUN_ID" "$LASSIE_STEP_ID" "$LASSIE_SERVICE_MARKER"`}
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil {
+			t.Fatalf("RunStepCommand() error: %v", err)
+		}
+		if exitCode != 0 || summary != "run-1|check|service-ok" {
+			t.Errorf("RunStepCommand() = (%d, %q), want run-1|check|service-ok", exitCode, summary)
+		}
+	})
+
+	t.Run("step_script is not applied to command steps", func(t *testing.T) {
+		executor, client, cfg, run, runDir := newCommandFixture(t)
+		marker := filepath.Join(runDir, "step-script-ran")
+		script := filepath.Join(runDir, "step.sh")
+		if err := os.WriteFile(script, []byte("#!/bin/sh\necho ran > "+marker+"\nexit 99\n"), 0o755); err != nil {
+			t.Fatalf("write step script: %v", err)
+		}
+		project := cfg.Projects["demo"]
+		project.StepScript = script
+		cfg.Projects["demo"] = project
+		executor = NewExecutor(client, executor.repos, executor.artifactsDir, cfg, nil, "", "/run/user/42/lassie.sock", "/usr/local/bin/lassie")
+		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "echo direct"}
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil || exitCode != 0 || summary != "direct" {
+			t.Fatalf("RunStepCommand() = (%d, %q), %v, want direct success", exitCode, summary, err)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Errorf("step_script marker unexpectedly exists: %v", err)
+		}
+		if len(client.calls) != 0 {
+			t.Errorf("t3 client calls = %v, want none", client.kinds())
+		}
+	})
+
+	t.Run("timeout kills the process group and returns an error", func(t *testing.T) {
+		executor, _, _, run, runDir := newCommandFixture(t)
+		oldTimeout := commandTimeout
+		commandTimeout = 100 * time.Millisecond
+		t.Cleanup(func() { commandTimeout = oldTimeout })
+		marker := filepath.Join(runDir, "child-survived")
+		definition := domain.WorkflowStep{
+			ID:  "check",
+			Run: fmt.Sprintf("(sleep 0.4; echo survived > %q) & sleep 10", marker),
+		}
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("RunStepCommand() error = %v, want timeout error", err)
+		}
+		if exitCode != 0 || summary != "" {
+			t.Errorf("RunStepCommand() = (%d, %q), want zero values on timeout", exitCode, summary)
+		}
+		time.Sleep(500 * time.Millisecond)
+		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+			t.Errorf("child process survived the timeout: marker stat err = %v", statErr)
+		}
+	})
+}
+
+func TestCommandSummaryKeepsFailureSignals(t *testing.T) {
+	lines := []string{"FAIL\tpkg/a\t0.1s"}
+	for i := 0; i < 16; i++ {
+		lines = append(lines, fmt.Sprintf("ok  \tpkg/%02d", i))
+	}
+	lines = append(lines, "make failed")
+	summary := CommandSummary(strings.Join(lines, "\n"), 1)
+	if !strings.Contains(summary, "FAIL\tpkg/a") || !strings.HasSuffix(summary, "make failed") {
+		t.Errorf("summary = %q, want FAIL line preserved above tail", summary)
+	}
+	if success := CommandSummary(strings.Join(lines, "\n"), 0); strings.Contains(success, "FAIL") {
+		t.Errorf("success summary kept FAIL: %q", success)
 	}
 }
