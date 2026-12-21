@@ -243,11 +243,17 @@ globalThis.FitAddon = {
     fit() { this.fitCount += 1; }
   },
 };
+const webSocketInstances = [];
 globalThis.WebSocket = class {
   static OPEN = 1;
-  constructor(url) { this.url = url; this.readyState = 1; }
+  constructor(url) {
+    this.url = url;
+    this.readyState = 1;
+    this.closeCalls = 0;
+    webSocketInstances.push(this);
+  }
   send() {}
-  close() {}
+  close() { this.closeCalls += 1; this.readyState = 3; }
 };
 globalThis.ResizeObserver = class {
   observe() {}

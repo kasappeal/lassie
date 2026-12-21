@@ -4,7 +4,8 @@ import { reloadTerminalPrefs, state, terminalOptionsFromPrefs, terminalPrefsList
 
   // Chat: a real terminal in the browser running the harness from
   // defaults.chat.harness in the project's checkout. Nothing is persisted;
-  // leaving the page or ending the chat kills the process.
+  // leaving the page or ending the chat kills the process, and when the
+  // harness exits the chat window closes and returns to the board.
   let chatSession = null;
   const openTerminals = new Set();
 
@@ -74,7 +75,7 @@ import { reloadTerminalPrefs, state, terminalOptionsFromPrefs, terminalPrefsList
       status.classList.add("error");
       if (ev.reason) status.textContent = ev.reason;
       else status.textContent = opened ? "The session ended." : "Could not open the terminal.";
-      if (onEnded) onEnded();
+      if (onEnded) onEnded({ clean: opened && ev.code === 1000 });
     };
     term.onData(data => {
       if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
@@ -140,9 +141,16 @@ import { reloadTerminalPrefs, state, terminalOptionsFromPrefs, terminalPrefsList
     content.innerHTML = `<div class="chat-terminal-wrap"><div id="chat-terminal" class="chat-terminal"></div><div id="chat-status" class="chat-status" hidden></div></div>`;
     const host = document.getElementById("chat-terminal");
     const status = document.getElementById("chat-status");
-    chatSession = mountTerminal(host, status,
+    const session = mountTerminal(host, status,
       `/v1/chat/terminal?project=${encodeURIComponent(project)}`,
-      "");
+      "",
+      ({ clean }) => {
+        if (clean && chatSession === session) {
+          closeChatTerminal();
+          navigateHash("#/");
+        }
+      });
+    chatSession = session;
   }
 
   // Attach: open a live agent session of a run (the coordinator, or a step's
