@@ -545,6 +545,20 @@ func TestStartStepAgent(t *testing.T) {
 		}
 	})
 
+	t.Run("unresolvable run directory fails before starting anything", func(t *testing.T) {
+		store := newTestStore(t)
+		run := newTestRun(t, store, nil)
+		run.Project = "gone"
+		client := &fakeClient{}
+		executor := NewExecutor(client, store, filepath.Join(t.TempDir(), "artifacts"), testExecutorConfig(), testCatalog(), "", "/run/user/42/lassie.sock", "/usr/local/bin/lassie")
+		if _, err := executor.StartStepAgent(ctx, run, "implement"); err == nil || !strings.Contains(err.Error(), "cannot resolve the run directory") {
+			t.Fatalf("StartStepAgent() error = %v, want run directory error", err)
+		}
+		if len(client.calls) != 0 {
+			t.Errorf("calls = %v, want none", client.kinds())
+		}
+	})
+
 	t.Run("bootstrap failure and needs input name the thread and detail", func(t *testing.T) {
 		tests := []struct {
 			name  string
@@ -994,6 +1008,19 @@ func TestRunStepCommandLocalSubprocess(t *testing.T) {
 		}
 	})
 
+	t.Run("unresolvable run directory is an error, never the service working directory", func(t *testing.T) {
+		executor, _, _, run, _ := newCommandFixture(t)
+		run.Project = "gone"
+		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "touch should-not-exist"}
+		if _, _, err := executor.RunStepCommand(ctx, run, definition); err == nil || !strings.Contains(err.Error(), "cannot resolve the run directory") {
+			t.Fatalf("RunStepCommand() error = %v, want run directory error", err)
+		}
+		if _, err := os.Stat("should-not-exist"); err == nil {
+			os.Remove("should-not-exist")
+			t.Fatal("command ran in the service working directory")
+		}
+	})
+
 	t.Run("no output still produces a summary", func(t *testing.T) {
 		executor, _, _, run, _ := newCommandFixture(t)
 		definition := domain.WorkflowStep{ID: "check", Type: domain.StepTypeCommand, Run: "true"}
@@ -1081,4 +1108,100 @@ func TestCommandSummaryKeepsFailureSignals(t *testing.T) {
 	if success := CommandSummary(strings.Join(lines, "\n"), 0); strings.Contains(success, "FAIL") {
 		t.Errorf("success summary kept FAIL: %q", success)
 	}
+}
+
+func TestShellWord(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"/run/user/42/lassie.sock", "/run/user/42/lassie.sock"},
+		{"run-1", "run-1"},
+		{"", "''"},
+		{"/home/Jo Doe/bin/lassie", "'/home/Jo Doe/bin/lassie'"},
+		{"a; rm -rf ~", "'a; rm -rf ~'"},
+		{"$(touch pwned)", "'$(touch pwned)'"},
+		{"it's", `'it'\''s'`},
+		{"line\nbreak", "'line\nbreak'"},
+	}
+	for _, tt := range tests {
+		if got := shellWord(tt.in); got != tt.want {
+			t.Errorf("shellWord(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestEnvironmentBlockQuotesValuesTheAgentWillRun(t *testing.T) {
+	store := newTestStore(t)
+	run := newTestRun(t, store, nil)
+	executor := NewExecutor(&fakeClient{}, store, filepath.Join(t.TempDir(), "artifacts"), testExecutorConfig(), nil, "",
+		"/run/user/42/My Dir/lassie.sock", "/opt/la'ssie/lassie")
+	block := executor.environmentBlock(run, "worker", "step; touch /tmp/pwned")
+	for _, want := range []string{
+		"export LASSIE_STEP_ID='step; touch /tmp/pwned'\n",
+		"export LASSIE_SOCKET='/run/user/42/My Dir/lassie.sock'\n",
+		`export LASSIE_BIN='/opt/la'\''ssie/lassie'` + "\n",
+		"export XDG_RUNTIME_DIR='/run/user/42/My Dir'",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("environment block missing %q:\n%s", want, block)
+		}
+	}
+}
+
+func TestTailBufferKeepsOnlyTheEnd(t *testing.T) {
+	buf := &tailBuffer{limit: 10}
+	for i := 0; i < 100; i++ {
+		if n, err := buf.Write([]byte("0123456789")); n != 10 || err != nil {
+			t.Fatalf("Write() = %d, %v", n, err)
+		}
+	}
+	buf.Write([]byte("END"))
+	if got := buf.String(); len(got) != 10 || !strings.HasSuffix(got, "END") {
+		t.Errorf("String() = %q, want the last 10 bytes ending in END", got)
+	}
+	if len(buf.data) > 3*buf.limit {
+		t.Errorf("buffer holds %d bytes, want it bounded near the limit", len(buf.data))
+	}
+}
+
+func TestRunStepCommandResourceLimits(t *testing.T) {
+	ctx := context.Background()
+	newFixture := func(t *testing.T) (Executor, domain.TaskRun) {
+		t.Helper()
+		store := newTestStore(t)
+		run := newTestRun(t, store, nil)
+		cfg := testExecutorConfig()
+		project := cfg.Projects["demo"]
+		project.Path = t.TempDir()
+		cfg.Projects["demo"] = project
+		return NewExecutor(&fakeClient{}, store, filepath.Join(t.TempDir(), "artifacts"), cfg, nil, "", "/run/user/42/lassie.sock", "/usr/local/bin/lassie"), run
+	}
+
+	t.Run("huge output is bounded and the verdict at the end survives", func(t *testing.T) {
+		executor, run := newFixture(t)
+		definition := domain.WorkflowStep{ID: "noisy", Type: domain.StepTypeCommand,
+			Run: `head -c 8388608 /dev/zero | tr '\0' x; echo; echo FINAL-VERDICT`}
+		exitCode, summary, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil || exitCode != 0 {
+			t.Fatalf("RunStepCommand() = %d, %v", exitCode, err)
+		}
+		if !strings.Contains(summary, "FINAL-VERDICT") || len(summary) > 2*summaryMaxBytes {
+			t.Errorf("summary = %.120q (len %d), want a bounded tail with the verdict", summary, len(summary))
+		}
+	})
+
+	t.Run("a background child holding the output pipe does not hang the step", func(t *testing.T) {
+		executor, run := newFixture(t)
+		definition := domain.WorkflowStep{ID: "bg", Type: domain.StepTypeCommand,
+			Run: `setsid sleep 30 >/dev/null 2>&1 & echo started; (exec 1>&2; setsid sleep 30 &) ; exit 3`}
+		start := time.Now()
+		exitCode, _, err := executor.RunStepCommand(ctx, run, definition)
+		if err != nil {
+			t.Fatalf("RunStepCommand() error: %v", err)
+		}
+		if exitCode != 3 {
+			t.Errorf("exitCode = %d, want 3", exitCode)
+		}
+		if elapsed := time.Since(start); elapsed > commandKillWait+5*time.Second {
+			t.Errorf("RunStepCommand() took %s, want it bounded by the kill wait", elapsed)
+		}
+	})
 }

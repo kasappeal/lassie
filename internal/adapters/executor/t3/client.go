@@ -11,9 +11,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // CommandRunner runs one T3 CLI command and returns its standard output,
@@ -108,6 +112,84 @@ const serverUnreachableHint = `t3 server is not reachable — start it with "t3 
 // a shell.
 const maxMessageArgBytes = 100 * 1024
 
+// quickCommandTimeout bounds every T3 call that is not a waited turn
+// (`thread start`, `thread show`, a fire-and-forget `thread send`). A hung T3
+// server must not hold the executor forever; the variable is shortened in
+// tests. `thread send --wait` is bounded only by the caller's context because a
+// turn can legitimately run for a long time.
+var quickCommandTimeout = 2 * time.Minute
+
+// maxCommandOutputBytes bounds how much of one T3 command's stdout or stderr
+// is kept. T3's output is untrusted input; an oversized reply is an error
+// rather than unbounded memory.
+const maxCommandOutputBytes = 8 * 1024 * 1024
+
+// maxDetailBytes bounds a failure or turn detail taken from T3's output before
+// it flows into errors, events, and logs.
+const maxDetailBytes = 4 * 1024
+
+// maxThreadIDBytes bounds a thread id read from T3's output.
+const maxThreadIDBytes = 256
+
+// validateThreadID rejects ids that are unsafe to pass as a positional
+// argument: empty, over-long, starting with "-" (it would be read as a flag), or
+// containing whitespace or control characters. Thread ids come from T3's
+// output and from persisted run metadata.
+func validateThreadID(id string) error {
+	if id == "" {
+		return errors.New("t3 thread id is empty")
+	}
+	if len(id) > maxThreadIDBytes {
+		return fmt.Errorf("t3 thread id is longer than %d bytes", maxThreadIDBytes)
+	}
+	if strings.HasPrefix(id, "-") {
+		return fmt.Errorf("t3 thread id %q starts with \"-\"", id)
+	}
+	if !utf8.ValidString(id) {
+		return errors.New("t3 thread id is not valid UTF-8")
+	}
+	for _, r := range id {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return fmt.Errorf("t3 thread id %q contains whitespace or control characters", id)
+		}
+	}
+	return nil
+}
+
+// truncateDetail keeps at most maxDetailBytes of text from T3, cutting on a
+// rune boundary.
+func truncateDetail(text string) string {
+	if len(text) <= maxDetailBytes {
+		return text
+	}
+	cut := maxDetailBytes
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "…"
+}
+
+// limitedBuffer keeps at most limit bytes and records that it dropped the
+// rest. Write always succeeds so the child never blocks on a full pipe.
+type limitedBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	room := b.limit - b.buf.Len()
+	if room > 0 {
+		if len(p) <= room {
+			b.buf.Write(p)
+			return len(p), nil
+		}
+		b.buf.Write(p[:room])
+	}
+	b.truncated = true
+	return len(p), nil
+}
+
 // cliError is a non-zero T3 CLI exit with its command line and failure detail
 // kept separate so callers classify failures by the detail, never by flags in
 // argv.
@@ -124,6 +206,10 @@ func (e *cliError) Error() string {
 // failureDetail describes a failed T3 command. Stderr wins when present; with
 // --json T3 may print an error envelope on stdout instead.
 func failureDetail(stderr, stdout string) string {
+	return truncateDetail(rawFailureDetail(stderr, stdout))
+}
+
+func rawFailureDetail(stderr, stdout string) string {
 	if detail := strings.TrimSpace(stderr); detail != "" {
 		return detail
 	}
@@ -226,19 +312,50 @@ func (r *execRunner) Run(ctx context.Context, args ...string) (string, string, i
 	if err != nil {
 		return "", "", -1, err
 	}
+	if !isWaitedTurn(args) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, quickCommandTimeout)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, binary, args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	// A grandchild holding the pipes open must not keep Wait blocked after the
+	// context kills t3.
+	cmd.WaitDelay = 5 * time.Second
+	stdout := &limitedBuffer{limit: maxCommandOutputBytes}
+	stderr := &limitedBuffer{limit: maxCommandOutputBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	err = cmd.Run()
+	if stdout.truncated || stderr.truncated {
+		return "", "", -1, fmt.Errorf("t3 %s: output exceeded %d bytes", strings.Join(args, " "), maxCommandOutputBytes)
+	}
 	if err == nil {
-		return stdout.String(), stderr.String(), 0, nil
+		return stdout.buf.String(), stderr.buf.String(), 0, nil
+	}
+	if ctx.Err() != nil {
+		// Killed by the caller's cancellation or the quick-command timeout:
+		// a failure to complete, never an exit code to interpret.
+		return "", "", -1, fmt.Errorf("t3 %s: %w", strings.Join(args, " "), ctx.Err())
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return stdout.String(), stderr.String(), exitErr.ExitCode(), nil
+		return stdout.buf.String(), stderr.buf.String(), exitErr.ExitCode(), nil
 	}
-	return stdout.String(), stderr.String(), -1, fmt.Errorf("t3 %s: %w", strings.Join(args, " "), err)
+	return stdout.buf.String(), stderr.buf.String(), -1, fmt.Errorf("t3 %s: %w", strings.Join(args, " "), err)
+}
+
+// isWaitedTurn reports whether args is a `thread send <id> <msg> --wait` call.
+// Only the flag positions are inspected: the message is arbitrary text.
+func isWaitedTurn(args []string) bool {
+	if len(args) < 5 || args[0] != "thread" || args[1] != "send" {
+		return false
+	}
+	for _, arg := range args[4:] {
+		if arg == "--wait" {
+			return true
+		}
+	}
+	return false
 }
 
 type client struct {
@@ -284,8 +401,14 @@ func (c *client) knownDir(threadID string) string {
 
 // prepareMessage keeps short messages in argv and writes long ones to a file
 // in the run directory, replacing the message with an instruction to read it.
+// A message that starts with "-" gets a leading space: the text of an answer
+// or a coordinator message is arbitrary, and a bare "-..." argument could be
+// read as a CLI flag (or "-" as stdin) without relying on `--` support.
 func (c *client) prepareMessage(ctx context.Context, threadID, project, message string) (string, error) {
 	if len(message) <= maxMessageArgBytes {
+		if strings.HasPrefix(message, "-") {
+			return " " + message, nil
+		}
 		return message, nil
 	}
 	dir := project
@@ -293,13 +416,18 @@ func (c *client) prepareMessage(ctx context.Context, threadID, project, message 
 		dir = c.knownDir(threadID)
 	}
 	if dir == "" && threadID != "" {
-		if thread, err := c.Show(ctx, threadID); err == nil {
+		// The project path in T3's reply is untrusted: it only becomes a write
+		// target after it is checked, and it is remembered only once it is.
+		if thread, err := c.Show(ctx, threadID); err == nil && checkMessageDir(thread.Project) == nil {
 			dir = thread.Project
+			c.rememberDir(threadID, dir)
 		}
 	}
 	if dir == "" {
 		return "", fmt.Errorf("message is too long to pass in argv and the run directory is unknown")
 	}
+	// CreateTemp opens with O_EXCL and mode 0600: the file never follows a
+	// planted symlink and is readable only by the service's user.
 	file, err := os.CreateTemp(dir, ".lassie-t3-message-*.md")
 	if err != nil {
 		return "", fmt.Errorf("write long message to run directory %q: %w", dir, err)
@@ -316,9 +444,34 @@ func (c *client) prepareMessage(ctx context.Context, threadID, project, message 
 	return fmt.Sprintf("The message is too long to pass on the command line. Read the full message from %s and follow it.", file.Name()), nil
 }
 
+// checkMessageDir accepts only a clean absolute path to an existing directory
+// as the place to write a long-message file.
+func checkMessageDir(dir string) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return fmt.Errorf("run directory %q is not a clean absolute path", dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("run directory %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("run directory %q is not a directory", dir)
+	}
+	return nil
+}
+
 // StartThread creates a thread and returns its id. The start message is sent
 // with the call, so callers keep it short (the executor's bootstrap).
 func (c *client) StartThread(ctx context.Context, req StartRequest) (string, error) {
+	// An absolute path cannot be read as a flag; whether it exists is T3's call.
+	if !filepath.IsAbs(req.Project) {
+		return "", fmt.Errorf("start t3 thread: run directory %q is not an absolute path", req.Project)
+	}
+	for name, value := range map[string]string{"provider": req.Provider, "model": req.Model} {
+		if strings.HasPrefix(value, "-") {
+			return "", fmt.Errorf("start t3 thread: %s %q must not start with \"-\"", name, value)
+		}
+	}
 	message, err := c.prepareMessage(ctx, "", req.Project, req.Message)
 	if err != nil {
 		return "", err
@@ -361,6 +514,9 @@ func (c *client) StartThread(ctx context.Context, req StartRequest) (string, err
 
 // Send delivers a message without waiting.
 func (c *client) Send(ctx context.Context, threadID, message string) error {
+	if err := validateThreadID(threadID); err != nil {
+		return err
+	}
 	prepared, err := c.prepareMessage(ctx, threadID, "", message)
 	if err != nil {
 		return err
@@ -378,6 +534,9 @@ func (c *client) Send(ctx context.Context, threadID, message string) error {
 
 // SendWait delivers a message and maps the wait exit code to a TurnState.
 func (c *client) SendWait(ctx context.Context, threadID, message string) (TurnResult, error) {
+	if err := validateThreadID(threadID); err != nil {
+		return TurnResult{}, err
+	}
 	prepared, err := c.prepareMessage(ctx, threadID, "", message)
 	if err != nil {
 		return TurnResult{}, err
@@ -411,6 +570,10 @@ func (c *client) SendWait(ctx context.Context, threadID, message string) (TurnRe
 // turnDetail extracts an optional detail string from a successful waited turn,
 // tolerating any output shape.
 func turnDetail(stdout, stderr string) string {
+	return truncateDetail(rawTurnDetail(stdout, stderr))
+}
+
+func rawTurnDetail(stdout, stderr string) string {
 	if detail := strings.TrimSpace(stderr); detail != "" {
 		return detail
 	}
@@ -430,6 +593,9 @@ func turnDetail(stdout, stderr string) string {
 
 // Show reads one thread and normalizes its state and message roles.
 func (c *client) Show(ctx context.Context, threadID string) (Thread, error) {
+	if err := validateThreadID(threadID); err != nil {
+		return Thread{}, err
+	}
 	args := []string{"thread", "show", threadID, "--json"}
 	stdout, stderr, exitCode, err := c.runnerOrDefault().Run(ctx, args...)
 	if err != nil {
@@ -445,7 +611,6 @@ func (c *client) Show(ctx context.Context, threadID string) (Thread, error) {
 	if thread.ID == "" {
 		thread.ID = threadID
 	}
-	c.rememberDir(threadID, thread.Project)
 	return thread, nil
 }
 
@@ -460,7 +625,7 @@ func parseThreadID(output string) (string, error) {
 	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
 		// A plain-text id is tolerated too.
 		if isSimpleID(trimmed) {
-			return trimmed, nil
+			return checkedThreadID(trimmed)
 		}
 		return "", err
 	}
@@ -469,12 +634,21 @@ func parseThreadID(output string) (string, error) {
 		if text == "" {
 			return "", errors.New("response has no thread id")
 		}
-		return text, nil
+		return checkedThreadID(text)
 	}
 	if id := findThreadID(raw, 0); id != "" {
-		return id, nil
+		return checkedThreadID(id)
 	}
 	return "", errors.New("response has no thread id")
+}
+
+// checkedThreadID returns id when it is safe to use as a CLI argument and in
+// persisted metadata.
+func checkedThreadID(id string) (string, error) {
+	if err := validateThreadID(id); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 func isSimpleID(text string) bool {

@@ -1,7 +1,6 @@
 package t3
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,6 +33,15 @@ var settlePollInterval = 2 * time.Second
 
 // bootstrapTimeout bounds how long a new thread may take to reply ready.
 const bootstrapTimeout = 2 * time.Minute
+
+// commandOutputMaxBytes bounds how much of a command step's output is kept in
+// memory: the tail, because the summary is built from the end of the output.
+const commandOutputMaxBytes = 1024 * 1024
+
+// commandKillWait bounds how long the executor waits for a killed command's
+// output pipes to close, so a child that escaped the process group cannot hold
+// the capacity slot.
+const commandKillWait = 5 * time.Second
 
 // commandTimeout bounds one command step. A hung command must not hold a
 // capacity slot forever; the variable is shortened in tests.
@@ -165,13 +173,13 @@ func (e Executor) environmentBlock(run domain.TaskRun, role, stepID string) stri
 	var text strings.Builder
 	text.WriteString("## Environment\n")
 	text.WriteString("Your shell may not have these set. Before the first lassie command, run:\n")
-	fmt.Fprintf(&text, "  export LASSIE_RUN_ID=%s\n", run.ID)
+	fmt.Fprintf(&text, "  export LASSIE_RUN_ID=%s\n", shellWord(run.ID))
 	if stepID != "" {
-		fmt.Fprintf(&text, "  export LASSIE_STEP_ID=%s\n", stepID)
+		fmt.Fprintf(&text, "  export LASSIE_STEP_ID=%s\n", shellWord(stepID))
 	}
-	fmt.Fprintf(&text, "  export LASSIE_SOCKET=%s\n", e.socket)
-	fmt.Fprintf(&text, "  export LASSIE_BIN=%s\n", e.binaryPath)
-	fmt.Fprintf(&text, "  export XDG_RUNTIME_DIR=%s   # lassie finds the service through this\n", filepath.Dir(e.socket))
+	fmt.Fprintf(&text, "  export LASSIE_SOCKET=%s\n", shellWord(e.socket))
+	fmt.Fprintf(&text, "  export LASSIE_BIN=%s\n", shellWord(e.binaryPath))
+	fmt.Fprintf(&text, "  export XDG_RUNTIME_DIR=%s   # lassie finds the service through this\n", shellWord(filepath.Dir(e.socket)))
 	text.WriteString("  export PATH=\"$(dirname \"$LASSIE_BIN\"):$PATH\"\n")
 	if role == "coordinator" {
 		text.WriteString("Then use plain `lassie coordinator ...` as written below. If a shell restarts, export them again.\n")
@@ -179,6 +187,17 @@ func (e Executor) environmentBlock(run domain.TaskRun, role, stepID string) stri
 		text.WriteString("Then use plain `lassie` as needed. If a shell restarts, export them again.\n")
 	}
 	return text.String()
+}
+
+// shellWord renders s as one POSIX shell word for a command the agent will
+// run. Step ids are free-form workflow text and paths may hold spaces, so
+// anything outside a conservative safe set is single-quoted; plain values stay
+// readable and unquoted.
+func shellWord(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // bootstrapMessage is the short first message that creates a thread. T3
@@ -376,16 +395,22 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 		return 0, "", fmt.Errorf("render command for step %q: %w", definition.ID, err)
 	}
 
+	runDir := e.stepRunDir(run)
+	if runDir == "" {
+		return 0, "", fmt.Errorf("command step %q: cannot resolve the run directory of project %q", definition.ID, run.Project)
+	}
+
 	commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 
 	cmd := exec.Command("/bin/bash", "-c", rendered)
-	cmd.Dir = e.stepRunDir(run)
+	cmd.Dir = runDir
 	cmd.Env = commandEnv(run, definition.ID)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var output bytes.Buffer
-	cmd.Stdout = &output
-	cmd.Stderr = &output
+	cmd.WaitDelay = commandKillWait
+	output := &tailBuffer{limit: commandOutputMaxBytes}
+	cmd.Stdout = output
+	cmd.Stderr = output
 	if err := cmd.Start(); err != nil {
 		return 0, "", fmt.Errorf("start command for step %q: %w", definition.ID, err)
 	}
@@ -410,6 +435,12 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 	}
 
 	exitCode := 0
+	// ErrWaitDelay means the command exited but a background child kept the
+	// output pipe open past commandKillWait; the exit status is still the
+	// command's.
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		waitErr = nil
+	}
 	if waitErr != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(waitErr, &exitErr) {
@@ -427,6 +458,28 @@ func (e Executor) RunStepCommand(ctx context.Context, run domain.TaskRun, defini
 		summary = fmt.Sprintf("command exited %d with no output", exitCode)
 	}
 	return exitCode, summary, nil
+}
+
+// tailBuffer keeps the last limit bytes written to it. Write always succeeds
+// so a chatty command never blocks or grows the service's memory.
+type tailBuffer struct {
+	limit int
+	data  []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.data = append(b.data, p...)
+	if len(b.data) > 2*b.limit {
+		b.data = append([]byte(nil), b.data[len(b.data)-b.limit:]...)
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	if len(b.data) > b.limit {
+		return string(b.data[len(b.data)-b.limit:])
+	}
+	return string(b.data)
 }
 
 // commandEnv is the service environment with the command step's run and step
@@ -810,6 +863,9 @@ func (e Executor) StartStepAgent(ctx context.Context, run domain.TaskRun, stepID
 	}
 
 	runDir := e.stepRunDir(run)
+	if runDir == "" {
+		return app.StepSession{}, fmt.Errorf("start agent for step %q: cannot resolve the run directory of project %q", stepID, run.Project)
+	}
 	threadID, err := e.client.StartThread(ctx, StartRequest{
 		Project:  runDir,
 		Message:  e.bootstrapMessage(run, "worker", stepID),

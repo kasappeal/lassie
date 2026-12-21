@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 type runnerResponse struct {
@@ -109,6 +111,30 @@ func TestSend(t *testing.T) {
 	want := []string{"thread", "send", "thread-1", "Fix the bug"}
 	if got := strings.Join(runner.calls[0].args, "\x00"); got != strings.Join(want, "\x00") {
 		t.Errorf("args = %v, want %v", runner.calls[0].args, want)
+	}
+}
+
+func TestMessagesStartingWithDashAreNotParsedAsFlags(t *testing.T) {
+	ctx := context.Background()
+	for _, message := range []string{"- yes, go ahead", "--force", "-"} {
+		runner := &fakeRunner{responses: []runnerResponse{{}, {}, {stdout: `{"id":"thread-1"}`}}}
+		c := NewClient(runner)
+		if err := c.Send(ctx, "thread-1", message); err != nil {
+			t.Fatalf("Send(%q) unexpected error: %v", message, err)
+		}
+		if _, err := c.SendWait(ctx, "thread-1", message); err != nil {
+			t.Fatalf("SendWait(%q) unexpected error: %v", message, err)
+		}
+		if _, err := c.StartThread(ctx, StartRequest{Project: "/project", Message: message}); err != nil {
+			t.Fatalf("StartThread(%q) unexpected error: %v", message, err)
+		}
+		positions := []int{3, 3, 3}
+		for i, call := range runner.calls {
+			got := call.args[positions[i]]
+			if want := " " + message; got != want {
+				t.Errorf("call %d message argv = %q, want %q (leading space keeps it from reading as a flag)", i, got, want)
+			}
+		}
 	}
 }
 
@@ -371,4 +397,193 @@ func TestExecRunnerResolvesT3Once(t *testing.T) {
 	if _, err := missing.resolve(missing.lookPath); err == nil || !strings.Contains(err.Error(), "t3 CLI not found") {
 		t.Fatalf("resolve(missing) error = %v, want not found", err)
 	}
+}
+
+func TestUnsafeThreadIDsAreRejected(t *testing.T) {
+	ctx := context.Background()
+	unsafe := []string{"", "--help", "-x", "has space", "tab\tid", "new\nline", strings.Repeat("a", maxThreadIDBytes+1)}
+
+	t.Run("from thread start output", func(t *testing.T) {
+		for _, id := range []string{"--version", "-1"} {
+			for _, stdout := range []string{id, `"` + id + `"`, `{"id":"` + id + `"}`} {
+				runner := &fakeRunner{responses: []runnerResponse{{stdout: stdout}}}
+				_, err := NewClient(runner).StartThread(ctx, StartRequest{Project: "/run/dir", Message: "hi", Provider: "pi"})
+				if err == nil {
+					t.Errorf("StartThread() with output %q accepted thread id %q", stdout, id)
+				}
+			}
+		}
+	})
+
+	t.Run("at every entry point that passes the id to argv", func(t *testing.T) {
+		for _, id := range unsafe {
+			runner := &fakeRunner{}
+			client := NewClient(runner)
+			if err := client.Send(ctx, id, "hi"); err == nil {
+				t.Errorf("Send(%q) = nil error", id)
+			}
+			if _, err := client.SendWait(ctx, id, "hi"); err == nil {
+				t.Errorf("SendWait(%q) = nil error", id)
+			}
+			if _, err := client.Show(ctx, id); err == nil {
+				t.Errorf("Show(%q) = nil error", id)
+			}
+			if len(runner.calls) != 0 {
+				t.Errorf("id %q reached the t3 CLI: %v", id, runner.calls)
+			}
+		}
+	})
+}
+
+func TestStartThreadRejectsFlagLikeOrRelativeArguments(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name string
+		req  StartRequest
+	}{
+		{"relative project", StartRequest{Project: "run/dir", Message: "hi", Provider: "pi"}},
+		{"dash project", StartRequest{Project: "--worktree", Message: "hi", Provider: "pi"}},
+		{"dash model", StartRequest{Project: "/run/dir", Message: "hi", Provider: "pi", Model: "--json"}},
+		{"dash provider", StartRequest{Project: "/run/dir", Message: "hi", Provider: "-x"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &fakeRunner{}
+			if _, err := NewClient(runner).StartThread(ctx, tt.req); err == nil {
+				t.Fatal("StartThread() = nil error, want rejection")
+			}
+			if len(runner.calls) != 0 {
+				t.Errorf("rejected request reached the t3 CLI: %v", runner.calls)
+			}
+		})
+	}
+}
+
+func TestLongMessageFileIsPrivateAndNeverUsesUntrustedProject(t *testing.T) {
+	ctx := context.Background()
+	long := strings.Repeat("z", maxMessageArgBytes+1)
+
+	t.Run("file mode is owner-only", func(t *testing.T) {
+		runDir := t.TempDir()
+		runner := &fakeRunner{responses: []runnerResponse{{stdout: `"thread-1"`}}}
+		if _, err := NewClient(runner).StartThread(ctx, StartRequest{Project: runDir, Message: long, Provider: "pi"}); err != nil {
+			t.Fatalf("StartThread() error: %v", err)
+		}
+		matches, _ := filepath.Glob(filepath.Join(runDir, ".lassie-t3-message-*.md"))
+		if len(matches) != 1 {
+			t.Fatalf("message files = %v, want 1", matches)
+		}
+		info, err := os.Stat(matches[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("message file mode = %v, want 0600", info.Mode().Perm())
+		}
+	})
+
+	t.Run("project path from show output must be a clean absolute existing directory", func(t *testing.T) {
+		for _, project := range []string{"relative/dir", "/does/not/exist", "/tmp/../tmp", ""} {
+			runner := &fakeRunner{responses: []runnerResponse{
+				{stdout: `{"thread":{"id":"thread-2","project":"` + project + `","state":"idle"}}`},
+			}}
+			if err := NewClient(runner).Send(ctx, "thread-2", long); err == nil {
+				t.Errorf("Send() with show project %q = nil error, want unknown run directory", project)
+			}
+			if len(runner.calls) != 1 {
+				t.Errorf("calls = %v, want only the show call", runner.calls)
+			}
+		}
+	})
+
+	t.Run("show output cannot redirect the directory learned at start", func(t *testing.T) {
+		runDir, other := t.TempDir(), t.TempDir()
+		runner := &fakeRunner{responses: []runnerResponse{
+			{stdout: `"thread-3"`},
+			{stdout: `{"id":"thread-3","project":"` + other + `","state":"idle"}`},
+			{},
+		}}
+		client := NewClient(runner)
+		if _, err := client.StartThread(ctx, StartRequest{Project: runDir, Message: "hi", Provider: "pi"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Show(ctx, "thread-3"); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.Send(ctx, "thread-3", long); err != nil {
+			t.Fatal(err)
+		}
+		if matches, _ := filepath.Glob(filepath.Join(other, ".lassie-t3-message-*.md")); len(matches) != 0 {
+			t.Errorf("message file written outside the run dir: %v", matches)
+		}
+		if matches, _ := filepath.Glob(filepath.Join(runDir, ".lassie-t3-message-*.md")); len(matches) != 1 {
+			t.Errorf("message files in run dir = %v, want 1", matches)
+		}
+	})
+}
+
+func TestFailureDetailFromT3IsBounded(t *testing.T) {
+	huge := strings.Repeat("é", maxDetailBytes) // multi-byte: the cut must stay valid UTF-8
+	got := failureDetail(huge, "")
+	if len(got) > maxDetailBytes+len("…") {
+		t.Errorf("failure detail is %d bytes, want at most %d", len(got), maxDetailBytes+len("…"))
+	}
+	if !utf8.ValidString(got) {
+		t.Error("truncated failure detail is not valid UTF-8")
+	}
+	if got := turnDetail(huge, ""); len(got) > maxDetailBytes+len("…") {
+		t.Errorf("turn detail is %d bytes, want bounded", len(got))
+	}
+}
+
+func TestExecRunnerBoundsOutputAndTime(t *testing.T) {
+	ctx := context.Background()
+	fakeT3 := func(t *testing.T, script string) *execRunner {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "t3")
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return &execRunner{lookPath: func(string) (string, error) { return path, nil }}
+	}
+
+	t.Run("oversized output is an error, not unbounded memory", func(t *testing.T) {
+		runner := fakeT3(t, `head -c 9437184 /dev/zero | tr '\0' x`)
+		_, _, _, err := runner.Run(ctx, "thread", "show", "t-1", "--json")
+		if err == nil || !strings.Contains(err.Error(), "output exceeded") {
+			t.Fatalf("Run() error = %v, want output exceeded", err)
+		}
+	})
+
+	t.Run("a hung non-wait command is killed at the quick timeout", func(t *testing.T) {
+		old := quickCommandTimeout
+		quickCommandTimeout = 200 * time.Millisecond
+		defer func() { quickCommandTimeout = old }()
+		runner := fakeT3(t, `exec sleep 30`)
+		start := time.Now()
+		_, _, _, err := runner.Run(ctx, "thread", "show", "t-1", "--json")
+		if err == nil {
+			t.Fatal("Run() = nil error, want timeout failure")
+		}
+		if elapsed := time.Since(start); elapsed > 10*time.Second {
+			t.Errorf("Run() took %s, want it cut off near the timeout", elapsed)
+		}
+	})
+
+	t.Run("a waited turn is not subject to the quick timeout", func(t *testing.T) {
+		old := quickCommandTimeout
+		quickCommandTimeout = 50 * time.Millisecond
+		defer func() { quickCommandTimeout = old }()
+		runner := fakeT3(t, `sleep 0.3; echo ok`)
+		stdout, _, code, err := runner.Run(ctx, "thread", "send", "t-1", "msg", "--wait", "--json")
+		if err != nil || code != 0 || !strings.Contains(stdout, "ok") {
+			t.Fatalf("Run() = %q, %d, %v, want the waited turn to finish", stdout, code, err)
+		}
+	})
+
+	t.Run("a message equal to --wait does not disable the timeout", func(t *testing.T) {
+		if isWaitedTurn([]string{"thread", "send", "t-1", "--wait", "--json"}) {
+			t.Error("isWaitedTurn() treated the message position as the --wait flag")
+		}
+	})
 }
