@@ -1,18 +1,42 @@
 import { escapeHTML } from "./format.js";
 import { navigateHash } from "./router.js";
-import { state } from "./state.js";
+import { reloadTerminalPrefs, state, terminalOptionsFromPrefs, terminalPrefsListeners } from "./state.js";
 
   // Chat: a real terminal in the browser running the harness from
   // defaults.chat.harness in the project's checkout. Nothing is persisted;
   // leaving the page or ending the chat kills the process.
   let chatSession = null;
+  const openTerminals = new Set();
+
+  export function applyTerminalPrefsToOpenTerminals() {
+    const options = terminalOptionsFromPrefs(state.terminalPrefs);
+    for (const session of Array.from(openTerminals)) {
+      const term = session.term;
+      if (!term || !term.options) continue;
+      for (const key of Object.keys(options)) {
+        if (term.options[key] !== options[key]) {
+          term.options[key] = options[key];
+        }
+      }
+      try { session.fit.fit(); } catch (_) {}
+    }
+  }
+
+  terminalPrefsListeners.add(applyTerminalPrefsToOpenTerminals);
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", (e) => {
+      if (!e || e.key === null || (typeof e.key === "string" && e.key.startsWith("lassie.terminal."))) {
+        reloadTerminalPrefs();
+      }
+    });
+  }
 
   // mountTerminal shows a server-side terminal in host over the WebSocket at
   // wsPath (a path with its query, without cols and rows). It is shared by the
   // chat and by attaching to a run's agent sessions. The returned object's
   // dispose() closes the socket, which ends or detaches the server process.
   function mountTerminal(host, status, wsPath, readyMessage, onEnded) {
-    const term = new Terminal({ cursorBlink: true, fontSize: 13, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", theme: { background: "#0d0f14" } });
+    const term = new Terminal({ ...terminalOptionsFromPrefs(state.terminalPrefs), theme: { background: "#0d0f14" } });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(host);
@@ -25,9 +49,11 @@ import { state } from "./state.js";
     const encoder = new TextEncoder();
     const observer = new ResizeObserver(() => { try { fit.fit(); } catch (_) {} });
     observer.observe(host);
-    const session = { ws, term, observer, closing: false };
+    const session = { ws, term, fit, observer, closing: false };
+    openTerminals.add(session);
     session.dispose = () => {
       session.closing = true;
+      openTerminals.delete(session);
       try { ws.close(); } catch (_) {}
       try { observer.disconnect(); } catch (_) {}
       try { term.dispose(); } catch (_) {}
@@ -64,8 +90,6 @@ import { state } from "./state.js";
     if (!session) return;
     chatSession = null;
     session.dispose();
-    const endBtn = document.getElementById("chat-end-btn");
-    if (endBtn) endBtn.hidden = true;
   }
 
   // The Chat button opens the chat on the project the board is filtered to,
@@ -108,9 +132,6 @@ import { state } from "./state.js";
 
   export function openChatTerminal(project) {
     const content = document.getElementById("chat-content");
-    const title = document.getElementById("chat-page-title");
-    const endBtn = document.getElementById("chat-end-btn");
-    if (title) title.textContent = project;
     if (!content) return;
     if (typeof Terminal === "undefined" || typeof FitAddon === "undefined") {
       content.innerHTML = `<div class="chat-picker"><div class="chat-status error">The terminal could not be loaded.</div></div>`;
@@ -121,9 +142,7 @@ import { state } from "./state.js";
     const status = document.getElementById("chat-status");
     chatSession = mountTerminal(host, status,
       `/v1/chat/terminal?project=${encodeURIComponent(project)}`,
-      "",
-      () => { if (endBtn) endBtn.hidden = true; });
-    if (endBtn) endBtn.hidden = false;
+      "");
   }
 
   // Attach: open a live agent session of a run (the coordinator, or a step's
@@ -165,8 +184,6 @@ import { state } from "./state.js";
 
   const chatBtnEl = document.getElementById("chat-btn");
   if (chatBtnEl) chatBtnEl.addEventListener("click", startChat);
-  const chatEndBtnEl = document.getElementById("chat-end-btn");
-  if (chatEndBtnEl) chatEndBtnEl.addEventListener("click", () => navigateHash("#/"));
   if (chatProjectModalEl) {
     document.getElementById("chat-project-close-btn").addEventListener("click", closeChatProjectModal);
     chatProjectModalEl.addEventListener("click", e => {

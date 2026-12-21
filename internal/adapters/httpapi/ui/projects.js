@@ -1,8 +1,7 @@
 import { fetchJSON } from "./events.js";
 import { escapeHTML, formatTimestamp } from "./format.js";
-import { closeSettingsMenu } from "./header.js";
 import { currentLocationHash, handleHashChange, navigateHash } from "./router.js";
-import { state } from "./state.js";
+import { PROJECTS_HASH, projectHash, state } from "./state.js";
 import { showToast } from "./toast.js";
 import { workflowHasUnsavedChanges } from "./workflows.js";
 
@@ -542,7 +541,7 @@ import { workflowHasUnsavedChanges } from "./workflows.js";
       state.pendingNewProject = null;
       state.projectCatalogLoaded = false;
       loadProjectCatalog(true);
-      const targetHash = `#/projects/${encodeURIComponent(state.projectEditor.name)}`;
+      const targetHash = projectHash(state.projectEditor.name);
       if (wasNew && currentLocationHash() !== targetHash) {
         window.location.hash = targetHash;
       } else {
@@ -580,7 +579,7 @@ import { workflowHasUnsavedChanges } from "./workflows.js";
       state.projectEditor = null;
       state.projectCatalogLoaded = false;
       showToast(`Project "${name}" deleted`);
-      window.location.hash = "#/projects";
+      window.location.hash = PROJECTS_HASH;
     } catch (_) {
       editor.saveError = "Network error deleting project";
       renderProjectDetailBody();
@@ -595,7 +594,7 @@ import { workflowHasUnsavedChanges } from "./workflows.js";
       openProjectConfirmModal("Discard Project", "Discard this unsaved project?", () => {
         editor.dirty = false;
         state.projectEditor = null;
-        navigateHash("#/projects");
+        navigateHash(PROJECTS_HASH);
       }, "Discard");
       return;
     }
@@ -630,7 +629,7 @@ import { workflowHasUnsavedChanges } from "./workflows.js";
       return;
     }
     if (action === "back-to-list") {
-      navigateHash("#/projects");
+      navigateHash(PROJECTS_HASH);
       return;
     }
     const editor = state.projectEditor;
@@ -669,7 +668,7 @@ import { workflowHasUnsavedChanges } from "./workflows.js";
         }, true);
         state.projectEditor = state.pendingNewProject;
         state.projectSearchQuery = "";
-        window.location.hash = `#/projects/${encodeURIComponent(name)}`;
+        window.location.hash = projectHash(name);
       }
     });
   }
@@ -767,13 +766,6 @@ import { workflowHasUnsavedChanges } from "./workflows.js";
   if (newProjectBtnEl) {
     newProjectBtnEl.addEventListener("click", openNewProjectModal);
   }
-  const projectsMenuBtnEl = document.getElementById("projects-btn");
-  if (projectsMenuBtnEl) {
-    projectsMenuBtnEl.addEventListener("click", () => {
-      closeSettingsMenu({ returnFocus: false });
-      navigateHash("#/projects");
-    });
-  }
   const projectsViewEl = document.getElementById("projects-view");
   if (projectsViewEl) {
     projectsViewEl.addEventListener("click", e => {
@@ -786,7 +778,7 @@ import { workflowHasUnsavedChanges } from "./workflows.js";
       }
       const card = e.target.closest("[data-project-name]");
       if (card) {
-        navigateHash(`#/projects/${encodeURIComponent(card.dataset.projectName)}`);
+        navigateHash(projectHash(card.dataset.projectName));
       }
     });
     projectsViewEl.addEventListener("input", e => {
@@ -807,7 +799,7 @@ import { workflowHasUnsavedChanges } from "./workflows.js";
     projectsViewEl.addEventListener("keydown", e => {
       if ((e.key === "Enter" || e.key === " ") && e.target && typeof e.target.matches === "function" && e.target.matches("[data-project-name]")) {
         e.preventDefault();
-        navigateHash(`#/projects/${encodeURIComponent(e.target.dataset.projectName)}`);
+        navigateHash(projectHash(e.target.dataset.projectName));
       }
     });
   }

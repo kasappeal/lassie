@@ -38,7 +38,7 @@ func TestUIAssets(t *testing.T) {
 		for _, name := range []string{
 			"main.js", "state.js", "format.js", "markdown.js", "composers.js",
 			"components.js", "toast.js", "header.js", "board.js", "drawer.js",
-			"router.js", "workflows.js", "projects.js", "events.js", "modals.js", "keyboard.js",
+			"router.js", "workflows.js", "projects.js", "events.js", "modals.js", "keyboard.js", "settings.js",
 		} {
 			recorder := httptest.NewRecorder()
 			server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/ui/"+name, nil))

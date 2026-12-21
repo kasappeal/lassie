@@ -2,7 +2,6 @@ import { findCardElementByRunId } from "./board.js";
 import { syncNewRunComposer } from "./composers.js";
 import { pollAll, selectRun } from "./events.js";
 import { escapeHTML, formatBytes, shortID } from "./format.js";
-import { closeSettingsMenu } from "./header.js";
 import { drawerEl, errEl, newRunInputEl, state } from "./state.js";
 import { showToast } from "./toast.js";
 
@@ -250,28 +249,6 @@ import { showToast } from "./toast.js";
   document.getElementById("delete-modal-confirm-btn").addEventListener("click", confirmDeleteRun);
   deleteModalEl.addEventListener("click", (e) => {
     if (e.target === deleteModalEl) closeDeleteRunModal();
-  });
-
-  // Keybindings Modal
-  const keybindingsModalEl = document.getElementById("keybindings-modal");
-  function openKeybindingsModal() {
-    closeSettingsMenu({ returnFocus: false });
-    const modal = document.getElementById("keybindings-modal");
-    if (modal) modal.hidden = false;
-    const closeBtn = document.getElementById("keybindings-modal-close-btn");
-    if (closeBtn && typeof closeBtn.focus === "function") closeBtn.focus();
-  }
-  export function closeKeybindingsModal() {
-    const modal = document.getElementById("keybindings-modal");
-    if (modal) modal.hidden = true;
-    const settingsBtn = document.getElementById("settings-btn");
-    if (settingsBtn && typeof settingsBtn.focus === "function") settingsBtn.focus();
-  }
-
-  document.getElementById("keybindings-btn").addEventListener("click", openKeybindingsModal);
-  document.getElementById("keybindings-modal-close-btn").addEventListener("click", closeKeybindingsModal);
-  keybindingsModalEl.addEventListener("click", (e) => {
-    if (e.target === keybindingsModalEl) closeKeybindingsModal();
   });
 
   // New Run Modal

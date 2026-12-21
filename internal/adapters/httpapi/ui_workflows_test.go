@@ -15,9 +15,8 @@ func uiBody(t *testing.T) string {
 func TestUIWorkflowPagesMarkup(t *testing.T) {
 	body := uiBody(t)
 	for _, want := range []string{
-		`id="workflows-btn"`,
-		`role="menuitem"`,
-		`<span>Workflows</span>`,
+		`id="settings-view"`,
+		`id="settings-tab-workflows"`,
 		`id="workflows-view"`,
 		`id="workflow-search-input"`,
 		`id="new-workflow-btn"`,
@@ -27,7 +26,8 @@ func TestUIWorkflowPagesMarkup(t *testing.T) {
 		`id="workflow-step-panel"`,
 		`const WORKFLOW_NAME_PATTERN`,
 		`function parseHashRoute`,
-		`#/workflows`,
+		`WORKFLOWS_HASH`,
+		`function workflowHash`,
 		`window.addEventListener("hashchange", handleHashChange)`,
 		`window.addEventListener("beforeunload"`,
 		`function workflowHasUnsavedChanges`,
@@ -56,39 +56,41 @@ func TestUIWorkflowPagesHideBoardControls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("extract syncRouteVisibility: %v", err)
 	}
+	if strings.Contains(fnSource, "board-search") {
+		t.Error("syncRouteVisibility must not toggle the legacy board-search control")
+	}
 	script := fnSource + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
-const elements = {
-  "board-view": { hidden: false },
-  "workflows-view": { hidden: true },
-  "project-filter": { hidden: false },
-  "board-search": { hidden: false },
-  "new-run-btn": { hidden: false }
-};
+const ids = ["board-page", "board-view", "header-tools", "view-close-btn", "settings-view", "chat-view", "projects-view", "workflows-view"];
+const elements = {};
+for (const id of ids) elements[id] = { hidden: false };
 const document = {
   getElementById(id) { return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null; }
 };
 syncRouteVisibility({ kind: "workflows", name: null });
-assert(elements["board-view"].hidden === true, "workflows route must hide #board-view");
+assert(elements["board-page"].hidden === true, "workflows route must hide #board-page");
+assert(elements["header-tools"].hidden === true, "workflows route must hide #header-tools");
+assert(elements["view-close-btn"].hidden === false, "workflows route must show #view-close-btn");
+assert(elements["settings-view"].hidden === false, "workflows route must show #settings-view");
+assert(elements["chat-view"].hidden === true, "workflows route must hide #chat-view");
 assert(elements["workflows-view"].hidden === false, "workflows route must show #workflows-view");
-for (const id of ["project-filter", "board-search", "new-run-btn"]) {
-  assert(elements[id].hidden === true, "workflows route must hide #" + id);
-}
+assert(elements["projects-view"].hidden === true, "workflows route must hide #projects-view");
 syncRouteVisibility({ kind: "workflow-detail", name: "quick-fix" });
-assert(elements["board-view"].hidden === true, "detail route must hide #board-view");
+assert(elements["board-page"].hidden === true, "detail route must hide #board-page");
 assert(elements["workflows-view"].hidden === false, "detail route must show #workflows-view");
-assert(elements["project-filter"].hidden === true, "detail route must hide #project-filter");
+assert(elements["header-tools"].hidden === true, "detail route must hide #header-tools");
+assert(elements["view-close-btn"].hidden === false, "detail route must show #view-close-btn");
 syncRouteVisibility({ kind: "board", name: null });
-assert(elements["board-view"].hidden === false, "board route must show #board-view");
+assert(elements["board-page"].hidden === false, "board route must show #board-page");
+assert(elements["header-tools"].hidden === false, "board route must show #header-tools");
+assert(elements["view-close-btn"].hidden === true, "board route must hide #view-close-btn");
+assert(elements["settings-view"].hidden === true, "board route must hide #settings-view");
 assert(elements["workflows-view"].hidden === true, "board route must hide #workflows-view");
-for (const id of ["project-filter", "board-search", "new-run-btn"]) {
-  assert(elements[id].hidden === false, "board route must show #" + id);
-}
 `
 	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("workflow route visibility JS check failed: %v\n%s", err, string(out))
+		t.Fatalf("Workflow route visibility JS check failed: %v\n%s", err, string(out))
 	}
 }
 
@@ -99,7 +101,7 @@ func TestUIWorkflowHashRoutes(t *testing.T) {
 		t.Skip("node not found in PATH; skipping JS execution check")
 	}
 	var fnSources []string
-	for _, fnName := range []string{"parseHashRoute", "routeHash"} {
+	for _, fnName := range []string{"parseSettingsRoute", "parseHashRoute", "routeHash"} {
 		src, err := extractJSFunction(body, fnName)
 		if err != nil {
 			t.Fatalf("extract %s: %v", fnName, err)
@@ -110,12 +112,15 @@ func TestUIWorkflowHashRoutes(t *testing.T) {
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
 assert(parseHashRoute("").kind === "board", "empty hash is board");
 assert(parseHashRoute("#/").kind === "board", "#/ is board");
-assert(parseHashRoute("#/workflows").kind === "workflows", "#/workflows is catalog");
-const detail = parseHashRoute("#/workflows/quick-fix");
-assert(detail.kind === "workflow-detail" && detail.name === "quick-fix", "#/workflows/<name> is detail");
-assert(parseHashRoute("#/workflows/a%20b").name === "a b", "detail name is decoded");
-assert(routeHash({ kind: "workflows" }) === "#/workflows", "catalog route hash");
-assert(routeHash({ kind: "workflow-detail", name: "quick-fix" }) === "#/workflows/quick-fix", "detail route hash");
+assert(parseHashRoute("#/settings/workflows").kind === "workflows", "#/settings/workflows is catalog");
+assert(parseHashRoute("#/workflows").kind === "workflows", "#/workflows legacy is catalog");
+const detail = parseHashRoute("#/settings/workflows/quick-fix");
+assert(detail.kind === "workflow-detail" && detail.name === "quick-fix", "#/settings/workflows/<name> is detail");
+const legacyDetail = parseHashRoute("#/workflows/quick-fix");
+assert(legacyDetail.kind === "workflow-detail" && legacyDetail.name === "quick-fix", "#/workflows/<name> legacy is detail");
+assert(parseHashRoute("#/settings/workflows/a%20b").name === "a b", "detail name is decoded");
+assert(routeHash({ kind: "workflows" }) === "#/settings/workflows", "catalog route hash");
+assert(routeHash({ kind: "workflow-detail", name: "quick-fix" }) === "#/settings/workflows/quick-fix", "detail route hash");
 assert(routeHash({ kind: "board" }) === "#/", "board route hash");
 `
 	cmd := exec.CommandContext(context.Background(), nodePath, "-e", script)

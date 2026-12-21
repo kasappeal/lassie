@@ -11,6 +11,7 @@ import "./markdown.js";
 import "./modals.js";
 import "./projects.js";
 import { renderRoute } from "./router.js";
+import "./settings.js";
 import { drawerEl, state } from "./state.js";
 import "./toast.js";
 import "./workflows.js";

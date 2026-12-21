@@ -586,25 +586,25 @@ func TestServerRoutes(t *testing.T) {
 			"confirmDeleteRun",
 			"handleBoardKeydown",
 			`[data-theme="light"]`,
+			`id="board-page"`,
+			`id="header-tools"`,
+			`id="view-close-btn"`,
+			`id="settings-view"`,
+			`id="settings-tabs"`,
+			`id="settings-tab-projects"`,
+			`id="settings-ui-panel"`,
+			`id="settings-terminal-panel"`,
+			`id="settings-keybindings-panel"`,
+			`id="desktop-notif-row"`,
 			`id="settings-btn"`,
-			`id="settings-dropdown"`,
-			`aria-haspopup="true"`,
-			`aria-expanded="false"`,
-			`aria-controls="settings-dropdown"`,
+			`class="icon-btn"`,
 			`id="theme-toggle-btn"`,
-			`id="keybindings-btn"`,
-			`id="keybindings-modal"`,
-			`id="keybindings-modal-title"`,
-			`id="keybindings-modal-close-btn"`,
-			`class="modal keybindings-modal"`,
 			`class="kb-group"`,
 			`class="kb-group-title"`,
 			`class="kb-row"`,
 			`class="kb-desc"`,
 			`class="kb-keys"`,
-			"isKeybindingsModalOpen",
-			"openKeybindingsModal",
-			"closeKeybindingsModal",
+			`Close modal, blur input, or clear card focus`,
 			`lassie.theme`,
 			`meta[name="color-scheme"]`,
 			"Queued",
@@ -637,6 +637,26 @@ func TestServerRoutes(t *testing.T) {
 			"window.confirm",
 			`>Cancel Run</button>`,
 			"requires coordinated run",
+			`id="chat-end-btn"`,
+			`id="chat-page-title"`,
+			`id="chat-page-kicker"`,
+			`>End chat</button>`,
+			"settings-dropdown",
+			"settings-menu",
+			"settings-item",
+			`role="menuitem"`,
+			"getEnabledSettingsItems",
+			"isSettingsMenuOpen",
+			"openSettingsMenu",
+			"closeSettingsMenu",
+			"toggleSettingsMenu",
+			"handleSettingsMenuKeydown",
+			"keybindings-modal",
+			"keybindings-btn",
+			"projects-btn",
+			"workflows-btn",
+			"updateProjectsMenuButton",
+			"updateWorkflowsMenuButton",
 		} {
 			if strings.Contains(body, unwanted) {
 				t.Errorf("GET / body unexpectedly contains %q", unwanted)
@@ -650,21 +670,18 @@ func TestServerRoutes(t *testing.T) {
 			t.Errorf("expected new-run-project and new-run-workflow to be grouped inside .field-row before #new-run-input")
 		}
 
-		toolsStart := strings.Index(body, `<div class="tools">`)
+		toolsStart := strings.Index(body, `<div class="tools" id="header-tools">`)
 		headerEnd := strings.Index(body, `</header>`)
 		if toolsStart < 0 || headerEnd < 0 || headerEnd <= toolsStart {
-			t.Fatalf("GET / body missing <div class=\"tools\"> inside <header>")
+			t.Fatalf("GET / body missing <div class=\"tools\" id=\"header-tools\"> inside <header>")
 		}
 		toolsHTML := body[toolsStart:headerEnd]
 		toolIDs := []string{
 			`id="sync-indicator"`,
+			`id="waiting-badge"`,
 			`id="project-filter"`,
-			`id="search-input"`,
 			`id="settings-btn"`,
-			`id="settings-dropdown"`,
-			`id="desktop-notif-btn"`,
-			`id="theme-toggle-btn"`,
-			`id="keybindings-btn"`,
+			`id="chat-btn"`,
 			`id="new-run-btn"`,
 		}
 		prevIdx := -1
@@ -677,14 +694,6 @@ func TestServerRoutes(t *testing.T) {
 				t.Errorf("tools section order invalid: expected %s after previous tool item in %s", toolID, toolsHTML)
 			}
 			prevIdx = idx
-		}
-		dropdownStart := strings.Index(toolsHTML, `id="settings-dropdown"`)
-		newRunBtnIdx := strings.Index(toolsHTML, `id="new-run-btn"`)
-		notifBtnIdx := strings.Index(toolsHTML, `id="desktop-notif-btn"`)
-		themeBtnIdx := strings.Index(toolsHTML, `id="theme-toggle-btn"`)
-		keybindingsBtnIdx := strings.Index(toolsHTML, `id="keybindings-btn"`)
-		if dropdownStart < 0 || notifBtnIdx < dropdownStart || themeBtnIdx < notifBtnIdx || keybindingsBtnIdx < themeBtnIdx || newRunBtnIdx < keybindingsBtnIdx {
-			t.Errorf("expected #desktop-notif-btn, #theme-toggle-btn, and #keybindings-btn inside #settings-dropdown before #new-run-btn")
 		}
 
 		t.Run("p and Shift+P roll the project filter with wrap-around", func(t *testing.T) {
@@ -3047,13 +3056,6 @@ assert(recoveredBodyHTML.includes("id=\"waiting-send-btn\""),
 				"loadDesktopNotifPref",
 				"saveDesktopNotifPref",
 				"updateDesktopNotifButton",
-				"updateSwimLanesButton",
-				"getEnabledSettingsItems",
-				"isSettingsMenuOpen",
-				"openSettingsMenu",
-				"closeSettingsMenu",
-				"toggleSettingsMenu",
-				"handleSettingsMenuKeydown",
 			} {
 				src, err := extractJSFunction(body, fnName)
 				if err != nil {
@@ -3096,23 +3098,18 @@ const makeElement = (id, initialHidden = false) => {
   return el;
 };
 
-const settingsBtn = makeElement("settings-btn", false);
-settingsBtn.setAttribute("aria-expanded", "false");
-const settingsDropdown = makeElement("settings-dropdown", true);
 const notifBtn = makeElement("desktop-notif-btn", true);
 const notifText = makeElement("desktop-notif-text", false);
+const notifRow = makeElement("desktop-notif-row", false);
 const themeBtn = makeElement("theme-toggle-btn", false);
 const themeText = makeElement("theme-toggle-text", false);
-const keybindingsBtn = makeElement("keybindings-btn", false);
 
 const elements = {
-  "settings-btn": settingsBtn,
-  "settings-dropdown": settingsDropdown,
   "desktop-notif-btn": notifBtn,
   "desktop-notif-text": notifText,
+  "desktop-notif-row": notifRow,
   "theme-toggle-btn": themeBtn,
-  "theme-toggle-text": themeText,
-  "keybindings-btn": keybindingsBtn
+  "theme-toggle-text": themeText
 };
 
 const document = {
@@ -3167,16 +3164,18 @@ assert(metaAttrs.get("content") === "dark", "color-scheme meta should return to 
 assert(themeText.textContent === "Dark", "theme item value should return to Dark");
 
 // Alerts states
-// 1. Notification unsupported -> hidden
+// 1. Notification unsupported -> hidden (button and row)
 delete window.Notification;
 updateDesktopNotifButton();
 assert(notifBtn.hidden === true, "desktop-notif-btn should be hidden when Notification API is unsupported");
+assert(notifRow.hidden === true, "desktop-notif-row should be hidden when Notification API is unsupported");
 
 // 2. permission = "default" -> "Enable Alerts", enabled
 let Notification = { permission: "default" };
 window.Notification = Notification;
 updateDesktopNotifButton();
 assert(notifBtn.hidden === false, "desktop-notif-btn should be visible when Notification API is supported");
+assert(notifRow.hidden === false, "desktop-notif-row should be visible when Notification API is supported");
 assert(notifBtn.disabled === false, "desktop-notif-btn should be enabled when permission is default");
 assert(notifText.textContent === "Enable Alerts", "default permission should render 'Enable Alerts', got " + notifText.textContent);
 assert(!notifBtn.classList.contains("active"), "default permission should not have active class");
@@ -3203,54 +3202,6 @@ assert(notifBtn.hidden === false, "desktop-notif-btn should remain visible when 
 assert(notifBtn.disabled === true, "desktop-notif-btn should be disabled when permission is denied");
 assert(notifText.textContent === "Alerts Blocked", "denied permission should render 'Alerts Blocked', got " + notifText.textContent);
 assert(!notifBtn.classList.contains("active"), "denied permission should not have active class");
-
-// Dropdown open/close, aria-expanded, focus first enabled item, Arrow keys, Escape focus return
-// With permission = "denied", notifBtn is disabled so first enabled item is themeBtn
-assert(!isSettingsMenuOpen(), "dropdown should start closed");
-assert(settingsBtn.getAttribute("aria-expanded") === "false", "aria-expanded should start false");
-toggleSettingsMenu();
-assert(isSettingsMenuOpen(), "toggleSettingsMenu should open dropdown");
-assert(settingsDropdown.hidden === false, "settingsDropdown.hidden should be false when open");
-assert(settingsBtn.getAttribute("aria-expanded") === "true", "aria-expanded should be true when open");
-assert(document.activeElement === themeBtn, "opening menu with alerts disabled should focus themeBtn");
-
-// Close via toggleSettingsMenu
-toggleSettingsMenu();
-assert(!isSettingsMenuOpen() && settingsDropdown.hidden === true, "second toggleSettingsMenu should close dropdown");
-assert(settingsBtn.getAttribute("aria-expanded") === "false", "aria-expanded should be false when closed");
-
-// With permission = "default", all 3 items are enabled -> getEnabledSettingsItems returns keybindings-btn last, open focuses notifBtn, ArrowDown/ArrowUp cycle
-Notification.permission = "default";
-openSettingsMenu();
-const enabledIds = getEnabledSettingsItems().map(el => el.id);
-assert(JSON.stringify(enabledIds) === JSON.stringify(["desktop-notif-btn", "theme-toggle-btn", "keybindings-btn"]),
-  "expected getEnabledSettingsItems to return desktop-notif-btn, theme-toggle-btn, keybindings-btn (last), got " + JSON.stringify(enabledIds));
-assert(document.activeElement === notifBtn, "opening menu with alerts enabled should focus first enabled item (notifBtn)");
-
-let downPrevented = false;
-handleSettingsMenuKeydown({ key: "ArrowDown", preventDefault() { downPrevented = true; } });
-assert(downPrevented && document.activeElement === themeBtn, "ArrowDown should move focus to themeBtn");
-
-handleSettingsMenuKeydown({ key: "ArrowDown", preventDefault() {} });
-assert(document.activeElement === keybindingsBtn, "ArrowDown should move focus to keybindingsBtn");
-
-handleSettingsMenuKeydown({ key: "ArrowDown", preventDefault() {} });
-assert(document.activeElement === notifBtn, "ArrowDown should wrap focus around to notifBtn");
-
-let upPrevented = false;
-handleSettingsMenuKeydown({ key: "ArrowUp", preventDefault() { upPrevented = true; } });
-assert(upPrevented && document.activeElement === keybindingsBtn, "ArrowUp should cycle focus to keybindingsBtn");
-
-handleSettingsMenuKeydown({ key: "ArrowUp", preventDefault() {} });
-assert(document.activeElement === themeBtn, "ArrowUp should move focus to themeBtn");
-
-// Escape closes menu, calls preventDefault, and returns focus to settings-btn
-let escPrevented = false;
-handleSettingsMenuKeydown({ key: "Escape", preventDefault() { escPrevented = true; } });
-assert(escPrevented, "Escape in settings menu should call preventDefault");
-assert(!isSettingsMenuOpen() && settingsDropdown.hidden === true, "Escape should close dropdown");
-assert(settingsBtn.getAttribute("aria-expanded") === "false", "Escape should set aria-expanded=false");
-assert(document.activeElement === settingsBtn, "Escape should return focus to settings-btn");
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
 			out, err := cmd.CombinedOutput()
@@ -3312,12 +3263,12 @@ assert(loadStoredSwimLanesPref() === true, "stored 'on' should load as true");
 			}
 		})
 
-		t.Run("settings menu includes the swim lanes toggle, its state wiring, and click persistence", func(t *testing.T) {
+		t.Run("UI panel includes the swim lanes toggle, its state wiring, and click persistence", func(t *testing.T) {
 			for _, want := range []string{
-				`id="swim-lanes-btn" class="settings-item" role="menuitem" aria-pressed="false"`,
+				`id="settings-ui-panel"`,
+				`id="swim-lanes-btn" aria-pressed="false"`,
 				`title="Group board cards into per-project lanes"`,
-				`<span>Swim lanes</span>`,
-				`id="swim-lanes-text" class="settings-item-value">Off</span>`,
+				`<span id="swim-lanes-text">Off</span>`,
 				`document.getElementById("swim-lanes-btn").addEventListener("click"`,
 			} {
 				if !strings.Contains(body, want) {
@@ -3329,7 +3280,7 @@ assert(loadStoredSwimLanesPref() === true, "stored 'on' should load as true");
 			swimIdx := strings.Index(body, `id="swim-lanes-btn"`)
 			themeIdx := strings.Index(body, `id="theme-toggle-btn"`)
 			if notifIdx < 0 || swimIdx < 0 || themeIdx < 0 || !(notifIdx < swimIdx && swimIdx < themeIdx) {
-				t.Errorf("expected #swim-lanes-btn in #settings-dropdown after #desktop-notif-btn and before #theme-toggle-btn")
+				t.Errorf("expected #swim-lanes-btn in #settings-ui-panel after #desktop-notif-btn and before #theme-toggle-btn")
 			}
 
 			nodePath, err := exec.LookPath("node")
@@ -3337,16 +3288,9 @@ assert(loadStoredSwimLanesPref() === true, "stored 'on' should load as true");
 				t.Skip("node not found in PATH; skipping JS execution check")
 			}
 
-			var fnSources []string
-			for _, fnName := range []string{
-				"getEnabledSettingsItems",
-				"updateSwimLanesButton",
-			} {
-				src, err := extractJSFunction(body, fnName)
-				if err != nil {
-					t.Fatalf("extract %s: %v", fnName, err)
-				}
-				fnSources = append(fnSources, src)
+			fnSource, err := extractJSFunction(body, "updateSwimLanesButton")
+			if err != nil {
+				t.Fatalf("extract updateSwimLanesButton: %v", err)
 			}
 
 			listenerMarker := `document.getElementById("swim-lanes-btn").addEventListener("click", `
@@ -3380,7 +3324,7 @@ assert(loadStoredSwimLanesPref() === true, "stored 'on' should load as true");
 				t.Fatalf("swim lanes click listener closing brace not found")
 			}
 
-			script := strings.Join(fnSources, "\n") + "\nconst swimLanesClick = " + listenerCallback + ";\n" + `
+			script := fnSource + "\nconst swimLanesClick = " + listenerCallback + ";\n" + `
 const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
 
 function makeEl(id, hidden = false) {
@@ -3394,16 +3338,10 @@ function makeEl(id, hidden = false) {
     getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; }
   };
 }
-const notifBtn = makeEl("desktop-notif-btn");
 const swimBtn = makeEl("swim-lanes-btn");
-const themeBtn = makeEl("theme-toggle-btn");
-const keybindingsBtn = makeEl("keybindings-btn");
 const swimText = makeEl("swim-lanes-text");
 const elements = {
-  "desktop-notif-btn": notifBtn,
   "swim-lanes-btn": swimBtn,
-  "theme-toggle-btn": themeBtn,
-  "keybindings-btn": keybindingsBtn,
   "swim-lanes-text": swimText
 };
 const document = {
@@ -3415,10 +3353,6 @@ let renderAllCalls = 0;
 function saveStoredSwimLanesPref(enabled) { savedSwimPrefs.push(enabled); }
 function renderAll() { renderAllCalls++; }
 
-const ids = getEnabledSettingsItems().map(el => el.id);
-assert(JSON.stringify(ids) === JSON.stringify(["desktop-notif-btn", "swim-lanes-btn", "theme-toggle-btn", "keybindings-btn"]),
-  "expected getEnabledSettingsItems to include swim-lanes-btn after desktop-notif-btn, got " + JSON.stringify(ids));
-
 updateSwimLanesButton();
 assert(swimBtn.getAttribute("aria-pressed") === "false", "off swim lanes should set aria-pressed=false");
 assert(swimText.textContent === "Off", "off swim lanes should show Off, got " + swimText.textContent);
@@ -3428,24 +3362,21 @@ updateSwimLanesButton();
 assert(swimBtn.getAttribute("aria-pressed") === "true", "on swim lanes should set aria-pressed=true");
 assert(swimText.textContent === "On", "on swim lanes should show On, got " + swimText.textContent);
 
-// Clicking the menu item while the settings menu stays open must refresh the item immediately.
 state.swimLanes = false;
 state.lastBoardSig = "sig";
 updateSwimLanesButton();
-assert(swimText.textContent === "Off" && swimBtn.getAttribute("aria-pressed") === "false",
-  "expected menu item reset to Off/false before click test");
 swimLanesClick();
 assert(state.swimLanes === true, "click should turn swim lanes on");
 assert(savedSwimPrefs.length === 1 && savedSwimPrefs[0] === true, "click should persist on");
 assert(state.lastBoardSig === "", "click should reset board sig");
 assert(renderAllCalls === 1, "click should render board");
-assert(swimText.textContent === "On", "click should immediately update menu text to On while menu stays open, got " + swimText.textContent);
-assert(swimBtn.getAttribute("aria-pressed") === "true", "click should immediately update aria-pressed=true while menu stays open, got " + swimBtn.getAttribute("aria-pressed"));
+assert(swimText.textContent === "On", "click should immediately update text to On, got " + swimText.textContent);
+assert(swimBtn.getAttribute("aria-pressed") === "true", "click should immediately update aria-pressed=true, got " + swimBtn.getAttribute("aria-pressed"));
 swimLanesClick();
 assert(state.swimLanes === false, "second click should turn swim lanes off");
 assert(savedSwimPrefs.length === 2 && savedSwimPrefs[1] === false, "second click should persist off");
 assert(renderAllCalls === 2, "second click should render board");
-assert(swimText.textContent === "Off", "second click should immediately update menu text to Off, got " + swimText.textContent);
+assert(swimText.textContent === "Off", "second click should immediately update text to Off, got " + swimText.textContent);
 assert(swimBtn.getAttribute("aria-pressed") === "false", "second click should immediately update aria-pressed=false, got " + swimBtn.getAttribute("aria-pressed"));
 `
 			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
@@ -3481,8 +3412,6 @@ assert(swimBtn.getAttribute("aria-pressed") === "false", "second click should im
 				"artifactsBadgeHTML",
 				"renderRunCardHTML",
 				"isTypingElement",
-				"isSettingsMenuOpen",
-				"isKeybindingsModalOpen",
 				"isNewRunModalOpen",
 				"isCancellableRun",
 				"isCancelRunModalOpen",
@@ -3490,9 +3419,6 @@ assert(swimBtn.getAttribute("aria-pressed") === "false", "second click should im
 				"isDeleteRunModalOpen",
 				"findCardElementByRunId",
 				"renderBoardView",
-				"closeSettingsMenu",
-				"openKeybindingsModal",
-				"closeKeybindingsModal",
 				"openCancelRunModal",
 				"closeCancelRunModal",
 				"openDeleteRunModal",
@@ -3564,10 +3490,6 @@ const newRunProject = makeFocusable("SELECT", { id: "new-run-project" });
 const newRunInput = makeFocusable("TEXTAREA", { id: "new-run-input" });
 const newRunInputEl = newRunInput;
 const headerBtn = makeFocusable("BUTTON", { id: "theme-toggle-btn" });
-const settingsBtn = makeFocusable("BUTTON", { id: "settings-btn", setAttribute() {} });
-const settingsDropdown = { id: "settings-dropdown", hidden: true };
-const keybindingsModal = { id: "keybindings-modal", hidden: true };
-const keybindingsModalCloseBtn = makeFocusable("BUTTON", { id: "keybindings-modal-close-btn", textContent: "✕" });
 const cancelRunModal = { id: "cancel-run-modal", hidden: true };
 const cancelModalMessage = { id: "cancel-modal-message", textContent: "" };
 const cancelModalCancelBtn = makeFocusable("BUTTON", { id: "cancel-modal-cancel-btn", disabled: false, textContent: "NO" });
@@ -3646,10 +3568,6 @@ const elements = {
   "new-run-error": newRunError,
   "new-run-project": newRunProject,
   "new-run-input": newRunInput,
-  "settings-btn": settingsBtn,
-  "settings-dropdown": settingsDropdown,
-  "keybindings-modal": keybindingsModal,
-  "keybindings-modal-close-btn": keybindingsModalCloseBtn,
   "cancel-run-modal": cancelRunModal,
   "cancel-modal-message": cancelModalMessage,
   "cancel-modal-cancel-btn": cancelModalCancelBtn,
@@ -3757,15 +3675,6 @@ assert(!altJ.defaultPrevented, "Alt+j must be ignored");
 const composingN = makeKeyEvent("n", { isComposing: true });
 handleBoardKeydown(composingN);
 assert(!composingN.defaultPrevented && newRunModal.hidden === true, "composing event must be ignored");
-
-// 6b. While the settings menu is open, board navigation is suppressed (the menu owns ArrowUp/ArrowDown)
-settingsDropdown.hidden = false;
-assert(isSettingsMenuOpen(), "harness: settings menu should read as open");
-const jWhileSettings = makeKeyEvent("j", { target: headerBtn });
-handleBoardKeydown(jWhileSettings);
-assert(!jWhileSettings.defaultPrevented && state.focusedRunId === null,
-  "board navigation must be suppressed while the settings menu is open");
-settingsDropdown.hidden = true;
 
 // 7. Navigation with no visible cards is a no-op
 renderBoardView([]);
@@ -3968,7 +3877,7 @@ for (const nonSettledId of ["q1", "r1", "w1"]) {
     "'d' on non-settled run " + nonSettledId + " must not preventDefault or open modal");
 }
 
-// 15c. No-op when typing, modifiers held, IME composing, settings menu open, keybindings modal open, new-run modal open, or non-settled drawer open
+// 15c. No-op when typing, modifiers held, IME composing, new-run modal open, or non-settled drawer open
 findCardElementByRunId("s1").focus();
 state.focusedRunId = "s1";
 
@@ -3981,18 +3890,6 @@ for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isC
   handleBoardKeydown(dMod);
   assert(!dMod.defaultPrevented && deleteRunModal.hidden === true, "'d' with modifier/IME " + JSON.stringify(mod) + " must be ignored");
 }
-
-settingsDropdown.hidden = false;
-const dSettingsOpen = makeKeyEvent("d");
-handleBoardKeydown(dSettingsOpen);
-assert(!dSettingsOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' while settings menu is open must be ignored");
-settingsDropdown.hidden = true;
-
-keybindingsModal.hidden = false;
-const dKeybindingsOpen = makeKeyEvent("d");
-handleBoardKeydown(dKeybindingsOpen);
-assert(!dKeybindingsOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' while keybindings modal is open must be ignored");
-keybindingsModal.hidden = true;
 
 newRunModal.hidden = false;
 const dNewRunOpen = makeKeyEvent("d");
@@ -4028,18 +3925,6 @@ for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isC
   assert(!dDrawerMod.defaultPrevented && deleteRunModal.hidden === true && state.deleteTargetRunId === null,
     "'d' in drawer with modifier/IME " + JSON.stringify(mod) + " must be ignored");
 }
-
-settingsDropdown.hidden = false;
-const dDrawerSettingsOpen = makeKeyEvent("d");
-handleBoardKeydown(dDrawerSettingsOpen);
-assert(!dDrawerSettingsOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' in drawer while settings menu is open must be ignored");
-settingsDropdown.hidden = true;
-
-keybindingsModal.hidden = false;
-const dDrawerKeybindingsOpen = makeKeyEvent("d");
-handleBoardKeydown(dDrawerKeybindingsOpen);
-assert(!dDrawerKeybindingsOpen.defaultPrevented && deleteRunModal.hidden === true, "'d' in drawer while keybindings modal is open must be ignored");
-keybindingsModal.hidden = true;
 
 newRunModal.hidden = false;
 const dDrawerNewRunOpen = makeKeyEvent("d");
@@ -4321,24 +4206,6 @@ for (const key of ["c", "x"]) {
       "'" + key + "' with modifier/IME " + JSON.stringify(mod) + " must be ignored");
   }
 
-  settingsDropdown.hidden = false;
-  const beforeSettingsDirect = directCancelCalls;
-  const settingsEv = makeKeyEvent(key);
-  handleBoardKeydown(settingsEv);
-  assert(!settingsEv.defaultPrevented && cancelRunModal.hidden === true && deleteRunModal.hidden === true &&
-    directCancelCalls === beforeSettingsDirect,
-    "'" + key + "' while settings menu is open must be ignored");
-  settingsDropdown.hidden = true;
-
-  keybindingsModal.hidden = false;
-  const beforeKeybindingsDirect = directCancelCalls;
-  const keybindingsEv = makeKeyEvent(key);
-  handleBoardKeydown(keybindingsEv);
-  assert(!keybindingsEv.defaultPrevented && cancelRunModal.hidden === true && deleteRunModal.hidden === true &&
-    directCancelCalls === beforeKeybindingsDirect,
-    "'" + key + "' while keybindings modal is open must be ignored");
-  keybindingsModal.hidden = true;
-
   newRunModal.hidden = false;
   const beforeNewRunDirect = directCancelCalls;
   const newRunEv = makeKeyEvent(key);
@@ -4495,15 +4362,12 @@ state.deleteTargetRunId = null;
 			for _, fnName := range []string{
 				"shortID",
 				"isTypingElement",
-				"isSettingsMenuOpen",
-				"isKeybindingsModalOpen",
 				"isNewRunModalOpen",
 				"isCancellableRun",
 				"isCancelRunModalOpen",
 				"isDeletableRun",
 				"isDeleteRunModalOpen",
 				"findCardElementByRunId",
-				"closeKeybindingsModal",
 				"openCancelRunModal",
 				"closeCancelRunModal",
 				"confirmCancelRun",
@@ -4565,8 +4429,6 @@ state.deleteTargetRunId = null;
     "drawer-cancel-btn": makeBtn("drawer-cancel-btn", ""),
     "delete-run-modal": { hidden: true },
     "new-run-modal": { hidden: true },
-    "keybindings-modal": { hidden: true },
-    "settings-dropdown": { hidden: true },
     "search-input": makeBtn("search-input", ""),
     "board-view": { querySelectorAll() { return []; } }
   };
@@ -4869,15 +4731,12 @@ state.deleteTargetRunId = null;
 			for _, fnName := range []string{
 				"shortID",
 				"isTypingElement",
-				"isSettingsMenuOpen",
-				"isKeybindingsModalOpen",
 				"isNewRunModalOpen",
 				"isCancellableRun",
 				"isCancelRunModalOpen",
 				"isDeletableRun",
 				"isDeleteRunModalOpen",
 				"findCardElementByRunId",
-				"closeKeybindingsModal",
 				"openCancelRunModal",
 				"closeCancelRunModal",
 				"openDeleteRunModal",
@@ -4956,7 +4815,6 @@ state.deleteTargetRunId = null;
     "delete-modal-close-btn": makeBtn("delete-modal-close-btn", "✕"),
     "drawer-delete-btn": makeBtn("drawer-delete-btn", ""),
     "new-run-modal": { hidden: true },
-    "settings-dropdown": { hidden: true },
     "search-input": makeBtn("search-input", ""),
     "board-view": {
       querySelectorAll(sel) {
@@ -5207,241 +5065,6 @@ state.deleteTargetRunId = null;
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("delete confirmation modal JS check failed: %v\n%s", err, string(out))
-			}
-		})
-
-		t.Run("keybindings modal opens from settings menu, closes via button, backdrop, or Escape, restores focus to settings button, and suppresses board shortcuts", func(t *testing.T) {
-			for _, want := range []string{
-				`id="keybindings-btn" class="settings-item" role="menuitem" aria-label="Keybindings" title="Keybindings"`,
-				`<span>Keybindings</span>`,
-				`<div id="keybindings-modal" class="modal-backdrop" hidden>`,
-				`<div class="modal keybindings-modal" role="dialog" aria-modal="true" aria-labelledby="keybindings-modal-title">`,
-				`<span id="keybindings-modal-title">Keybindings</span>`,
-				`<button type="button" id="keybindings-modal-close-btn" class="ghost" aria-label="Close (Esc)" title="Close (Esc)">✕</button>`,
-				`.modal.keybindings-modal { max-width: 520px; }`,
-				`<div class="kb-group-title">Navigation</div>`,
-				`<div class="kb-group-title">Actions</div>`,
-				`<div class="kb-group-title">Overlays</div>`,
-				`<kbd>j</kbd><kbd>ArrowDown</kbd>`,
-				`<kbd>k</kbd><kbd>ArrowUp</kbd>`,
-				`<kbd>h</kbd><kbd>ArrowLeft</kbd>`,
-				`<kbd>l</kbd><kbd>ArrowRight</kbd>`,
-				`<kbd>/</kbd>`,
-				`<kbd>n</kbd>`,
-				`<kbd>Space</kbd><kbd>Enter</kbd>`,
-				`<span class="kb-desc">Delete focused or open settled run or cancel open active run</span>`,
-				`<kbd>d</kbd>`,
-				`<span class="kb-desc">Cancel open run immediately</span>`,
-				`<span class="kb-desc">Confirm cancel (active) or delete (settled) run</span>`,
-				`<kbd>c</kbd>`,
-				`<kbd>x</kbd>`,
-				`<kbd>Esc</kbd>`,
-				`Confirm or cancel run deletion or cancellation`,
-				`<kbd>y</kbd><kbd>n</kbd><kbd>Esc</kbd>`,
-				`<kbd>Ctrl+Enter</kbd><kbd>⌘+Enter</kbd>`,
-			} {
-				if !strings.Contains(body, want) {
-					t.Errorf("expected %q in the UI source", want)
-				}
-			}
-
-			nodePath, err := exec.LookPath("node")
-			if err != nil {
-				t.Skip("node not found in PATH; skipping JS execution check")
-			}
-
-			var fnSources []string
-			for _, fnName := range []string{
-				"updateDesktopNotifButton",
-				"updateSwimLanesButton",
-				"getEnabledSettingsItems",
-				"isSettingsMenuOpen",
-				"openSettingsMenu",
-				"closeSettingsMenu",
-				"isTypingElement",
-				"isKeybindingsModalOpen",
-				"isNewRunModalOpen",
-				"isCancellableRun",
-				"isCancelRunModalOpen",
-				"isDeletableRun",
-				"isDeleteRunModalOpen",
-				"findCardElementByRunId",
-				"openKeybindingsModal",
-				"closeKeybindingsModal",
-				"openNewRunModal",
-				"closeNewRunModal",
-				"openCancelRunModal",
-				"closeCancelRunModal",
-				"openDeleteRunModal",
-				"closeDeleteRunModal",
-				"getNonEmptyCardColumns",
-				"navigateBoardCards",
-				"handleBoardKeydown",
-			} {
-				src, err := extractJSFunction(body, fnName)
-				if err != nil {
-					t.Fatalf("extract %s: %v", fnName, err)
-				}
-				fnSources = append(fnSources, src)
-			}
-
-			script := strings.Join(fnSources, "\n") + `
-const assert = (cond, msg) => { if (!cond) { console.error(msg); process.exit(1); } };
-
-const window = {};
-const state = {
-  runs: [{ id: "s1", status: "succeeded" }],
-  selectedRunId: null,
-  focusedRunId: "s1",
-  deleteTargetRunId: null,
-  projectFilter: ""
-};
-
-function makeEl(id, tagName = "BUTTON", initialHidden = false) {
-  const attrs = new Map();
-  const el = {
-    id,
-    tagName,
-    hidden: initialHidden,
-    disabled: false,
-    textContent: "",
-    focusCalls: 0,
-    setAttribute(k, v) { attrs.set(k, String(v)); },
-    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
-    focus() {
-      this.focusCalls++;
-      document.activeElement = this;
-    },
-    blur() {
-      if (document.activeElement === this) document.activeElement = null;
-    }
-  };
-  return el;
-}
-
-const settingsBtn = makeEl("settings-btn", "BUTTON", false);
-settingsBtn.setAttribute("aria-expanded", "false");
-const settingsDropdown = makeEl("settings-dropdown", "DIV", true);
-const notifBtn = makeEl("desktop-notif-btn", "BUTTON", true);
-const themeBtn = makeEl("theme-toggle-btn", "BUTTON", false);
-const keybindingsBtn = makeEl("keybindings-btn", "BUTTON", false);
-const keybindingsModal = makeEl("keybindings-modal", "DIV", true);
-const keybindingsModalCloseBtn = makeEl("keybindings-modal-close-btn", "BUTTON", false);
-const searchInput = makeEl("search-input", "INPUT", false);
-const newRunModal = makeEl("new-run-modal", "DIV", true);
-const deleteRunModal = makeEl("delete-run-modal", "DIV", true);
-const cardEl = makeEl("card-s1", "ARTICLE", false);
-cardEl.dataset = { runId: "s1" };
-
-const boardEl = {
-  querySelectorAll(sel) {
-    if (sel === ".col-body[data-col]") {
-      return [{
-        querySelectorAll(s) { return s === ".kcard[data-run-id]" ? [cardEl] : []; }
-      }];
-    }
-    if (/^\[data-col="[^"]+"\] \.kcard\[data-run-id\]$/.test(sel)) return [cardEl];
-    if (sel === ".kcard[data-run-id]") return [cardEl];
-    return [];
-  }
-};
-
-const elements = {
-  "board-view": boardEl,
-  "settings-btn": settingsBtn,
-  "settings-dropdown": settingsDropdown,
-  "desktop-notif-btn": notifBtn,
-  "theme-toggle-btn": themeBtn,
-  "keybindings-btn": keybindingsBtn,
-  "keybindings-modal": keybindingsModal,
-  "keybindings-modal-close-btn": keybindingsModalCloseBtn,
-  "search-input": searchInput,
-  "new-run-modal": newRunModal,
-  "delete-run-modal": deleteRunModal
-};
-
-const document = {
-  activeElement: null,
-  getElementById(id) {
-    return Object.prototype.hasOwnProperty.call(elements, id) ? elements[id] : null;
-  }
-};
-
-let selectRunCalls = 0;
-function selectRun() { selectRunCalls++; }
-function confirmDeleteRun() {}
-
-function makeKeyEvent(key, extra) {
-  let prevented = false;
-  return Object.assign({
-    key,
-    ctrlKey: false,
-    metaKey: false,
-    altKey: false,
-    shiftKey: false,
-    isComposing: false,
-    target: document.activeElement,
-    preventDefault() { prevented = true; },
-    get defaultPrevented() { return prevented; }
-  }, extra || {});
-}
-
-// 1. Open settings menu, then open keybindings modal -> closes menu without focusing settings-btn, opens modal, focuses close btn
-openSettingsMenu();
-assert(isSettingsMenuOpen() && settingsDropdown.hidden === false, "settings menu should be open");
-assert(settingsBtn.getAttribute("aria-expanded") === "true", "settings-btn aria-expanded should be true");
-const settingsBtnFocusBeforeOpen = settingsBtn.focusCalls;
-
-openKeybindingsModal();
-assert(!isSettingsMenuOpen() && settingsDropdown.hidden === true, "openKeybindingsModal should close settings menu");
-assert(settingsBtn.getAttribute("aria-expanded") === "false", "settings-btn aria-expanded should reset to false");
-assert(settingsBtn.focusCalls === settingsBtnFocusBeforeOpen, "closing menu to open modal must not focus settings-btn yet");
-assert(isKeybindingsModalOpen() && keybindingsModal.hidden === false, "keybindings modal should be open");
-assert(document.activeElement === keybindingsModalCloseBtn, "openKeybindingsModal should focus #keybindings-modal-close-btn");
-
-// 2. While keybindings modal is open, all board shortcuts are suppressed
-cardEl.focus();
-for (const key of ["/", "n", "j", "k", "h", "l", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "d", "c", "x", " ", "Enter"]) {
-  const ev = makeKeyEvent(key, { target: cardEl });
-  handleBoardKeydown(ev);
-  assert(!ev.defaultPrevented, "board shortcut " + JSON.stringify(key) + " must not preventDefault while keybindings modal is open");
-}
-assert(document.activeElement === cardEl, "search input should not steal focus while keybindings modal is open");
-assert(newRunModal.hidden === true, "new-run modal must stay closed while keybindings modal is open");
-assert(deleteRunModal.hidden === true, "delete-run modal must stay closed while keybindings modal is open");
-assert(selectRunCalls === 0, "selectRun must not be called while keybindings modal is open");
-
-// 3. Close button closes modal and restores focus to #settings-btn
-closeKeybindingsModal();
-assert(!isKeybindingsModalOpen() && keybindingsModal.hidden === true, "closeKeybindingsModal should hide modal");
-assert(document.activeElement === settingsBtn, "closeKeybindingsModal should restore focus to #settings-btn");
-
-// 4. Backdrop click closes modal and restores focus to #settings-btn (clicking inner dialog does not)
-openKeybindingsModal();
-assert(isKeybindingsModalOpen(), "modal reopened for backdrop test");
-const handleBackdropClick = (e) => {
-  if (e.target === keybindingsModal) closeKeybindingsModal();
-};
-handleBackdropClick({ target: { id: "inner-dialog" } });
-assert(isKeybindingsModalOpen(), "clicking inside modal dialog must not close keybindings modal");
-handleBackdropClick({ target: keybindingsModal });
-assert(!isKeybindingsModalOpen() && keybindingsModal.hidden === true, "clicking backdrop should close keybindings modal");
-assert(document.activeElement === settingsBtn, "backdrop close should restore focus to #settings-btn");
-
-// 5. Escape closes keybindings modal first (before run detail modal or card focus) and restores focus to #settings-btn
-state.selectedRunId = "s1";
-openKeybindingsModal();
-const escEv = makeKeyEvent("Escape");
-handleBoardKeydown(escEv);
-assert(escEv.defaultPrevented, "Escape on keybindings modal should call preventDefault");
-assert(!isKeybindingsModalOpen() && keybindingsModal.hidden === true, "Escape should close keybindings modal");
-assert(document.activeElement === settingsBtn, "Escape should restore focus to #settings-btn");
-assert(state.selectedRunId === "s1" && selectRunCalls === 0, "Escape should close keybindings modal before run detail modal");
-`
-			cmd := exec.CommandContext(ctx, nodePath, "-e", script)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("keybindings modal JS check failed: %v\n%s", err, string(out))
 			}
 		})
 

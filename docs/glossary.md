@@ -92,6 +92,12 @@ Lassie's vocabulary, one term at a time. These names appear in the CLI, the API,
 
 **Attach** — connecting your terminal to a session (`lassie attach`). Under the `herdr` executor, optionally with takeover (moving it out of Herdr's window); under `herdr-core` and `herdr-app`, `hc attach` (takeover is rejected); rejected with a clear error under `orca`. The Web UI attaches too, as a terminal in the browser opened from the run detail (an `Attach` button on the coordinator and on each step with a live session), under `herdr`, `herdr-core`, and `herdr-app`. Closing it only detaches the client; the agent keeps running. Typing is allowed and goes straight to the agent, so unlike `lassie message` or an answer it is not recorded as a `user_messaged` event in the ledger. Under `herdr`, a session takes one attached client at a time: a second attach (another browser terminal, or `lassie attach`) fails with Herdr's "already has an attached client" message, while `hc attach` allows several viewers. The Web UI and `lassie attach` use the same attach command per executor.
 
+## Web UI
+
+**Settings** — the hash-routed Web UI page opened from the header gear (`#/settings/projects`), with five tabs in fixed order: Projects, Workflows, UI, Terminal, and Keybindings. Legacy `#/projects…` and `#/workflows…` hashes, bare `#/settings`, and unknown settings routes redirect to their canonical Settings hash. The keyboard shortcuts tab is inline, and `Close` (not Escape) leaves Settings; unsaved editors in the Projects and Workflows tabs guard navigation with a discard confirmation.
+
+**Terminal preferences** — browser-local xterm.js settings for the Web UI's chat and attach terminals, stored in `localStorage` under `lassie.terminal.*` (keys `lassie.terminal.fontSize`, `lassie.terminal.lineHeight`, `lassie.terminal.fontFamily`, `lassie.terminal.cursorStyle`, `lassie.terminal.cursorBlink`, and `lassie.terminal.scrollback`) and edited in the Settings Terminal tab. They are not server configuration, so each browser has its own. When a key is unset or invalid the default applies: font size `13`, line height `1`, font family `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`, cursor style `block`, cursor blink on, and scrollback `1000`.
+
 ## Rules and records
 
 **Worktree** — a run's private checkout (`~/.local/share/lassie/worktrees/<run-id>/`), created from the project's committed HEAD (`base_commit`) at submission. Lassie never resets or checks out an existing worktree; recreating a deleted one is a human decision.
