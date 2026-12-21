@@ -91,6 +91,7 @@ type Thread struct {
 	Title    string
 	Project  string
 	State    ThreadState
+	Detail   string
 	Messages []Message
 }
 
@@ -521,17 +522,20 @@ type messageWire struct {
 }
 
 type threadWire struct {
-	ID          string        `json:"id"`
-	ThreadID    string        `json:"threadId"`
-	ThreadIDAlt string        `json:"thread_id"`
-	Title       string        `json:"title"`
-	Project     string        `json:"project"`
-	ProjectPath string        `json:"projectPath"`
-	Cwd         string        `json:"cwd"`
-	State       string        `json:"state"`
-	Status      string        `json:"status"`
-	Messages    []messageWire `json:"messages"`
-	Latest      []messageWire `json:"latestMessages"`
+	ID          string          `json:"id"`
+	ThreadID    string          `json:"threadId"`
+	ThreadIDAlt string          `json:"thread_id"`
+	Title       string          `json:"title"`
+	Project     string          `json:"project"`
+	ProjectPath string          `json:"projectPath"`
+	Cwd         string          `json:"cwd"`
+	State       string          `json:"state"`
+	Status      string          `json:"status"`
+	Detail      string          `json:"detail"`
+	Failure     string          `json:"failure"`
+	Error       json.RawMessage `json:"error"`
+	Messages    []messageWire   `json:"messages"`
+	Latest      []messageWire   `json:"latestMessages"`
 }
 
 func (w threadWire) id() string {
@@ -624,6 +628,7 @@ func parseThread(output string) (Thread, error) {
 		Title:    wire.Title,
 		Project:  wire.project(),
 		State:    normalizeState(wire.state()),
+		Detail:   firstNonEmpty(wire.Detail, wire.Failure, rawString(wire.Error)),
 		Messages: messages,
 	}, nil
 }
@@ -648,6 +653,39 @@ func normalizeState(text string) ThreadState {
 	default:
 		return ThreadUnknown
 	}
+}
+
+func rawString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var object struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &object) == nil {
+		if object.Message != "" && object.Message != object.Code {
+			if object.Code != "" {
+				return object.Code + ": " + object.Message
+			}
+			return object.Message
+		}
+		return firstNonEmpty(object.Code, object.Message)
+	}
+	return ""
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func normalizeRole(role, author string) string {

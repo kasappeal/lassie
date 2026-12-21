@@ -176,6 +176,10 @@ The `t3` executor is built against the T3 CLI surface documented from its docs; 
 3. `thread start --json` prints the thread id in a form Lassie can parse, and unknown JSON fields are tolerated.
 4. `thread show --json` exposes a normalized thread state (including a "needs input" spelling) and messages with a role; the state-spelling table in `client.go` is a guess.
 5. T3 provider ids for Pi and Claude are `pi` and `claude`, and `--option effort=<low…max>` is accepted for Claude. Pi has no usable thinking option.
+6. T3 has no rename and no close-thread command, so `RenameRunWorkspace` is a no-op, `close_tabs` has no effect, and threads persist after a run is deleted.
+7. T3 has no blocking wait assumed: `observe` and `WaitStep` statelessly poll `thread show` every 2 s (a package variable, near zero in tests). A thread settles when it is `NeedsInput` (`blocked`), `Failed` or `Stopped` (`unknown`), or `Idle` with the assistant's message last (`done`); idle with the user's message last keeps polling.
+8. The agent process inherits the **T3 server's** environment. The `## Environment` block in the briefing is the only channel for `LASSIE_RUN_ID`, `LASSIE_SOCKET`, `LASSIE_BIN`, `XDG_RUNTIME_DIR`, and `PATH`; whether agents obey it and whether the T3 server reaches Lassie's socket are unverified.
+9. T3's default runtime mode may make workers block on permission approvals. Such a thread surfaces as `blocked` and is never auto-answered.
 
 ## Harnesses
 
