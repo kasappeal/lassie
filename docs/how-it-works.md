@@ -167,6 +167,16 @@ The Herdr agent state drives the rest. A worker that is `done` or `idle` has fin
 - In the Web UI, the run detail has an `Attach` button for the coordinator and one on each step with a live session. It opens the session as a terminal in the browser (under `herdr`, `herdr-core`, and `herdr-app`). Closing it only detaches; the agent keeps running. What you type goes straight to the agent and is not recorded in the run's history. Under `herdr` only one client can be attached to a session at a time.
 - You can also open the run's 🐶 workspace in Herdr and read or type in any tab.
 
+### Unverified against a real T3
+
+The `t3` executor is built against the T3 CLI surface documented from its docs; no `t3` binary was available to test against. Keep these assumptions in mind until they are checked against a real T3:
+
+1. The command surface and flags are exactly `thread start <project> <msg|-> --provider --model --option k=v --title --json`, `thread send <id> <msg> [--wait]`, and `thread show <id> --json`. The minimum `t3` version is unpinned.
+2. `thread send --wait` exit codes mean `0` done, `1` failed or stopped, and `2` needs input.
+3. `thread start --json` prints the thread id in a form Lassie can parse, and unknown JSON fields are tolerated.
+4. `thread show --json` exposes a normalized thread state (including a "needs input" spelling) and messages with a role; the state-spelling table in `client.go` is a guess.
+5. T3 provider ids for Pi and Claude are `pi` and `claude`, and `--option effort=<low…max>` is accepted for Claude. Pi has no usable thinking option.
+
 ## Harnesses
 
 The harness is the coding agent itself: the program that runs as the coordinator and as every worker. A **harness profile** names one way to launch it. Profiles are declared under `harnesses:` in `config.yaml`, and every `harness:` field (the defaults, `coordinators`, and workflow steps) holds a profile name. Each profile has a `type` (`pi` or `claude`), and optionally a `model`, a `thinking` level, and extra `args`. The type picks a launch adapter that turns the profile's `model` and `thinking` into that agent's own command-line flags. The executor passes those flags through when it starts a session.
