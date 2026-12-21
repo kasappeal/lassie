@@ -83,6 +83,9 @@ func (e *WorkflowEditor) precheck(candidate WorkflowCandidate) error {
 		if err := e.config.Current().CheckWorkflowHarnesses(candidate.Steps); err != nil {
 			return &ValidationError{Fields: []domain.FieldError{{Field: "steps", Message: err.Error()}}}
 		}
+		if err := e.config.Current().CheckExecutorProfiles(candidate.Steps); err != nil {
+			return &ValidationError{Fields: []domain.FieldError{{Field: "steps", Message: err.Error()}}}
+		}
 	}
 	allowing := e.allowingProjects(candidate.Name)
 	if len(allowing) > 0 && strings.TrimSpace(candidate.Description) == "" {

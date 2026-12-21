@@ -38,7 +38,7 @@ flowchart TB
         ledger["<b>Ledger</b><br/>state machine + events"]
         coordinator["<b>Coordinator</b>, one per run<br/>triage → brief → wait → verify → report"]
         floor["<b>Floor</b><br/>worktrees, workspaces, sessions"]
-        executor["<b>Executor port</b><br/>Herdr + pi today, swappable"]
+        executor["<b>Executor port</b><br/>Herdr, Orca, T3 Code + pi/claude"]
     end
     workers(["Worker agents"])
 
@@ -49,11 +49,11 @@ flowchart TB
     executor --> workers
 ```
 
-- A background **service** owns all state (SQLite: runs, steps, events) and talks to agents through an **executor port**. Today's executor drives [Herdr](https://herdr.dev) and [pi](https://github.com/badlogic/pi-mono); the port is the seam for other environments.
+- A background **service** owns all state (SQLite: runs, steps, events) and talks to agents through an **executor port**. Today it drives [Herdr](https://herdr.dev), herdr-core/herdr-app, Orca, or T3 Code, with [pi](https://github.com/badlogic/pi-mono) or Claude Code as the harness; the port is the seam for other environments.
 - A thin **CLI** over a Unix socket is the only interface you touch: `lassie run`, `ps`, `status`, `events`, `attach`, `answer`, `cancel`, `delete` — plus the embedded web UI served on `http://0.0.0.0:8765` while the service is up.
 - **Harness profiles** name how an agent is launched (harness type, model, thinking level, extra arguments); any step can pick one, and every step gets its own worker session launched with its profile.
 
-The full walkthrough, from submission to settlement and including executors (Herdr) and harnesses (pi, Claude), is in [How it works](docs/how-it-works.md).
+The full walkthrough, from submission to settlement and including executors (Herdr, Orca, T3 Code) and harnesses (pi, Claude), is in [How it works](docs/how-it-works.md).
 
 ## Quick start
 
