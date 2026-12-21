@@ -56,3 +56,34 @@ func TestHarnessLaunchArgs(t *testing.T) {
 		}
 	})
 }
+
+func TestHarnessSystemPromptArgs(t *testing.T) {
+	tests := []struct {
+		name    string
+		kind    string
+		want    string
+		wantErr bool
+	}{
+		{name: "pi appends the prompt", kind: "pi", want: "--append-system-prompt hello"},
+		{name: "claude appends the prompt", kind: "claude", want: "--append-system-prompt hello"},
+		{name: "empty kind uses the default adapter", kind: "", want: "--append-system-prompt hello"},
+		{name: "unknown harness is refused", kind: "codex", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args, err := HarnessSystemPromptArgs(tt.kind, "hello")
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("HarnessSystemPromptArgs() unexpected nil error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("HarnessSystemPromptArgs() unexpected error: %v", err)
+			}
+			if strings.Join(args, " ") != tt.want {
+				t.Errorf("args = %v, want %q", args, tt.want)
+			}
+		})
+	}
+}

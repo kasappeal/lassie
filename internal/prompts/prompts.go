@@ -17,6 +17,10 @@ var files embed.FS
 // every project that does not reference a coordinator in the registry.
 func CoordinatorPersona() string { return mustRead("coordinator-persona.md") }
 
+// ChatProtocol teaches a Web UI chat harness how to inspect and submit Lassie
+// work from its shell. It is code-owned and always appended to every chat.
+func ChatProtocol() string { return mustRead("chat-protocol.md") }
+
 // CoordinatorProtocol teaches a coordinator session how to drive Lassie, with
 // the run id already substituted so no shell environment is trusted. It is the
 // protocol layer of the briefing: code-owned, never overridable.

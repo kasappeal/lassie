@@ -17,6 +17,17 @@ func HarnessLaunchArgs(kind, model, thinking string) ([]string, error) {
 	}
 }
 
+// HarnessSystemPromptArgs returns the harness's flag for appending text to its
+// system prompt. Both supported harnesses accept the same flag.
+func HarnessSystemPromptArgs(kind, text string) ([]string, error) {
+	switch kind {
+	case "", "pi", "claude":
+		return []string{"--append-system-prompt", text}, nil
+	default:
+		return nil, fmt.Errorf("harness %q has no launch adapter", kind)
+	}
+}
+
 // piLaunchArgs builds pi's launch arguments. The model passes through as a
 // pattern ("provider/id"); the thinking level is validated here too, even
 // though the schema checks it, because the adapter is the authority on the

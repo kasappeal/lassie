@@ -24,7 +24,7 @@ func (s *Server) handleRunTerminal(w http.ResponseWriter, r *http.Request) {
 		size.Rows = uint16(n)
 	}
 	argv, err := s.runAttachCommand(r)
-	serveTerminal(w, r, argv, "", size, err)
+	serveTerminal(w, r, argv, "", nil, size, err)
 }
 
 func (s *Server) runAttachCommand(r *http.Request) ([]string, error) {

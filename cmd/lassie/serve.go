@@ -173,7 +173,11 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 
 	api := httpapi.New(submitter, store, workflows, loaded, scheduler, coordinatorService)
 	api.SetConfigSource(configSource)
-	api.SetChatLaunchArgs(herdrexecutor.HarnessLaunchArgs)
+	api.SetChat(app.ChatLauncher{
+		LaunchArgs:       herdrexecutor.HarnessLaunchArgs,
+		SystemPromptArgs: herdrexecutor.HarnessSystemPromptArgs,
+		Binary:           binaryPath,
+	})
 	if attacher, ok := executor.(app.SessionAttacher); ok {
 		api.SetSessionAttacher(attacher)
 	}
