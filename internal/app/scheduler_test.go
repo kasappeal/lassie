@@ -170,8 +170,8 @@ func TestRunSchedulerProcessQueued(t *testing.T) {
 		if waiting.Status != domain.RunWaitingForUser {
 			t.Errorf("run status = %q, want waiting_for_user", waiting.Status)
 		}
-		if waiting.Steps[0].Status != domain.StepWaitingForUser {
-			t.Errorf("step status = %q, want waiting_for_user", waiting.Steps[0].Status)
+		if waiting.Steps[0].Status != domain.StepPending {
+			t.Errorf("step status = %q, want pending kept in its place", waiting.Steps[0].Status)
 		}
 		if waiting.CompletedAt != nil {
 			t.Error("CompletedAt set although the run is waiting")
@@ -196,6 +196,30 @@ func TestRunSchedulerProcessQueued(t *testing.T) {
 		}
 		if events[len(events)-1].Type != "run_needs_user" || payload.AgentName != "lassie-run-wait" {
 			t.Errorf("last event = %q payload %+v, want run_needs_user naming the agent", events[len(events)-1].Type, payload)
+		}
+	})
+
+	t.Run("moves a running step to waiting_for_user", func(t *testing.T) {
+		dir := t.TempDir()
+		store := openTestStore(t, dir)
+		newRun(store, "run-wait-running", "demo", "", "wait while running")
+
+		scheduler := app.NewRunScheduler(store, &progressExecutor{store: store}, schedulerConfig(1),
+			filepath.Join(dir, "worktrees"), endlessIDs("event"))
+		if err := scheduler.ProcessQueued(ctx); err != nil {
+			t.Fatalf("ProcessQueued() unexpected error: %v", err)
+		}
+		scheduler.Wait()
+
+		waiting, err := store.GetTaskRun(ctx, "run-wait-running")
+		if err != nil {
+			t.Fatalf("GetTaskRun(run-wait-running): %v", err)
+		}
+		if waiting.Status != domain.RunWaitingForUser {
+			t.Errorf("run status = %q, want waiting_for_user", waiting.Status)
+		}
+		if len(waiting.Steps) != 1 || waiting.Steps[0].Status != domain.StepWaitingForUser {
+			t.Errorf("steps = %+v, want the running step moved to waiting_for_user", waiting.Steps)
 		}
 	})
 

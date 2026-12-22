@@ -136,6 +136,7 @@ func startService(paths runtimePaths) (*serviceHandle, error) {
 	coordinatorService := app.NewCoordinatorService(store, workflows, loaded, paths.artifacts, spawner, commander, messenger, watcher)
 	coordinatorService.SetConfigSource(configSource)
 	coordinatorService.OnSettled = scheduler.ProcessQueued
+	coordinatorService.OnResumed = scheduler.Supervise
 	coordinatorService.Git = gitClient
 	coordinatorService.Worktrees = paths.worktrees
 	coordinatorService.Hooks = app.ExecLifecycleHookRunner{}

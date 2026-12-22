@@ -129,6 +129,11 @@ type CoordinatorService struct {
 	// wires it to the scheduler so the queue keeps flowing.
 	OnSettled func(ctx context.Context) error
 
+	// OnResumed runs after a waiting run was answered, or after a message to
+	// a running run, so the scheduler makes sure one supervisor watches it.
+	// Optional; serve.go wires it to the scheduler.
+	OnResumed func(ctx context.Context, runID string) error
+
 	// Workspaces renames a run's execution workspace when triage refines the
 	// title. Optional and display-only: a failed rename never fails triage.
 	Workspaces RunWorkspaceNamer
@@ -1104,11 +1109,25 @@ func (s *CoordinatorService) Answer(ctx context.Context, runID, answer string) e
 	if err := run.TransitionTo(domain.RunRunning); err != nil {
 		return err
 	}
+	for position := range run.Steps {
+		step := &run.Steps[position]
+		if step.Status == domain.StepWaitingForUser {
+			if err := step.TransitionTo(domain.StepRunning); err != nil {
+				return err
+			}
+		}
+	}
 	payload, err := json.Marshal(UserAnsweredEvent{Answer: answer})
 	if err != nil {
 		return fmt.Errorf("encode user answered event: %w", err)
 	}
-	return s.saveRun(ctx, run, "user_answered", payload)
+	if err := s.saveRun(ctx, run, "user_answered", payload); err != nil {
+		return err
+	}
+	if s.OnResumed != nil {
+		return s.OnResumed(ctx, run.ID)
+	}
+	return nil
 }
 
 // Message delivers a user message to a running or settled coordinator session.
@@ -1155,7 +1174,13 @@ func (s *CoordinatorService) Message(ctx context.Context, runID, message string)
 	if err != nil {
 		return fmt.Errorf("encode user messaged event: %w", err)
 	}
-	return s.saveRun(ctx, run, "user_messaged", payload)
+	if err := s.saveRun(ctx, run, "user_messaged", payload); err != nil {
+		return err
+	}
+	if run.Status == domain.RunRunning && s.OnResumed != nil {
+		return s.OnResumed(ctx, run.ID)
+	}
+	return nil
 }
 
 // rerunSetup re-runs the project's setup_script for a run whose setup may

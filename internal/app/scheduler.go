@@ -79,8 +79,17 @@ type RunScheduler struct {
 
 	maxParallel int
 
-	mu sync.Mutex
-	wg sync.WaitGroup
+	mu          sync.Mutex
+	wg          sync.WaitGroup
+	supervisors map[string]*runSupervisor
+}
+
+// runSupervisor tracks the one supervisor owned for a run. While it is
+// winding down after Execute returned, another Execute must wait; restart is
+// remembered and honoured once the settlement finishes.
+type runSupervisor struct {
+	windingDown bool
+	restart     bool
 }
 
 // NewRunScheduler wires the run lifecycle. newID names events only; runs get
@@ -103,7 +112,27 @@ func NewRunScheduler(
 		worktreesDir: worktreesDir,
 		newID:        newID,
 		maxParallel:  projects.Limits.MaxParallelRuns,
+		supervisors:  make(map[string]*runSupervisor),
 	}
+}
+
+// addSupervisorLocked registers a supervisor for runID. The caller holds s.mu.
+func (s *RunScheduler) addSupervisorLocked(runID string) *runSupervisor {
+	if s.supervisors == nil {
+		s.supervisors = make(map[string]*runSupervisor)
+	}
+	state, ok := s.supervisors[runID]
+	if !ok {
+		state = &runSupervisor{}
+		s.supervisors[runID] = state
+	}
+	return state
+}
+
+func (s *RunScheduler) dropSupervisor(runID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.supervisors, runID)
 }
 
 // SetConfigSource attaches a shared configuration source so the scheduler pins
@@ -178,6 +207,7 @@ func (s *RunScheduler) ProcessQueued(ctx context.Context) error {
 			s.config.Snapshot(claimed.ID)
 		}
 
+		s.addSupervisorLocked(claimed.ID)
 		s.wg.Add(1)
 		go s.executeRun(context.WithoutCancel(ctx), claimed)
 	}
@@ -203,7 +233,10 @@ func (s *RunScheduler) Reconcile(ctx context.Context) error {
 			if err := s.saveRun(ctx, run, "run_reconnected", reason); err != nil {
 				return err
 			}
+			s.mu.Lock()
+			s.addSupervisorLocked(run.ID)
 			s.wg.Add(1)
+			s.mu.Unlock()
 			go s.resumeRun(context.WithoutCancel(ctx), run)
 			continue
 		}
@@ -218,6 +251,38 @@ func (s *RunScheduler) Reconcile(ctx context.Context) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// Supervise makes sure one supervisor watches runID. A live supervisor is
+// left alone; a restart requested while one is winding down is honoured after
+// its settlement finishes; a run whose supervisor was lost gets a new one.
+func (s *RunScheduler) Supervise(ctx context.Context, runID string) error {
+	// The run is read under the lock: a supervisor deletes its entry only
+	// after its settlement is saved, so an entry-less run read here is never
+	// one that a departing supervisor just settled.
+	s.mu.Lock()
+	run, err := s.repos.GetTaskRun(ctx, runID)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if run.Status != domain.RunRunning {
+		s.mu.Unlock()
+		return nil
+	}
+	if state, ok := s.supervisors[run.ID]; ok {
+		if state.windingDown {
+			state.restart = true
+		}
+		s.mu.Unlock()
+		return nil
+	}
+	s.addSupervisorLocked(run.ID)
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	go s.superviseExisting(context.WithoutCancel(ctx), run)
 	return nil
 }
 
@@ -238,11 +303,13 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 	runDir, err := s.runDir(run, runCfg)
 	if err != nil {
 		s.settleRunAsFailed(ctx, run, fmt.Errorf("resolve run directory: %w", err))
+		s.dropSupervisor(run.ID)
 		return
 	}
 
 	if err := s.saveRun(ctx, run, "run_started", nil); err != nil {
 		s.settleRunAsFailed(ctx, run, err)
+		s.dropSupervisor(run.ID)
 		return
 	}
 
@@ -250,6 +317,7 @@ func (s *RunScheduler) executeRun(ctx context.Context, run domain.TaskRun) {
 		// No session exists yet, so cleaning partial setup is safe.
 		_ = runTeardownHook(ctx, s.Hooks, runCfg, s.worktreesDir, run)
 		s.settleRunAsFailed(ctx, run, fmt.Errorf("run setup_script: %w", err))
+		s.dropSupervisor(run.ID)
 		return
 	}
 
@@ -266,16 +334,89 @@ func (s *RunScheduler) resumeRun(ctx context.Context, run domain.TaskRun) {
 	runDir, err := s.runDir(run, runCfg)
 	if err != nil {
 		s.settleRunAsFailed(ctx, run, fmt.Errorf("resolve run directory: %w", err))
+		s.dropSupervisor(run.ID)
 		return
 	}
 	s.superviseRun(ctx, run, runDir)
 }
 
-// superviseRun runs the executor for one active run and settles the outcome
-// the ledger does not already hold.
-func (s *RunScheduler) superviseRun(ctx context.Context, run domain.TaskRun, runDir string) {
-	outcome, execErr := s.executor.Execute(ctx, run, runDir)
+// superviseExisting starts supervision for a run whose supervisor was lost.
+// Its state entry is already registered by Supervise.
+func (s *RunScheduler) superviseExisting(ctx context.Context, run domain.TaskRun) {
+	defer s.wg.Done()
 
+	runDir, err := s.runDir(run, s.configForRun(run.ID))
+	if err != nil {
+		s.settleRunAsFailed(ctx, run, fmt.Errorf("resolve run directory: %w", err))
+		s.dropSupervisor(run.ID)
+		return
+	}
+	s.superviseRun(ctx, run, runDir)
+}
+
+// superviseRun owns the single supervisor of one run: it runs the executor,
+// settles the outcome the ledger does not already hold, and honours a restart
+// requested while it was winding down before yielding the run.
+func (s *RunScheduler) superviseRun(ctx context.Context, run domain.TaskRun, runDir string) {
+	for {
+		outcome, execErr := s.executor.Execute(ctx, run, runDir)
+
+		s.mu.Lock()
+		if state := s.supervisors[run.ID]; state != nil {
+			state.windingDown = true
+		}
+		s.mu.Unlock()
+
+		s.settleOutcome(ctx, run, outcome, execErr)
+
+		for {
+			s.mu.Lock()
+			state := s.supervisors[run.ID]
+			if state == nil || !state.restart {
+				delete(s.supervisors, run.ID)
+				s.mu.Unlock()
+				return
+			}
+			state.restart = false
+			// Stay winding down while the run is reloaded, so an answer
+			// arriving meanwhile requests another restart instead of being
+			// dropped when this supervisor exits.
+			s.mu.Unlock()
+
+			current, err := s.repos.GetTaskRun(ctx, run.ID)
+			if err != nil || current.Status != domain.RunRunning {
+				s.mu.Lock()
+				state = s.supervisors[run.ID]
+				if state != nil && state.restart {
+					s.mu.Unlock()
+					continue
+				}
+				delete(s.supervisors, run.ID)
+				s.mu.Unlock()
+				return
+			}
+			nextDir, err := s.runDir(current, s.configForRun(run.ID))
+			if err != nil {
+				s.settleRunAsFailed(ctx, current, fmt.Errorf("resolve run directory: %w", err))
+				s.dropSupervisor(run.ID)
+				return
+			}
+			s.mu.Lock()
+			state = s.supervisors[run.ID]
+			if state != nil {
+				state.windingDown = false
+				state.restart = false
+			}
+			s.mu.Unlock()
+			run = current
+			runDir = nextDir
+			break
+		}
+	}
+}
+
+// settleOutcome records what the executor reported for one Execute call.
+func (s *RunScheduler) settleOutcome(ctx context.Context, run domain.TaskRun, outcome ExecutionOutcome, execErr error) {
 	// Coordinated runs settle through the socket handlers; when the executor
 	// reports a run that already left running, the ledger is the truth and
 	// the scheduler must not settle again.
@@ -394,15 +535,15 @@ func (s *RunScheduler) settleRunAsFailed(ctx context.Context, run domain.TaskRun
 	s.ProcessQueued(ctx)
 }
 
-// settleRunAsWaiting drafts the run into waiting_for_user: the current step
-// holds its place, no completion time is recorded, and the payload names the
+// settleRunAsWaiting drafts the run into waiting_for_user: a running current
+// step moves with it, a pending step stays pending so it can still be started
+// after the answer, no completion time is recorded, and the payload names the
 // attachable session when one exists.
 func (s *RunScheduler) settleRunAsWaiting(ctx context.Context, run domain.TaskRun, needsUser NeedsUser) {
 	if err := run.TransitionTo(domain.RunWaitingForUser); err != nil {
 		return
 	}
-	if step := s.currentStep(run); step != nil {
-		_ = step.TransitionTo(domain.StepRunning)
+	if step := s.currentStep(run); step != nil && step.Status == domain.StepRunning {
 		_ = step.TransitionTo(domain.StepWaitingForUser)
 	}
 
