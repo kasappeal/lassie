@@ -105,7 +105,7 @@ The last successful report settles the run as `succeeded`. Then:
 ## When things go wrong
 
 - **The coordinator crashes or stops early** without settling the run: Lassie starts a new one and briefs it from the event history, so it continues where the last one stopped. After `max_deaths` failures in a row, the run waits for you.
-- **The coordinator is blocked** (it asks a question in its terminal): the run moves to `waiting_for_user`. A blocked worker is reported to the coordinator by `wait-step`, and the coordinator decides what to do.
+- **The coordinator is blocked** (it asks a question in its terminal): the run moves to `waiting_for_user`. A running step is parked with it as `waiting_for_user`; a pending step stays `pending`. Answering the question moves waiting steps back to `running` and resumes supervision of the run. A blocked worker is reported to the coordinator by `wait-step`, and the coordinator decides what to do.
 - **The service restarts**: runs that were `running` and have a persisted coordinator session reconnect automatically with a `run_reconnected` event. Lassie observes the live coordinator session (never resending its briefing), keeps supervising it, and the worker sessions it spawned remain reachable by their saved names. A coordinator that died or stopped early is replaced from the event history as usual. Runs interrupted before any coordinator session was persisted move to `waiting_for_user` with a `run_recovered` event; answer them (`lassie answer` or the Web UI) to continue.
 - **A request breaks the rules** (a second triage, a report for a step that never started): Lassie rejects it, and nothing changes.
 
@@ -242,7 +242,7 @@ claude --model opus --effort high
 
 Unlike pi, Claude asks for permission before it runs commands or edits files, unless its own settings or flags say otherwise. Lassie passes no permission flag, so Claude follows its own settings (`~/.claude/settings.json` and the project's `.claude/settings.json`). When Claude waits for a permission answer, Herdr reports the agent as blocked:
 
-- A blocked coordinator moves the run to `waiting_for_user`. Answer the prompt in its tab, then continue the run with `lassie answer <run-id> <reply>`.
+- A blocked coordinator moves the run to `waiting_for_user` (a running step is parked as `waiting_for_user`; a pending step stays `pending`). Answer the prompt in its tab, then continue the run with `lassie answer <run-id> <reply>`; the step returns to `running` and Lassie resumes supervision automatically.
 - A blocked worker is reported to the coordinator, which cannot answer it and asks you.
 
 To let Claude work unattended like pi, pass a permission flag through the profile's `args`, for example:
